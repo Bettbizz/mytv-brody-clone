@@ -100,13 +100,31 @@ private fun BizflixHome(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching { buildRows(tmdb, actions) }
-                .onFailure { Log.e("Bizflix", "Failed to build home rows", it) }
+        // Phase 1: movies/series rows so the home screen appears immediately.
+        val base = withContext(Dispatchers.IO) {
+            runCatching { buildMovieRows(tmdb, actions) }
+                .onFailure { Log.e("Bizflix", "Failed to build movie rows", it) }
                 .getOrDefault(emptyList())
         }
-        rows = loaded
-        loading = false
+        rows = base
+        if (base.isNotEmpty()) loading = false
+
+        // Phase 2: Live TV rows arrive provider by provider, appended as they parse.
+        val accumulated = base.toMutableList()
+        withContext(Dispatchers.IO) {
+            val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
+            for (provider in providers) {
+                val row = runCatching { buildLiveRow(provider, actions) }.getOrNull() ?: continue
+                if (row.tiles.isEmpty()) continue
+                accumulated += row
+                val snapshot = accumulated.toList()
+                withContext(Dispatchers.Main) {
+                    rows = snapshot
+                    loading = false
+                }
+            }
+        }
+        withContext(Dispatchers.Main) { loading = false }
     }
 
     if (loading) {
@@ -118,7 +136,7 @@ private fun BizflixHome(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
     }
 }
 
-private fun buildRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
+private fun buildMovieRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
     val rows = mutableListOf<RowSpec>()
 
     val resume = Library.continueWatching.map { saved ->
@@ -170,39 +188,32 @@ private fun buildRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
         )
     }
 
-    rows += liveRows(actions)
     return rows
 }
 
-private fun liveRows(actions: Actions): List<RowSpec> {
-    val rows = mutableListOf<RowSpec>()
-    val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
+private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
+    val channels = runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
+    if (channels.isEmpty()) return null
 
-    for (provider in providers) {
-        val channels = runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
-        if (channels.isEmpty()) continue
-
-        val tiles = channels.mapIndexed { index, channel ->
-            val key = "live_${provider}_$index"
-            val logo = channel.logo?.takeIf { it.isNotBlank() }
-            Tile(
+    val tiles = channels.mapIndexed { index, channel ->
+        val key = "live_${provider}_$index"
+        val logo = channel.logo?.takeIf { it.isNotBlank() }
+        Tile(
+            key = key,
+            kind = TileKind.CHANNEL,
+            imageUrl = logo,
+            title = channel.name,
+            hero = Hero(
                 key = key,
-                kind = TileKind.CHANNEL,
-                imageUrl = logo,
                 title = channel.name,
-                hero = Hero(
-                    key = key,
-                    title = channel.name,
-                    overview = "Live TV • ${channel.group ?: provider}",
-                    meta = listOfNotNull(channel.group, "Live"),
-                    artUrl = logo,
-                    badge = "LIVE",
-                    onPlay = { actions.playLive(provider, index, channel.name) }
-                ),
-                onClick = { actions.playLive(provider, index, channel.name) }
-            )
-        }
-        rows += RowSpec("live_$provider", provider, tiles)
+                overview = "Live TV • ${channel.group ?: provider}",
+                meta = listOfNotNull(channel.group, "Live"),
+                artUrl = logo,
+                badge = "LIVE",
+                onPlay = { actions.playLive(provider, index, channel.name) }
+            ),
+            onClick = { actions.playLive(provider, index, channel.name) }
+        )
     }
-    return rows
+    return RowSpec("live_$provider", provider, tiles)
 }

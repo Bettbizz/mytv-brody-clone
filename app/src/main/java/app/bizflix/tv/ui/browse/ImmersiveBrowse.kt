@@ -64,11 +64,13 @@ fun ImmersiveBrowseScreen(
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
     val firstTileRequester = remember { FocusRequester() }
 
-    LaunchedEffect(rows) {
-        if (focusedHero == null) focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero
-    }
-    LaunchedEffect(rows) {
-        if (rows.isNotEmpty()) runCatching { firstTileRequester.requestFocus() }
+    // React only when the first row appears, so Live TV rows streaming in later don't steal focus.
+    val firstRowId = rows.firstOrNull()?.id
+    LaunchedEffect(firstRowId) {
+        if (firstRowId != null) {
+            if (focusedHero == null) focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero
+            runCatching { firstTileRequester.requestFocus() }
+        }
     }
 
     BoxWithConstraints(modifier.fillMaxSize().background(BX.Bg)) {

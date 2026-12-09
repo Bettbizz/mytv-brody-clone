@@ -40,16 +40,19 @@ class TmdbApi {
     }
 
     private fun <T> getCachedOrFetch(url: String, type: java.lang.reflect.Type): T {
-        val cacheFile = cacheFileFor(url)
+        // TMDB v4 read tokens must go in the Authorization header. A JWT sent as ?api_key=
+        // makes every request 401, so strip it here and always use the Bearer header below.
+        val cleanUrl = url.replace(API_KEY_PARAM, "")
+        val cacheFile = cacheFileFor(cleanUrl)
         runCatching {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 3600_000) {
-                android.util.Log.i("TmdbApi", "Cache hit: $url")
+                android.util.Log.i("TmdbApi", "Cache hit: $cleanUrl")
                 return gson.fromJson(cacheFile.readText(), type)
             }
         }
-        android.util.Log.i("TmdbApi", "Fetching: $url")
+        android.util.Log.i("TmdbApi", "Fetching: $cleanUrl")
         val request = Request.Builder()
-            .url(url)
+            .url(cleanUrl)
             .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Accept", "application/json")
             .build()
@@ -57,7 +60,7 @@ class TmdbApi {
             if (!response.isSuccessful) throw RuntimeException("TMDB HTTP ${response.code}")
             response.body?.string() ?: throw RuntimeException("Empty response from TMDB")
         }
-        android.util.Log.i("TmdbApi", "Fetched: $url")
+        android.util.Log.i("TmdbApi", "Fetched: $cleanUrl")
         runCatching { cacheFile.writeText(body) }
         return gson.fromJson(body, type)
     }
@@ -85,6 +88,8 @@ class TmdbApi {
 
     /** Build full TMDB image URL for a given width (w342, w500, w780, w1280, original). */
     companion object {
+        private val API_KEY_PARAM = Regex("[?&]api_key=[^&]*")
+
         fun image(path: String?, width: String): String? = path?.let { "https://image.tmdb.org/t/p/$width$it" }
     }
 
