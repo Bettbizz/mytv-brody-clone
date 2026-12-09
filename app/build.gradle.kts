@@ -1,8 +1,8 @@
 import java.util.Properties
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    id("com.android.application") version "8.5.0"
+    id("org.jetbrains.kotlin.android") version "1.9.21"
 }
 
 android {
@@ -18,6 +18,14 @@ android {
         // Read TMDB_API_KEY from local.properties
         val localProperties = Properties()
         rootProject.file("local.properties").inputStream().use { localProperties.load(it) }
+
+    }
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(17)
+        }
+    }
         val tmdbKey = localProperties.getProperty("TMDB_API_KEY", "")
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
     }
