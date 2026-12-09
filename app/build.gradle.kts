@@ -13,8 +13,10 @@ android {
         applicationId = "com.you.mytv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // In CI these come from the run number, which is also the release tag (v<N>),
+        // so UpdateChecker can compare the installed versionName with the latest tag.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = System.getenv("GITHUB_RUN_NUMBER") ?: "0"
         // Read TMDB_API_KEY from local.properties
         val localProperties = Properties()
         rootProject.file("local.properties").inputStream().use { localProperties.load(it) }
@@ -28,9 +30,27 @@ android {
         }
     }
 
+    // Stable signing key so every build can update the previous install.
+    // Only configured when CI provides the keystore (see .github/workflows/build.yml).
+    signingConfigs {
+        val ksPath = System.getenv("KEYSTORE_PATH")
+        if (ksPath != null && java.io.File(ksPath).let { it.exists() && it.length() > 0 }) {
+            create("ci") {
+                storeFile = java.io.File(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfigs.findByName("ci")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("ci")?.let { signingConfig = it }
         }
     }
 
