@@ -18,12 +18,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.you.mytv.resolve.DirectResolver
+import com.you.mytv.sources.LiveTvRepository
 import com.you.mytv.sniff.SnifferWebView
 import com.you.mytv.sources.SourceRegistry
 import com.you.mytv.sources.StreamUrl
@@ -66,9 +68,27 @@ class PlayerActivity : ComponentActivity() {
         val season = intent.getIntExtra("season", 1)
         val episode = intent.getIntExtra("episode", 1)
         val onlySource = intent.getStringExtra("source")
+        // Try both possible key names
+        val queryOverride = intent.getStringExtra("queryOverride") ?: intent.getStringExtra("query_override") ?: intent.getStringExtra("q")
+        // Log all extras
+        val extras = intent.extras
+        if (extras != null) {
+            val keys = extras.keySet().joinToString(", ")
+            Log.i(TAG, "onCreate extras keys: $keys")
+            for (key in extras.keySet()) {
+                val value = extras.get(key)
+                Log.i(TAG, "  extra[$key] = $value (${value?.javaClass?.simpleName})")
+            }
+        } else {
+            Log.i(TAG, "onCreate: no extras")
+        }
+        Log.i(TAG, "onCreate: tmdbId=$tmdbId, name=$name, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
 
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
+        player?.trackSelectionParameters = TrackSelectionParameters.Builder()
+            .setPreferredAudioLanguage("en")
             .build()
         player?.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -109,11 +129,13 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(tmdbId) {
-                    if (tmdbId <= 0) {
-                        status.value = "No title id supplied"
+                    // For Live TV, tmdbId can be 0; we rely on queryOverride for the provider/channel
+                    if (tmdbId <= 0 && (queryOverride == null || queryOverride.isBlank())) {
+                        status.value = "No title id or query supplied"
                         return@LaunchedEffect
                     }
-                    resolveAndPlay(tmdbId, name, isSeries, season, episode, onlySource)
+                    Log.i(TAG, "LaunchedEffect: tmdbId=$tmdbId, name=$name, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
+                    resolveAndPlay(tmdbId, name, isSeries, season, episode, onlySource, queryOverride)
                 }
             }
         }
@@ -125,21 +147,36 @@ class PlayerActivity : ComponentActivity() {
         isSeries: Boolean,
         season: Int,
         episode: Int,
-        onlySource: String?
+        onlySource: String?,
+        queryOverride: String?
     ) {
+        LiveTvRepository.ensureInit(this)
+        Log.i(TAG, "resolveAndPlay start: tmdbId=$tmdbId, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
         val sources = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
             .filter { onlySource == null || it.name.equals(onlySource, ignoreCase = true) }
+        Log.i(TAG, "sources after filter: ${sources.map { it.name }}")
 
         status.value = "Finding sources for $name..."
         val resolved = withContext(Dispatchers.IO) {
-            sources.flatMap { source ->
-                runCatching {
-                    source.resolve(tmdbId, isSeries, season, episode, null)
-                }.getOrDefault(emptyList()).onEach {
-                    Log.i(TAG, "${source.name} -> ${it.url}")
+            try {
+                val results = mutableListOf<StreamUrl>()
+                for (source in sources) {
+                    Log.i(TAG, "Resolving with ${source.name}...")
+                    val streams = runCatching {
+                        withTimeoutOrNull(15_000) { source.resolve(tmdbId, isSeries, season, episode, queryOverride) }
+                    }.getOrDefault(emptyList()) ?: emptyList()
+                    Log.i(TAG, "${source.name} returned ${streams.size} streams")
+                    streams.onEach { Log.i(TAG, "${source.name} -> ${it.url}") }
+                    results.addAll(streams)
                 }
+                results
+            } catch (e: Exception) {
+                Log.e(TAG, "resolveAndPlay exception", e)
+                status.value = "Resolution error: ${e.message}"
+                emptyList()
             }
         }
+        Log.i(TAG, "resolved ${resolved.size} streams")
 
         // 1. Direct / already-playable URLs, best first.
         val direct = resolved.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
@@ -184,10 +221,11 @@ class PlayerActivity : ComponentActivity() {
             stream.origin?.let { put("Origin", it) }
             stream.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
         }
+        Log.i(TAG, "Setting headers for playback: $headers")
         httpFactory.setDefaultRequestProperties(headers)
 
         val lower = stream.url.lowercase()
-        val mime = when {
+        val mime = stream.mimeType ?: when {
             lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
             lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
             else -> null

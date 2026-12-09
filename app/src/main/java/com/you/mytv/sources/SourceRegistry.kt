@@ -15,7 +15,9 @@ object SourceRegistry {
 
     /** Sources that return a playable URL directly. */
     val directSources: List<Source> = listOf(
-        VidlySource()
+        VidlySource(),
+        VixSrcSource(),
+        LiveTvSource()
     )
 
     /** Sources that return an embed page which must be sniffed in a WebView. */

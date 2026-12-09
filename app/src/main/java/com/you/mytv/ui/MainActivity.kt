@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import coil.compose.AsyncImage
+import com.you.mytv.sources.LiveTvRepository
 import com.you.mytv.tmdb.Title
 import com.you.mytv.tmdb.TmdbApi
 import com.you.mytv.ui.player.PlayerActivity
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LiveTvRepository.init(this)
         // Deep link support: mytv://open?type=movie&id=550  (Brody's TV has none; mine does)
         setContent {
             MaterialTheme {

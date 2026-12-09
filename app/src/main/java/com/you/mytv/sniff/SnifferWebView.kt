@@ -119,7 +119,12 @@ class SnifferWebView(private val context: Context) {
             origin = page?.let { runCatching { "https://${java.net.URI(it).host}" }.getOrNull() },
             userAgent = USER_AGENT,
             cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull(),
-            isDirect = true
+            isDirect = true,
+            mimeType = when {
+                lower.contains(".m3u8") -> "application/x-mpegURL"
+                lower.contains(".mpd") || lower.contains("manifest") -> "application/dash+xml"
+                else -> null
+            }
         )
         onFoundCallback?.invoke(stream)
     }

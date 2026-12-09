@@ -25,8 +25,11 @@ class TmdbApi {
     init { cacheDir.mkdirs() }
 
     private val apiKey: String = try {
-        Class.forName("com.you.mytv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
+        val key = Class.forName("com.you.mytv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
+        android.util.Log.i("TmdbApi", "API Key loaded: ${key.take(20)}...")
+        key
     } catch (e: Exception) {
+        android.util.Log.e("TmdbApi", "Failed to load API key", e)
         "" // Fallback: will fail at runtime if not set
     }
 
@@ -40,9 +43,11 @@ class TmdbApi {
         val cacheFile = cacheFileFor(url)
         runCatching {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 3600_000) {
+                android.util.Log.i("TmdbApi", "Cache hit: $url")
                 return gson.fromJson(cacheFile.readText(), type)
             }
         }
+        android.util.Log.i("TmdbApi", "Fetching: $url")
         val request = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $apiKey")
@@ -52,6 +57,7 @@ class TmdbApi {
             if (!response.isSuccessful) throw RuntimeException("TMDB HTTP ${response.code}")
             response.body?.string() ?: throw RuntimeException("Empty response from TMDB")
         }
+        android.util.Log.i("TmdbApi", "Fetched: $url")
         runCatching { cacheFile.writeText(body) }
         return gson.fromJson(body, type)
     }

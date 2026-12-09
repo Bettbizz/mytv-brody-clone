@@ -8,5 +8,7 @@ data class StreamUrl(
     val origin: String? = null,
     val userAgent: String? = null,
     val cookie: String? = null,
-    val isDirect: Boolean = false
+    val isDirect: Boolean = false,
+    /** Explicit container hint, e.g. application/x-mpegURL for playlists whose URL has no .m3u8. */
+    val mimeType: String? = null
 )
