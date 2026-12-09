@@ -24,7 +24,29 @@ jobs:
       - name: Build APK
         run: ./gradlew assembleDebug --enable-native-access=ALL-UNNAMED
 
-      - name: Upload APK
+      - name: Create GitHub Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v$${{ github.run_number }}
+          release_name: Release v$${{ github.run_number }}
+          body: "Automated release from GitHub Actions build #${{ github.run_number }}"
+          draft: false
+          prerelease: false
+
+      - name: Upload APK to Release
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: app/build/outputs/apk/debug/app-debug.apk
+          asset_name: mytv-debug.apk
+          asset_content_type: application/vnd.android.package-archive
+
+      - name: Upload APK as Artifact
         uses: actions/upload-artifact@v3
         with:
           name: mytv-debug.apk

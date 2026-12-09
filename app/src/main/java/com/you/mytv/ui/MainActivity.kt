@@ -2,6 +2,8 @@ package com.you.mytv.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -32,6 +34,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         LiveTvRepository.init(this)
         // Deep link support: mytv://open?type=movie&id=550  (Brody's TV has none; mine does)
+        
+        // Check for updates after a short delay to let UI load first
+        Handler(Looper.getMainLooper()).postDelayed({
+            UpdateChecker.checkForUpdates(this)
+        }, 3000)
+        
         setContent {
             MaterialTheme {
                 var rows by remember { mutableStateOf<List<Pair<String, List<Title>>>>(emptyList()) }
