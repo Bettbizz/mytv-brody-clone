@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.MyTV" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorBackground">#101014</item>
+    </style>
+</resources>

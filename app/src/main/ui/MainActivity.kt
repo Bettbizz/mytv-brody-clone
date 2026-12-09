@@ -1,0 +1,73 @@
+package com.you.mytv.ui
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.*
+import coil3.compose.AsyncImage
+import com.you.mytv.tmdb.Title
+import com.you.mytv.tmdb.TmdbApi
+import com.you.mytv.ui.player.PlayerActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Home screen: rows of TMDB titles. Selecting a tile opens the resolve chain
+ *  in PlayerActivity, which shows a source picker then plays. */
+class MainActivity : ComponentActivity() {
+
+    private val tmdb = TmdbApi()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Deep link support: mytv://open?type=movie&id=550  (Brody's TV has none; mine does)
+        val data = intent?.data
+        setContent {
+            MaterialTheme {
+                LaunchedEffect(Unit) { /* rows load below */ }
+                var rows by remember { mutableStateOf<List<Pair<String, List<Title>>>>(emptyList()) }
+                LaunchedEffect(Unit) {
+                    rows = withContext(Dispatchers.IO) {
+                        listOf(
+                            "Trending" to tmdb.trending(),
+                            "Top Rated" to tmdb.topRated(),
+                            "Popular" to tmdb.popularMovies()
+                        )
+                    }
+                }
+                Column(Modifier.fillMaxSize().padding(24.dp)) {
+                    Text("MyTV", style = MaterialTheme.typography.headlineMedium)
+                    rows.forEach { (name, titles) ->
+                        Text(name, style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(titles) { t ->
+                                Card(onClick = {
+                                    startActivity(Intent(this@MainActivity, PlayerActivity::class.java).apply {
+                                        putExtra("tmdb_id", t.id)
+                                        putExtra("name", t.name)
+                                    })
+                                }) {
+                                    Column(Modifier.width(160.dp)) {
+                                        AsyncImage(model = t.posterUrl, contentDescription = t.name,
+                                            modifier = Modifier.height(240.dp))
+                                        Text(t.name + (t.year?.let { " ($it)" } ?: ""), maxLines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
