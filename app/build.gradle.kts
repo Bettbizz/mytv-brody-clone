@@ -13,8 +13,10 @@ android {
         applicationId = "app.bizflix.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes -PbuildNumber=<run number>; keep versionName in sync with the release tag (vNN).
+        val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+        versionCode = buildNumber
+        versionName = buildNumber.toString()
         // Read TMDB_API_KEY from local.properties
         val localProperties = Properties()
         rootProject.file("local.properties").inputStream().use { localProperties.load(it) }

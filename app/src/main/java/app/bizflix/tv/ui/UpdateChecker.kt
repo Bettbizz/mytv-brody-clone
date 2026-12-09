@@ -67,7 +67,7 @@ object UpdateChecker {
                 if (isNewerVersion(releaseInfo.tagName, currentVersion)) {
                     showUpdateDialog(context, releaseInfo)
                 } else {
-                    Toast.makeText(context, "App is up to date (v$currentVersion)", Toast.LENGTH_SHORT).show()
+                    Log.i(TAG, "App is up to date (v$currentVersion)")
                 }
             }
         }.execute()

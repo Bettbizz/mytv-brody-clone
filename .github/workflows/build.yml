@@ -39,7 +39,7 @@ jobs:
 
       - name: Build APK
         shell: bash
-        run: ./gradlew assembleDebug --stacktrace --info --console=plain 2>&1 | tee build.log
+        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace --info --console=plain 2>&1 | tee build.log
 
       # TEMPORARY-DIAGNOSTICS-START
       - name: Report build errors (temporary)

@@ -199,9 +199,10 @@ private fun Billboard(hero: Hero?, modifier: Modifier = Modifier) {
         }
 
         // Live channel logo (channel tiles have no backdrop).
-        if (hero?.artUrl != null && hero.backdropUrl == null) {
+        val artUrl = hero?.artUrl
+        if (artUrl != null && hero?.backdropUrl == null) {
             AsyncImage(
-                model = hero.artUrl,
+                model = artUrl,
                 contentDescription = null,
                 modifier = Modifier.height(64.dp).widthIn(max = 160.dp),
                 contentScale = ContentScale.Fit
