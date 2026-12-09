@@ -21,6 +21,9 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      - name: Create local.properties
+        run: echo "TMDB_API_KEY=test_key" > local.properties
+
       - name: Install dependencies
         run: ./gradlew dependencies --stacktrace
 
