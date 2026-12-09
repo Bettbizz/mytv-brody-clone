@@ -1,34 +1,62 @@
-diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index d566713..160909e 100644
---- a/.github/workflows/build.yml
-+++ b/.github/workflows/build.yml
-@@ -5,6 +5,9 @@ on:
-     branches:
-       - master
- 
-+permissions:
-+  contents: write
-+
- jobs:
-   build:
-     runs-on: ubuntu-latest
-@@ -28,7 +31,7 @@ jobs:
-         run: ./gradlew dependencies --stacktrace
- 
-       - name: Build APK
--        run: ./gradlew assembleDebug --enable-native-access=ALL-UNNAMED --stacktrace
-+        run: ./gradlew assembleDebug --stacktrace
- 
-       - name: Create GitHub Release
-         id: create_release
-@@ -36,8 +39,8 @@ jobs:
-         env:
-           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-         with:
--          tag_name: v$${{ github.run_number }}
--          release_name: Release v$${{ github.run_number }}
-+          tag_name: v${{ github.run_number }}
-+          release_name: Release v${{ github.run_number }}
-           body: "Automated release from GitHub Actions build #${{ github.run_number }}"
-           draft: false
-           prerelease: false
+name: Android CI
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Create local.properties
+        run: echo "TMDB_API_KEY=test_key" > local.properties
+
+      - name: Install dependencies
+        run: ./gradlew dependencies --stacktrace
+
+      - name: Build APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Create GitHub Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v${{ github.run_number }}
+          release_name: Release v${{ github.run_number }}
+          body: "Automated release from GitHub Actions build #${{ github.run_number }}"
+          draft: false
+          prerelease: false
+
+      - name: Upload APK to Release
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: app/build/outputs/apk/debug/app-debug.apk
+          asset_name: mytv-debug.apk
+          asset_content_type: application/vnd.android.package-archive
+
+      - name: Upload APK as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mytv-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
