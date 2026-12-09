@@ -18,16 +18,14 @@ android {
         // Read TMDB_API_KEY from local.properties
         val localProperties = Properties()
         rootProject.file("local.properties").inputStream().use { localProperties.load(it) }
-
+        val tmdbKey = localProperties.getProperty("TMDB_API_KEY", "")
+        buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
     }
 
     java {
         toolchain {
             languageVersion = JavaLanguageVersion.of(17)
         }
-    }
-        val tmdbKey = localProperties.getProperty("TMDB_API_KEY", "")
-        buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
     }
 
     buildTypes {
