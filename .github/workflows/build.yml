@@ -49,10 +49,10 @@ jobs:
               if l.startswith('* What went wrong'):
                   print('::error title=Gradle: what went wrong::' + esc('\n'.join(clean[i:i+25])[:3500]))
                   break
-          n = 0
-          for l in clean:
-              if (l.startswith('e: ') or ' error: ' in l) and n < 8:
-                  print('::error title=Compile error::' + esc(l[:900])); n += 1
+          errs = [re.sub(r'file:///home/runner/work/[^/]+/[^/]+/app/src/main/java/com/you/mytv/', '', l)[:220] for l in clean if l.startswith('e: ') or ' error: ' in l]
+          errs = list(dict.fromkeys(errs))
+          if errs:
+              print('::error title=All compile errors (%d)::' % len(errs) + esc('\n'.join(errs)[:8000]))
           print('::error title=Build log tail::' + esc('\n'.join(clean[-40:])[:3500]))
           PY
       # TEMPORARY-DIAGNOSTICS-END

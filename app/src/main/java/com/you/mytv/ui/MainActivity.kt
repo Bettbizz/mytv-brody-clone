@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import coil.compose.AsyncImage
 import com.you.mytv.sources.LiveTvRepository
-import com.you.mytv.tmdb.Title
+import com.you.mytv.tmdb.TmdbApi.Title
 import com.you.mytv.tmdb.TmdbApi
 import com.you.mytv.ui.player.PlayerActivity
 import kotlinx.coroutines.Dispatchers

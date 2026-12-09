@@ -84,8 +84,8 @@ object UpdateChecker {
 
             // Pad with zeros if needed
             val maxParts = maxOf(latestParts.size, currentParts.size)
-            val latestPadded = latestParts.padEnd(maxParts, 0)
-            val currentPadded = currentParts.padEnd(maxParts, 0)
+            val latestPadded = latestParts + List(maxParts - latestParts.size) { 0 }
+            val currentPadded = currentParts + List(maxParts - currentParts.size) { 0 }
 
             for (i in 0 until maxParts) {
                 if (latestPadded[i] > currentPadded[i]) return true
