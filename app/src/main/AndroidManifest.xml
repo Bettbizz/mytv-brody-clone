@@ -14,14 +14,14 @@
 
     <application
         android:allowBackup="true"
-        android:label="Bizzflix"
+        android:label="Bizflix"
         android:theme="@style/Theme.MyTV"
         android:icon="@drawable/ic_logo"
         tools:replace="android:label">
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="app.bizzflix.tv.fileprovider"
+            android:authorities="app.bizflix.tv.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
@@ -30,7 +30,7 @@
         </provider>
 
         <activity
-            android:name=".ui.HomeActivity"
+            android:name=".ui.MainActivity"
             android:exported="true"
             android:screenOrientation="landscape">
             <intent-filter>
@@ -41,27 +41,17 @@
         </activity>
 
         <activity
-            android:name=".ui.MainActivity"
-            android:exported="true"
-            android:screenOrientation="landscape">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <data android:scheme="mytv" android:host="open" />
-            </intent-filter>
-        </activity>
-
-        <activity
             android:name=".ui.player.PlayerActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard" />
 
         <activity
-            android:name=".ui.SettingsActivity"
+            android:name=".ui.player.EpisodePickerDialog"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
-            android:name=".ui.EpisodePickerActivity"
+            android:name=".ui.player.QualitySelectorDialog"
             android:exported="false"
             android:screenOrientation="landscape" />
     </application>
