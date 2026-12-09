@@ -2,6 +2,7 @@ package app.bizflix.tv.ui.browse
 
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
+import kotlin.collections.buildList
 
 enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL }
 

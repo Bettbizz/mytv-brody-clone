@@ -76,6 +76,9 @@ class TmdbApi {
     ) {
         val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" }
         val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
+        val genreNames: List<String> = emptyList() // populated from genreIds if needed
+        val matchPercent: Int? = null // populated from /search/multi if needed
+        val isTv: Boolean = mediaType == "tv"
     }
 
     // --- Extensions used by the new UI ---
