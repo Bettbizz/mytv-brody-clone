@@ -1,4 +1,4 @@
-package com.you.mytv.tmdb
+package app.bizzflix.tv.tmdb
 
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -25,7 +25,7 @@ class TmdbApi {
     init { cacheDir.mkdirs() }
 
     private val apiKey: String = try {
-        val key = Class.forName("com.you.mytv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
+        val key = Class.forName("app.bizzflix.tv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
         android.util.Log.i("TmdbApi", "API Key loaded: ${key.take(20)}...")
         key
     } catch (e: Exception) {

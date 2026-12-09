@@ -1,4 +1,4 @@
-package com.you.mytv.sources
+package app.bizzflix.tv.sources
 
 /** A resolved stream URL with metadata needed for playback (headers, referer, etc.). */
 data class StreamUrl(

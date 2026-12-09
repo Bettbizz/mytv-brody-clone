@@ -1,4 +1,4 @@
-package com.you.mytv.ui.player
+package app.bizzflix.tv.ui.player
 
 import android.os.Bundle
 import android.util.Log
@@ -36,11 +36,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.you.mytv.resolve.DirectResolver
-import com.you.mytv.sources.LiveTvRepository
-import com.you.mytv.sniff.SnifferWebView
-import com.you.mytv.sources.SourceRegistry
-import com.you.mytv.sources.StreamUrl
+import app.bizzflix.tv.resolve.DirectResolver
+import app.bizzflix.tv.sources.LiveTvRepository
+import app.bizzflix.tv.sniff.SnifferWebView
+import app.bizzflix.tv.sources.SourceRegistry
+import app.bizzflix.tv.sources.StreamUrl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

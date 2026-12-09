@@ -1,4 +1,4 @@
-package com.you.mytv.channels
+package app.bizzflix.tv.channels
 
 /**
  * 24/7 channel scheduler — same epoch math as Brody's TV (gx.java arithmetic).

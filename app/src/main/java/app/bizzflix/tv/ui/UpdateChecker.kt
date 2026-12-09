@@ -1,22 +1,30 @@
-package com.you.mytv.ui
+package app.bizzflix.tv.ui
 
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.os.AsyncTask
+import android.os.Build
+import android.os.Environment
 import android.util.Log
 import android.widget.Toast
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
     private const val GITHUB_API_URL = "https://api.github.com/repos/Bettbizz/mytv-brody-clone/releases/latest"
+    private const val ASSET_NAME = "bizzflix-debug.apk"
+    private const val PROVIDER_AUTHORITY = "app.bizzflix.tv.fileprovider"
 
     fun checkForUpdates(context: Context) {
         object : AsyncTask<Void, Void, ReleaseInfo?>() {
@@ -75,14 +83,12 @@ object UpdateChecker {
 
     private fun isNewerVersion(latestTag: String, currentVersion: String): Boolean {
         try {
-            // Remove 'v' prefix if present
             val latest = latestTag.removePrefix("v")
             val current = currentVersion.removePrefix("v")
 
             val latestParts = latest.split(".").map { it.toInt() }
             val currentParts = current.split(".").map { it.toInt() }
 
-            // Pad with zeros if needed
             val maxParts = maxOf(latestParts.size, currentParts.size)
             val latestPadded = latestParts.padEnd(maxParts, 0)
             val currentPadded = currentParts.padEnd(maxParts, 0)
@@ -100,7 +106,6 @@ object UpdateChecker {
 
     private fun parseReleaseInfo(json: String): ReleaseInfo? {
         try {
-            // Simple JSON parsing without external dependencies
             val tagNameRegex = "\"tag_name\"\\s*:\\s*\"([^\"]+)\"".toRegex()
             val nameRegex = "\"name\"\\s*:\\s*\"([^\"]+)\"".toRegex()
             val bodyRegex = "\"body\"\\s*:\\s*\"([^\"]*)\"".toRegex()
@@ -112,12 +117,11 @@ object UpdateChecker {
             val body = bodyRegex.find(json)?.groupValues?.get(1)?.replace("\\n", "\n")?.replace("\\\"", "\"")
             val htmlUrl = htmlUrlRegex.find(json)?.groupValues?.get(1)
 
-            // Parse assets for APK download URL
             var apkDownloadUrl: String? = null
             val assetsMatch = assetsRegex.find(json)
             if (assetsMatch != null) {
                 val assetsJson = assetsMatch.groupValues[1]
-                val apkRegex = "\"name\"\\s*:\\s*\"mytv-debug\\.apk\"[^}]*\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"".toRegex()
+                val apkRegex = "\"name\"\\s*:\\s*\"$ASSET_NAME\"[^}]*\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"".toRegex()
                 apkDownloadUrl = apkRegex.find(assetsJson)?.groupValues?.get(1)
             }
 
@@ -138,13 +142,8 @@ object UpdateChecker {
             .setMessage(message)
             .setPositiveButton("Download & Install") { _, _ ->
                 if (releaseInfo.apkDownloadUrl != null) {
-                    // Direct download of APK
-                    val intent = Intent(Intent.ACTION_VIEW)
-                    intent.data = Uri.parse(releaseInfo.apkDownloadUrl!!)
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
+                    downloadAndInstallApk(context, releaseInfo.apkDownloadUrl!!)
                 } else {
-                    // Fallback to GitHub releases page
                     val intent = Intent(Intent.ACTION_VIEW)
                     intent.data = Uri.parse(releaseInfo.htmlUrl)
                     intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -154,6 +153,85 @@ object UpdateChecker {
             .setNegativeButton("Later", null)
             .setCancelable(true)
             .show()
+    }
+
+    private fun downloadAndInstallApk(context: Context, downloadUrl: String) {
+        Toast.makeText(context, "Downloading update...", Toast.LENGTH_LONG).show()
+
+        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val request = DownloadManager.Request(Uri.parse(downloadUrl))
+            .setTitle("Bizzflix Update")
+            .setDescription("Downloading new version...")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, ASSET_NAME)
+            .setMimeType("application/vnd.android.package-archive")
+
+        val downloadId = downloadManager.enqueue(request)
+
+        // Poll for completion and then install
+        object : AsyncTask<Void, Void, Boolean>() {
+            override fun doInBackground(vararg params: Void?): Boolean {
+                var downloading = true
+                while (downloading) {
+                    val query = DownloadManager.Query().setFilterById(downloadId)
+                    val cursor = downloadManager.query(query)
+                    if (cursor.moveToFirst()) {
+                        val status = cursor.getInt(cursor.getColumnIndex(DownloadManager.COLUMN_STATUS))
+                        when (status) {
+                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                cursor.close()
+                                return true
+                            }
+                            DownloadManager.STATUS_FAILED, DownloadManager.STATUS_PAUSED -> {
+                                cursor.close()
+                                return false
+                            }
+                        }
+                    }
+                    cursor.close()
+                    Thread.sleep(1000)
+                }
+                return false
+            }
+
+            override fun onPostExecute(success: Boolean) {
+                if (success) {
+                    installApk(context)
+                } else {
+                    Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.execute()
+    }
+
+    private fun installApk(context: Context) {
+        val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), ASSET_NAME)
+        if (!file.exists()) {
+            Toast.makeText(context, "APK file not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val uri: Uri
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            uri = FileProvider.getUriForFile(context, PROVIDER_AUTHORITY, file)
+        } else {
+            uri = Uri.fromFile(file)
+        }
+
+        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+        intent.data = uri
+        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, context.packageName)
+
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            // Fallback for older Android versions
+            val fallbackIntent = Intent(Intent.ACTION_VIEW)
+            fallbackIntent.data = uri
+            fallbackIntent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallbackIntent)
+        }
     }
 
     private data class ReleaseInfo(

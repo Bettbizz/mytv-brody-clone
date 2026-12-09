@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - master
+    paths:
+      - 'app/**'
+      - '.github/workflows/build.yml'
+      - 'gradle.properties'
+      - 'gradle/wrapper/gradle-wrapper.properties'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
 
 permissions:
   contents: write
@@ -76,11 +83,11 @@ jobs:
         with:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: app/build/outputs/apk/debug/app-debug.apk
-          asset_name: mytv-debug.apk
+          asset_name: bizzflix-debug.apk
           asset_content_type: application/vnd.android.package-archive
 
       - name: Upload APK as Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mytv-debug.apk
+          name: bizzflix-debug.apk
           path: app/build/outputs/apk/debug/app-debug.apk

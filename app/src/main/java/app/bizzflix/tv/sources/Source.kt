@@ -1,4 +1,4 @@
-package com.you.mytv.sources
+package app.bizzflix.tv.sources
 
 /** Interface for a streaming source: given a TMDB ID, return playable stream URLs. */
 interface Source {

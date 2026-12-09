@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.you.mytv"
+    namespace = "app.bizzflix.tv"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.you.mytv"
+        applicationId = "app.bizzflix.tv"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

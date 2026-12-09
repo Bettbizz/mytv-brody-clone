@@ -1,4 +1,4 @@
-package com.you.mytv.ui
+package app.bizzflix.tv.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,8 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.you.mytv.channels.ClockScheduler
-import com.you.mytv.tmdb.TmdbApi
+import app.bizzflix.tv.channels.ClockScheduler
+import app.bizzflix.tv.tmdb.TmdbApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

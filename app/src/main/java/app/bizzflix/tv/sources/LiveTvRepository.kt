@@ -1,4 +1,4 @@
-package com.you.mytv.sources
+package app.bizzflix.tv.sources
 
 import android.content.Context
 import android.content.res.AssetManager

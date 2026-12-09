@@ -1,4 +1,4 @@
-package com.you.mytv.ui
+package app.bizzflix.tv.ui
 
 import android.content.Intent
 import android.os.Bundle
@@ -24,10 +24,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 import coil.compose.AsyncImage
-import com.you.mytv.sources.LiveTvRepository
-import com.you.mytv.tmdb.Title
-import com.you.mytv.tmdb.TmdbApi
-import com.you.mytv.ui.player.PlayerActivity
+import app.bizzflix.tv.sources.LiveTvRepository
+import app.bizzflix.tv.tmdb.Title
+import app.bizzflix.tv.tmdb.TmdbApi
+import app.bizzflix.tv.ui.player.PlayerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

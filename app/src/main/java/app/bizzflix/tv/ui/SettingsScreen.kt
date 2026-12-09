@@ -1,4 +1,4 @@
-package com.you.mytv.ui
+package app.bizzflix.tv.ui
 
 import android.content.Context
 import android.content.SharedPreferences

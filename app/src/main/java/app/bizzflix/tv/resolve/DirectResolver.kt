@@ -1,6 +1,6 @@
-package com.you.mytv.resolve
+package app.bizzflix.tv.resolve
 
-import com.you.mytv.sources.StreamUrl
+import app.bizzflix.tv.sources.StreamUrl
 
 /**
  * Decides whether a resolved URL can be handed straight to ExoPlayer.

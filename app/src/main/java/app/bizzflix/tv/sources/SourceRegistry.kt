@@ -1,4 +1,4 @@
-package com.you.mytv.sources
+package app.bizzflix.tv.sources
 
 /**
  * Registry of streaming sources.

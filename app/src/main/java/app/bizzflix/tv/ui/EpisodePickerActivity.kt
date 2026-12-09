@@ -1,4 +1,4 @@
-package com.you.mytv.ui
+package app.bizzflix.tv.ui
 
 import android.content.Intent
 import android.os.Bundle

@@ -1,4 +1,4 @@
-package com.you.mytv.sniff
+package app.bizzflix.tv.sniff
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -14,7 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.you.mytv.sources.StreamUrl
+import app.bizzflix.tv.sources.StreamUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
