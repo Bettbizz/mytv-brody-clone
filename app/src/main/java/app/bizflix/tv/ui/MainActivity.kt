@@ -4,46 +4,39 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Alignment.Companion.CenterVertically
-import androidx.compose.ui.Alignment.Companion.TopStart
-import androidx.compose.ui.Alignment.Companion.BottomCenter
-import androidx.compose.ui.Alignment.Companion.Center
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.Library
-import app.bizflix.tv.data.Library.Saved
+import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.browse.Actions
+import app.bizflix.tv.ui.browse.Hero
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
 import app.bizflix.tv.ui.browse.RowSpec
+import app.bizflix.tv.ui.browse.Tile
 import app.bizflix.tv.ui.browse.TileKind
+import app.bizflix.tv.ui.browse.toTile
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.collections.buildList
-import kotlin.collections.buildMap
 
-/** New Bizflix home screen with immersive billboard + rows. */
+/** New Bizflix home screen: immersive billboard + rows. */
 class MainActivity : ComponentActivity() {
 
     private val tmdb = TmdbApi()
@@ -51,170 +44,165 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Init library (SharedPreferences) first
+        // Init on-device library and the bundled Live TV playlists.
         Library.init(this)
+        LiveTvRepository.init(this)
 
-        // Check for updates after a short delay to let UI load first
+        // Check for updates once the UI has settled.
         Handler(Looper.getMainLooper()).postDelayed({
-            app.bizflix.tv.ui.UpdateChecker.checkForUpdates(this)
-        }, 3000)
+            runCatching { UpdateChecker.checkForUpdates(this) }
+        }, 4000)
+
+        val actions = Actions(
+            openDetails = { title -> playTitle(title, 1, 1) },
+            play = { title, season, episode -> playTitle(title, season, episode) },
+            playLive = { provider, index, name -> playLive(provider, index, name) }
+        )
 
         setContent {
             MaterialTheme {
-                BizflixHomeScreen(onExit = { finish() })
+                BizflixHome(
+                    tmdb = tmdb,
+                    actions = actions,
+                    onExit = { finish() }
+                )
             }
         }
+    }
+
+    private fun playTitle(title: Title, season: Int, episode: Int) {
+        startActivity(
+            Intent(this, PlayerActivity::class.java).apply {
+                putExtra("tmdb_id", title.id)
+                putExtra("name", title.name)
+                putExtra("is_series", title.isTv)
+                putExtra("season", season)
+                putExtra("episode", episode)
+            }
+        )
+    }
+
+    private fun playLive(provider: String, index: Int, name: String) {
+        startActivity(
+            Intent(this, PlayerActivity::class.java).apply {
+                putExtra("tmdb_id", -1)
+                putExtra("name", name)
+                putExtra("is_series", false)
+                putExtra("queryOverride", "$provider:$index")
+            }
+        )
     }
 }
 
 @Composable
-fun BizflixHomeScreen(onExit: () -> Unit) {
-    val rows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
-    val isLoading by remember { mutableStateOf(true) }
+private fun BizflixHome(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
+    var rows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
 
-    // Actions passed to the browse screen
-    val actions = remember {
-        Actions(
-            openDetails = { title ->
-                // Could open a details screen here; for now just play
-                val intent = Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                    putExtra("tmdb_id", title.id)
-                    putExtra("name", title.name)
-                    putExtra("is_series", title.isTv)
-                    putExtra("season", 1)
-                    putExtra("episode", 1)
-                }
-                startActivity(intent)
-            },
-            play = { title, season, episode ->
-                val intent = Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                    putExtra("tmdb_id", title.id)
-                    putExtra("name", title.name)
-                    putExtra("is_series", title.isTv)
-                    putExtra("season", season)
-                    putExtra("episode", episode)
-                }
-                startActivity(intent)
-            },
-            playLive = { provider, index, name ->
-                val intent = Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                    putExtra("tmdb_id", -1)
-                    putExtra("name", name)
-                    putExtra("is_series", false)
-                    putExtra("queryOverride", "$provider:$index")
-                }
-                startActivity(intent)
-            }
-        )
-    }
-
-    // Load TMDB data on first composition
     LaunchedEffect(Unit) {
-        loadData()
-    }
-
-    fun loadData() {
-        isLoading = true
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val trending = tmdb.trending()
-            val topRated = tmdb.topRated()
-            val popular = tmdb.popularMovies()
-            val liveTv = loadLiveTvRows()
-
-            val newRows = buildList<RowSpec> {
-                // Continue Watching (from Library)
-                val continue = Library.continueWatching.map { saved ->
-                    saved.toTitle().toTile(
-                        kind = app.bizflix.tv.ui.browse.TileKind.LANDSCAPE,
-                        actions = actions,
-                        progress = 0f
-                    )
-                }
-                if (continue.isNotEmpty()) {
-                    add(RowSpec("continue", "Continue Watching", continue))
-                }
-
-                // My List
-                val myList = Library.myList.map { saved ->
-                    saved.toTitle().toTile(
-                        kind = app.bizflix.tv.ui.browse.TileKind.POSTER,
-                        actions = actions
-                    )
-                }
-                if (myList.isNotEmpty()) {
-                    add(RowSpec("mylist", "My List", myList))
-                }
-
-                // Trending Now
-                add(RowSpec("trending", "Trending Now",
-                    trending.mapIndexed { i, t -> t.toTile(app.bizflix.tv.ui.browse.TileKind.LANDSCAPE, actions, rank = i + 1) }
-                ))
-
-                // Top Rated
-                add(RowSpec("toprated", "Top Rated",
-                    topRated.mapIndexed { i, t -> t.toTile(app.bizflix.tv.ui.browse.TileKind.POSTER, actions, rank = i + 1) }
-                ))
-
-                // Popular Movies
-                add(RowSpec("popular", "Popular Movies",
-                    popular.mapIndexed { i, t -> t.toTile(app.bizflix.tv.ui.browse.TileKind.POSTER, actions, rank = i + 1) }
-                ))
-
-                // Live TV rows
-                addAll(liveTv)
-            }
-
-            kotlinx.coroutines.withContext(Dispatchers.Main) {
-                rows = newRows
-                isLoading = false
-            }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { buildRows(tmdb, actions) }
+                .onFailure { Log.e("Bizflix", "Failed to build home rows", it) }
+                .getOrDefault(emptyList())
         }
+        rows = loaded
+        loading = false
     }
 
-    fun loadLiveTvRows(): List<RowSpec> {
-        val liveRows = mutableListOf<RowSpec>()
-        try {
-            val providers = app.bizflix.tv.sources.LiveTvRepository.getProviders()
-            for (provider in providers) {
-                val channels = app.bizflix.tv.sources.LiveTvRepository.getChannels(provider)
-                if (channels.isNotEmpty()) {
-                    val tiles = channels.mapIndexed { i, ch ->
-                        app.bizflix.tv.ui.browse.Tile(
-                            key = "live_${provider}_$i",
-                            kind = app.bizflix.tv.ui.browse.TileKind.CHANNEL,
-                            imageUrl = ch.logo,
-                            title = ch.name,
-                            hero = app.bizflix.tv.ui.browse.Hero(
-                                key = "live_${provider}_$i",
-                                title = ch.name,
-                                overview = "Live: ${ch.group ?: provider}",
-                                backdropUrl = ch.logo,
-                                onPlay = { actions.playLive(provider, i, ch.name) }
-                            ),
-                            onClick = { actions.playLive(provider, i, ch.name) }
-                        )
-                    }
-                    liveRows.add(RowSpec("live_$provider", provider, tiles))
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("Bizflix", "Failed to load live TV", e)
-        }
-        return liveRows
-    }
-
-    if (isLoading) {
-        Box(
-            Modifier.fillMaxSize().background(app.bizflix.tv.ui.theme.BX.Bg),
-            contentAlignment = androidx.compose.ui.Alignment.Center
-        ) {
-            androidx.compose.material3.CircularProgressIndicator(color = app.bizflix.tv.ui.theme.BX.Red)
+    if (loading) {
+        Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = BX.Red)
         }
     } else {
-        ImmersiveBrowseScreen(
-            rows = rows,
+        ImmersiveBrowseScreen(rows = rows, actions = actions, onExit = onExit)
+    }
+}
+
+private fun buildRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
+    val rows = mutableListOf<RowSpec>()
+
+    val resume = Library.continueWatching.map { saved ->
+        saved.toTitle().toTile(
+            kind = TileKind.LANDSCAPE,
             actions = actions,
-            onExit = onExit
+            season = saved.season,
+            episode = saved.episode,
+            playOnClick = true
         )
     }
+    if (resume.isNotEmpty()) rows += RowSpec("continue", "Continue Watching", resume)
+
+    val mine = Library.myList.map { saved ->
+        saved.toTitle().toTile(
+            kind = TileKind.POSTER,
+            actions = actions,
+            season = saved.season,
+            episode = saved.episode,
+            playOnClick = true
+        )
+    }
+    if (mine.isNotEmpty()) rows += RowSpec("mylist", "My List", mine)
+
+    val trending = tmdb.trending()
+    if (trending.isNotEmpty()) {
+        rows += RowSpec(
+            "trending",
+            "Trending Now",
+            trending.map { title -> title.toTile(TileKind.LANDSCAPE, actions, playOnClick = true) }
+        )
+    }
+
+    val topRated = tmdb.topRated()
+    if (topRated.isNotEmpty()) {
+        rows += RowSpec(
+            "toprated",
+            "Top Rated",
+            topRated.map { title -> title.toTile(TileKind.POSTER, actions) }
+        )
+    }
+
+    val popular = tmdb.popularMovies()
+    if (popular.isNotEmpty()) {
+        rows += RowSpec(
+            "popular",
+            "Popular Movies",
+            popular.map { title -> title.toTile(TileKind.POSTER, actions) }
+        )
+    }
+
+    rows += liveRows(actions)
+    return rows
+}
+
+private fun liveRows(actions: Actions): List<RowSpec> {
+    val rows = mutableListOf<RowSpec>()
+    val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
+
+    for (provider in providers) {
+        val channels = runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
+        if (channels.isEmpty()) continue
+
+        val tiles = channels.mapIndexed { index, channel ->
+            val key = "live_${provider}_$index"
+            val logo = channel.logo?.takeIf { it.isNotBlank() }
+            Tile(
+                key = key,
+                kind = TileKind.CHANNEL,
+                imageUrl = logo,
+                title = channel.name,
+                hero = Hero(
+                    key = key,
+                    title = channel.name,
+                    overview = "Live TV • ${channel.group ?: provider}",
+                    meta = listOfNotNull(channel.group, "Live"),
+                    artUrl = logo,
+                    badge = "LIVE",
+                    onPlay = { actions.playLive(provider, index, channel.name) }
+                ),
+                onClick = { actions.playLive(provider, index, channel.name) }
+            )
+        }
+        rows += RowSpec("live_$provider", provider, tiles)
+    }
+    return rows
 }

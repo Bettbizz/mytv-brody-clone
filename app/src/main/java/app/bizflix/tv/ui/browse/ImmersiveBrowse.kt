@@ -1,20 +1,14 @@
 package app.bizflix.tv.ui.browse
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,9 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,49 +27,33 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.Alignment.Companion.CenterVertically
-import androidx.compose.ui.Alignment.Companion.TopStart
-import androidx.compose.ui.Alignment.Companion.BottomCenter
-import androidx.compose.ui.Alignment.Companion.Center
-import app.bizflix.tv.data.Library
-import app.bizflix.tv.tmdb.TmdbApi
+import coil.compose.AsyncImage
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.FocusBox
 import app.bizflix.tv.ui.theme.Ic
 import app.bizflix.tv.ui.theme.PillButton
 import app.bizflix.tv.ui.theme.SkeletonBox
-import coil.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.collections.buildMap
-import kotlin.collections.buildList
 
 /**
- * Option B: a pinned billboard that follows focus, with the rows underneath. Moving the
- * remote across the rows swaps the backdrop, logo, synopsis and buttons for whatever is focused.
+ * The immersive home screen: a pinned billboard at the top that follows tile focus,
+ * with the content rows underneath. Moving the remote across a row swaps the backdrop,
+ * title, synopsis and buttons for whatever is focused.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ImmersiveBrowseScreen(
     rows: List<RowSpec>,
@@ -85,298 +61,333 @@ fun ImmersiveBrowseScreen(
     modifier: Modifier = Modifier,
     onExit: () -> Unit = {}
 ) {
-    val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
-    var focusedTileRequester by remember { mutableStateOf<FocusRequester?>(null) }
+    val firstTileRequester = remember { FocusRequester() }
 
-    // Initial hero = first tile of first row
     LaunchedEffect(rows) {
-        focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero
+        if (focusedHero == null) focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero
+    }
+    LaunchedEffect(rows) {
+        if (rows.isNotEmpty()) runCatching { firstTileRequester.requestFocus() }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        // ==================== BACKGROUND / BILLBOARD ====================
-        Box(Modifier.fillMaxSize()) {
-            // Backdrop
-            AsyncImage(
-                model = focusedHero?.backdropUrl,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-                placeholder = { SkeletonBox(Modifier.fillMaxSize()) }
-            )
+    BoxWithConstraints(modifier.fillMaxSize().background(BX.Bg)) {
+        val compact = maxHeight < 620.dp
+        val edge = if (compact) 40.dp else 56.dp
+        val billboardTop = if (compact) 60.dp else 92.dp
+        val rowsTop = if (compact) maxHeight * 0.58f else maxHeight * 0.54f
 
-            // Dark gradient overlay
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to BX.Black.copy(alpha = 0f),
-                            0.5f to BX.Black.copy(alpha = 0.6f),
-                            1f to BX.Black
-                        )
-                    )
-            )
-
-            // Billboard content (left side)
-            Column(
-                Modifier
-                    .fillMaxHeight()
-                    .padding(64.dp)
-                    .widthIn(min = 0.dp, max = 720.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.Start
-            ) {
-                // Badge row
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    focusedHero?.match?.let { m ->
-                        Box(
-                            Modifier.padding(8.dp, 4.dp)
-                                .background(BX.Green, RoundedCornerShape(4.dp))
-                        ) {
-                            Text("  $m% Match  ", color = BX.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, Modifier.padding(8.dp, 4.dp))
-                        }
-                    }
-                    focusedHero?.isTv == true && {
-                        Box(
-                            Modifier.padding(8.dp, 4.dp)
-                                .background(BX.Red, RoundedCornerShape(4.dp))
-                        ) {
-                            Text("  Series  ", color = BX.Ink, fontWeight = FontWeight.Bold, fontSize = 12.sp, Modifier.padding(8.dp, 4.dp))
-                        }
-                    }
-                }
-
-                // Title
-                Text(
-                    text = focusedHero?.title ?: "",
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BX.Ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+        // ---------- backdrop ----------
+        Crossfade(targetState = focusedHero?.backdropUrl, label = "backdrop") { url ->
+            if (url != null) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
                 )
-
-                // Meta chips
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    focusedHero?.meta?.forEach { m ->
-                        Text(text = m, fontSize = 16.sp, color = BX.Ink2)
-                    }
-                }
-
-                // Overview
-                Text(
-                    text = focusedHero?.overview ?: "",
-                    fontSize = 18.sp,
-                    color = BX.Ink2,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(600.dp)
-                )
-
-                // Action buttons
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PillButton(text = "Play", icon = Ic.Play, onClick = { focusedHero?.onPlay?.invoke() })
-                    PillButton(text = "Info", icon = Ic.Info, filled = false, onClick = { focusedHero?.onInfo?.invoke() })
-                    focusedHero?.saved?.let { s ->
-                        PillButton(
-                            text = if (s.isTv) "Resume S${s.season}E${s.episode}" else "Resume",
-                            icon = Ic.Play,
-                            filled = false,
-                            onClick = { focusedHero?.onPlay?.invoke() }
-                        )
-                    }
-                    Library.Settings.autoPreview.get()?.let { _ ->
-                        PillButton(text = "My List", icon = Ic.Plus, filled = false, onClick = {
-                            focusedHero?.tmdbId?.let { id ->
-                                // toggle my list would need access to Library
-                            }
-                        })
-                    }
-                }
-
-                // Episodes strip (for series)
-                focusedHero?.let { h ->
-                    if (h.isTv && h.saved != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Episodes", fontSize = 16.sp, color = BX.Ink2)
-                            (h.saved.season..h.saved.season + 4).forEach { ep ->
-                                Box(
-                                    Modifier
-                                        .size(40.dp)
-                                        .background(BX.PanelHi, RoundedCornerShape(4.dp))
-                                        .wrapContentSize(Alignment.Center)
-                                ) {
-                                    Text("E$ep", fontSize = 12.sp, color = BX.Muted, textAlign = TextAlign.Center)
-                                }
-                            }
-                        }
-                    }
-                }
+            } else {
+                Box(Modifier.fillMaxSize().background(BX.Bg))
             }
         }
 
-        // ==================== ROWS LIST ====================
-        Column(Modifier.fillMaxSize().padding(top = 200.dp)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 120.dp)
-                    .background(BX.Bg),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(32.dp)
-            ) {
-                itemsIndexed(rows) { rowIdx, row ->
-                    Row(
-                        Modifier.padding(horizontal = 64.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        // Row title
-                        Text(text = row.title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = BX.Ink, modifier = Modifier
-                            .width(320.dp)
-                            .align(Alignment.CenterVertically)
-                        )
-
-                        // Tiles
-                        val tileWidth = when (row.tiles.firstOrNull()?.kind) {
-                            TileKind.LANDSCAPE -> 320.dp
-                            TileKind.POSTER -> 160.dp
-                            TileKind.TOP10 -> 140.dp
-                            TileKind.CHANNEL -> 240.dp
-                            else -> 160.dp
-                        }
-
-                        val tileHeight = when (row.tiles.firstOrNull()?.kind) {
-                            TileKind.LANDSCAPE -> 180.dp
-                            TileKind.POSTER -> 240.dp
-                            TileKind.TOP10 -> 210.dp
-                            TileKind.CHANNEL -> 135.dp
-                            else -> 240.dp
-                        }
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(start = 320.dp + 16.dp, end = 64.dp)
-                        ) {
-                            itemsIndexed(row.tiles) { tileIdx, tile ->
-                                val requester = remember { FocusRequester() }
-                                val hasFocus = remember { mutableStateOf(false) }
-                                val scale = remember { mutableStateOf(1f) }
-
-                                FocusBox(
-                                    modifier = Modifier
-                                        .size(tileWidth, tileHeight)
-                                        .fillMaxHeight()
-                                        .focusRequester(requester)
-                                        .onFocusChanged { f ->
-                                            hasFocus.value = f.isFocused
-                                            if (f.isFocused) {
-                                                focusedHero = tile.hero
-                                                focusedTileRequester = requester
-                                            }
-                                        },
-                                    hasFocus = hasFocus.value,
-                                    content = {
-                                        Box(Modifier.fillMaxSize()) {
-                                            AsyncImage(
-                                                model = tile.imageUrl,
-                                                contentDescription = tile.title,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(RoundedCornerShape(8.dp)),
-                                                contentScale = ContentScale.Crop,
-                                                placeholder = { SkeletonBox(Modifier.fillMaxSize()) }
-                                            )
-
-                                            // Progress bar
-                                            if (tile.progress > 0f) {
-                                                Box(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .height(4.dp)
-                                                        .align(Alignment.BottomCenter)
-                                                        .background(BX.Muted, RoundedCornerShape(2.dp))
-                                                ) {
-                                                    Box(
-                                                        Modifier
-                                                            .fillMaxHeight()
-                                                            .width(tile.progress * 1f)
-                                                            .background(BX.Red, RoundedCornerShape(2.dp))
-                                                    )
-                                                }
-                                            }
-
-                                            // Rank badge (for top10)
-                                            if (tile.kind == TileKind.TOP10 && tile.rank > 0) {
-                                                Box(
-                                                    Modifier
-                                                        .padding(8.dp)
-                                                        .align(Alignment.TopStart)
-                                                        .background(BX.Red, RoundedCornerShape(4.dp))
-                                                ) {
-                                                    Text("#${tile.rank}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BX.Ink, Modifier.padding(8.dp, 4.dp))
-                                                }
-                                            }
-
-                                            // Title overlay
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(8.dp)
-                                                    .align(Alignment.BottomCenter)
-                                            ) {
-                                                Text(
-                                                    text = tile.title,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = BX.Ink,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Box(Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .focusable()
-                                    ) {
-                                        // Focusable area
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ==================== BOTTOM NAV HINT ====================
+        // ---------- scrim so text always reads ----------
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(80.dp)
-                .align(Alignment.BottomCenter)
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to BX.Black.copy(alpha = 0f),
-                        1f to BX.Black
+                        0f to BX.Black.copy(alpha = 0.30f),
+                        0.45f to BX.Black.copy(alpha = 0.72f),
+                        1f to BX.Bg
                     )
                 )
+        )
+
+        // ---------- brand bar ----------
+        Row(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = edge, top = if (compact) 18.dp else 26.dp)
+                .height(36.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                Modifier.padding(horizontal = 64.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clickable(onClick = onExit),
+                contentAlignment = Alignment.Center
             ) {
-                DrawIcon(Ic.Back, 28.dp, BX.Muted)
-                DrawIcon(Ic.Play, 28.dp, BX.Ink2)
-                DrawIcon(Ic.Info, 28.dp, BX.Muted)
+                DrawIcon(Ic.Back, 22.dp, BX.Muted)
+            }
+            Text(
+                text = "BIZFLIX",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                color = BX.Red
+            )
+            Text(
+                text = "  Movies  •  Series  •  Live TV",
+                fontSize = 13.sp,
+                color = BX.Muted
+            )
+        }
+
+        // ---------- billboard ----------
+        Billboard(
+            hero = focusedHero,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = edge, top = billboardTop)
+                .widthIn(max = maxWidth * 0.60f)
+        )
+
+        // ---------- rows ----------
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = rowsTop, bottom = if (compact) 24.dp else 40.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 26.dp)
+        ) {
+            itemsIndexed(rows, key = { _, row -> row.id }) { rowIndex, row ->
+                BrowseRow(
+                    row = row,
+                    edge = edge,
+                    firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
+                    onFocusHero = { focusedHero = it }
+                )
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------- billboard
+
+@Composable
+private fun Billboard(hero: Hero?, modifier: Modifier = Modifier) {
+    Column(
+        modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            hero?.match?.let { m ->
+                Box(
+                    Modifier
+                        .background(BX.Green, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text("$m% Match", color = BX.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+            if (hero?.isTv == true) {
+                Box(
+                    Modifier
+                        .background(BX.Red, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text("SERIES", color = BX.Ink, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+            hero?.badge?.let { b ->
+                Box(
+                    Modifier
+                        .background(BX.PanelHi, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(b, color = BX.Ink2, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Live channel logo (channel tiles have no backdrop).
+        if (hero?.artUrl != null && hero.backdropUrl == null) {
+            AsyncImage(
+                model = hero.artUrl,
+                contentDescription = null,
+                modifier = Modifier.height(64.dp).widthIn(max = 160.dp),
+                contentScale = ContentScale.Fit
+            )
+        }
+
+        Text(
+            text = hero?.title ?: "",
+            fontSize = 42.sp,
+            fontWeight = FontWeight.Bold,
+            color = BX.Ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (hero?.meta?.isNotEmpty() == true) {
+            Text(
+                text = hero.meta.joinToString("   •   "),
+                fontSize = 15.sp,
+                color = BX.Ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (!hero?.overview.isNullOrBlank()) {
+            Text(
+                text = hero?.overview.orEmpty(),
+                fontSize = 16.sp,
+                color = BX.Ink2,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PillButton(
+                text = "Play",
+                icon = Ic.Play,
+                onClick = { hero?.onPlay?.invoke() }
+            )
+            PillButton(
+                text = "More Info",
+                icon = Ic.Info,
+                filled = false,
+                onClick = { hero?.onInfo?.invoke() }
+            )
+            hero?.saved?.let { saved ->
+                PillButton(
+                    text = if (saved.isTv) "Resume S${saved.season}E${saved.episode}" else "Resume",
+                    icon = Ic.Play,
+                    filled = false,
+                    onClick = { hero?.onPlay?.invoke() }
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- rows
+
+@Composable
+private fun BrowseRow(
+    row: RowSpec,
+    edge: Dp,
+    firstTileRequester: FocusRequester?,
+    onFocusHero: (Hero) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = row.title,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = BX.Ink,
+            modifier = Modifier.padding(start = edge)
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = edge)
+        ) {
+            itemsIndexed(row.tiles, key = { _, tile -> tile.key }) { index, tile ->
+                TileView(
+                    tile = tile,
+                    requester = if (index == 0) firstTileRequester else null,
+                    onFocusHero = onFocusHero
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileView(
+    tile: Tile,
+    requester: FocusRequester?,
+    onFocusHero: (Hero) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fallbackRequester = remember { FocusRequester() }
+    val focusRequester = requester ?: fallbackRequester
+    val size = tileSize(tile.kind)
+
+    Box(
+        Modifier
+            .width(size.first)
+            .height(size.second)
+            .focusRequester(focusRequester)
+            .onFocusChanged { state ->
+                focused = state.isFocused
+                if (state.isFocused) onFocusHero(tile.hero)
+            }
+            .clickable(onClick = tile.onClick)
+    ) {
+        FocusBox(Modifier.fillMaxSize(), focused) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(BX.Panel)) {
+                if (!tile.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = tile.imageUrl,
+                        contentDescription = tile.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    SkeletonBox(Modifier.fillMaxSize())
+                }
+
+                // Channel name strip.
+                if (tile.kind == TileKind.CHANNEL) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(0f to BX.Black.copy(alpha = 0f), 1f to BX.Black))
+                    )
+                    Text(
+                        text = tile.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = BX.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                    )
+                }
+
+                // Rank badge.
+                if (tile.rank > 0) {
+                    Box(
+                        Modifier
+                            .padding(6.dp)
+                            .align(Alignment.TopStart)
+                            .background(BX.Red, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("#${tile.rank}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BX.Ink)
+                    }
+                }
+
+                // Watch progress.
+                if (tile.progress > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(BX.Muted.copy(alpha = 0.5f))
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(tile.progress.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(BX.Red)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun tileSize(kind: TileKind): Pair<Dp, Dp> = when (kind) {
+    TileKind.LANDSCAPE -> 300.dp to 169.dp
+    TileKind.POSTER -> 150.dp to 225.dp
+    TileKind.TOP10 -> 140.dp to 210.dp
+    TileKind.CHANNEL -> 200.dp to 112.dp
 }

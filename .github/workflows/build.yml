@@ -90,11 +90,11 @@ jobs:
         with:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: app/build/outputs/apk/debug/app-debug.apk
-          asset_name: bizzflix-debug.apk
+          asset_name: bizflix-debug.apk
           asset_content_type: application/vnd.android.package-archive
 
       - name: Upload APK as Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bizzflix-debug.apk
+          name: bizflix-debug.apk
           path: app/build/outputs/apk/debug/app-debug.apk

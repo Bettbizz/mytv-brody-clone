@@ -44,15 +44,5 @@
             android:name=".ui.player.PlayerActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard" />
-
-        <activity
-            android:name=".ui.player.EpisodePickerDialog"
-            android:exported="false"
-            android:screenOrientation="landscape" />
-
-        <activity
-            android:name=".ui.player.QualitySelectorDialog"
-            android:exported="false"
-            android:screenOrientation="landscape" />
     </application>
 </manifest>

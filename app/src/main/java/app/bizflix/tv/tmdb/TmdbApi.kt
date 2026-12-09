@@ -148,7 +148,7 @@ class TmdbApi {
     }
 
     fun searchMulti(query: String): List<Title> {
-        val url = "https://api.themoviedb.org/3/search/multi?api_key=$apiKey&query=${query.encodeToUrl()}&language=en-US&page=1"
+        val url = "https://api.themoviedb.org/3/search/multi?api_key=$apiKey&query=${java.net.URLEncoder.encode(query, "UTF-8")}&language=en-US&page=1"
         val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
         val results = (json["results"] as? List<Map<String, Any>>) ?: return emptyList()
         return results.mapNotNull { map ->

@@ -60,20 +60,20 @@ object Library {
     // ------------------------------------------------------------------ settings
 
     object Settings {
-        private fun p() = prefs
+        private fun p() = Library.prefs
         var autoPreview: Boolean
             get() = p().getBoolean("auto_preview", true)
-            set(v) { p().edit().putBoolean("auto_preview", v).apply(); version++ }
+            set(v) { p().edit().putBoolean("auto_preview", v).apply(); Library.version++ }
         /** "Auto", "1080p", "720p" or "480p". */
         var quality: String
             get() = p().getString("quality", "Auto") ?: "Auto"
-            set(v) { p().edit().putString("quality", v).apply(); version++ }
+            set(v) { p().edit().putString("quality", v).apply(); Library.version++ }
         var subtitlesOn: Boolean
             get() = p().getBoolean("subtitles_on", false)
-            set(v) { p().edit().putBoolean("subtitles_on", v).apply(); version++ }
+            set(v) { p().edit().putBoolean("subtitles_on", v).apply(); Library.version++ }
         var audioLanguage: String
             get() = p().getString("audio_language", "en") ?: "en"
-            set(v) { p().edit().putString("audio_language", v).apply(); version++ }
+            set(v) { p().edit().putString("audio_language", v).apply(); Library.version++ }
     }
 
     // ------------------------------------------------------------------ lists
@@ -91,17 +91,17 @@ object Library {
     }
 
     /** Continue Watching: most recent first, capped at 30. */
-    val continueWatching: MutableList<Saved>
+    var continueWatching: MutableList<Saved>
         get() = readList("continue_watching")
         set(v) = writeList("continue_watching", v.take(30))
 
     /** My List: user-curated, no cap. */
-    val myList: MutableList<Saved>
+    var myList: MutableList<Saved>
         get() = readList("my_list")
         set(v) = writeList("my_list", v)
 
     /** Recently added to My List (for the "New" row). */
-    val recentlyAdded: MutableList<Saved>
+    var recentlyAdded: MutableList<Saved>
         get() = readList("recently_added")
         set(v) = writeList("recently_added", v.take(50))
 

@@ -12,14 +12,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,30 +33,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** Bizflix design tokens: the Netflix palette. */
 object BX {
@@ -77,41 +72,99 @@ enum class Ic { Play, Pause, Info, Search, Back, Back10, Fwd10, Next, Episodes, 
 /** Hand-drawn icons so the app needs no icon library. */
 @Composable
 fun DrawIcon(ic: Ic, size: Dp = 24.dp, color: Color = BX.Ink, modifier: Modifier = Modifier) {
-    val path = remember { ic.path }
-    Box(
-        modifier
-            .size(size)
-            .graphicsLayer { scaleX = 1f; scaleY = 1f }
-    ) {
-        Canvas(modifier.size(size)) {
-            val s = size.toPx() / 24f
-            scale(s) { drawPath(path, color, style = Stroke(2f * s, StrokeCap.Round, StrokeJoin.Round)) }
+    Canvas(modifier.size(size)) { drawIcon(ic, color) }
+}
+
+private fun DrawScope.drawIcon(ic: Ic, color: Color) {
+    val u = size.minDimension / 24f
+    val w = 2f * u
+    fun p(x: Float, y: Float) = Offset(x * u, y * u)
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+        drawLine(color, p(x1, y1), p(x2, y2), strokeWidth = w, cap = StrokeCap.Round)
+    fun box(l: Float, t: Float, r: Float, b: Float) =
+        drawRect(color, topLeft = p(l, t), size = Size((r - l) * u, (b - t) * u), style = Stroke(w))
+    fun circle(cx: Float, cy: Float, r: Float) =
+        drawCircle(color, radius = r * u, center = p(cx, cy), style = Stroke(w))
+
+    when (ic) {
+        Ic.Play -> {
+            val path = Path().apply {
+                moveTo(8 * u, 4.5f * u)
+                lineTo(19.5f * u, 12 * u)
+                lineTo(8 * u, 19.5f * u)
+                close()
+            }
+            drawPath(path, color)
+        }
+        Ic.Pause -> {
+            drawRect(color, p(8f, 5f), Size(3 * u, 14 * u))
+            drawRect(color, p(13f, 5f), Size(3 * u, 14 * u))
+        }
+        Ic.Info -> {
+            circle(12f, 12f, 9f)
+            line(12f, 11f, 12f, 17f)
+            drawCircle(color, radius = 1.3f * u, center = p(12f, 7.6f))
+        }
+        Ic.Search -> {
+            circle(10.5f, 10.5f, 6.5f)
+            line(15.5f, 15.5f, 20.5f, 20.5f)
+        }
+        Ic.Back -> {
+            line(15f, 4.5f, 8f, 12f)
+            line(8f, 12f, 15f, 19.5f)
+        }
+        Ic.Back10 -> {
+            line(11f, 6f, 5f, 12f)
+            line(5f, 12f, 11f, 18f)
+            line(18f, 6f, 12f, 12f)
+            line(12f, 12f, 18f, 18f)
+        }
+        Ic.Fwd10 -> {
+            line(13f, 6f, 19f, 12f)
+            line(19f, 12f, 13f, 18f)
+            line(6f, 6f, 12f, 12f)
+            line(12f, 12f, 6f, 18f)
+        }
+        Ic.Next -> {
+            line(8f, 6f, 16f, 12f)
+            line(16f, 12f, 8f, 18f)
+            line(19f, 6f, 19f, 18f)
+        }
+        Ic.Episodes -> {
+            box(3f, 6f, 9f, 18f)
+            box(9f, 6f, 15f, 18f)
+            box(15f, 6f, 21f, 18f)
+        }
+        Ic.Subs -> {
+            box(3f, 7f, 21f, 17f)
+            line(7f, 11f, 12f, 11f)
+            line(7f, 14f, 17f, 14f)
+        }
+        Ic.Quality -> {
+            box(3f, 7f, 21f, 17f)
+            line(8f, 10f, 8f, 14f)
+            line(12f, 10f, 12f, 14f)
+            line(16f, 10f, 16f, 14f)
+        }
+        Ic.Plus -> {
+            line(12f, 5f, 12f, 19f)
+            line(5f, 12f, 19f, 12f)
+        }
+        Ic.Check -> {
+            line(5f, 12.5f, 10f, 17.5f)
+            line(10f, 17.5f, 19f, 7f)
+        }
+        Ic.Close -> {
+            line(6f, 6f, 18f, 18f)
+            line(18f, 6f, 6f, 18f)
         }
     }
 }
 
-private val Ic.path: Path
-    get() = when (this) {
-        Ic.Play -> Path().apply { moveTo(8f, 5f); lineTo(19f, 12f); lineTo(8f, 19f); close() }
-        Ic.Pause -> Path().apply { rect(8f, 5f, 10f, 19f); rect(14f, 5f, 16f, 19f) }
-        Ic.Info -> Path().apply { addCircle(12f, 12f, 10f); moveTo(12f, 7f); lineTo(12f, 13f); moveTo(12f, 16f); lineTo(12f, 16f) }
-        Ic.Search -> Path().apply { addCircle(11f, 11f, 7f); moveTo(16f, 16f); lineTo(21f, 21f) }
-        Ic.Back -> Path().apply { moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f) }
-        Ic.Back10 -> Path().apply { moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f); moveTo(9f, 12f); lineTo(9f, 12f) }
-        Ic.Fwd10 -> Path().apply { moveTo(9f, 18f); lineTo(15f, 12f); lineTo(9f, 6f) }
-        Ic.Next -> Path().apply { moveTo(9f, 18f); lineTo(15f, 12f); lineTo(9f, 6f) }
-        Ic.Episodes -> Path().apply { rect(4f, 8f, 8f, 16f); rect(10f, 8f, 14f, 16f); rect(16f, 8f, 20f, 16f) }
-        Ic.Subs -> Path().apply { rect(6f, 10f, 18f, 14f); moveTo(6f, 12f); lineTo(18f, 12f) }
-        Ic.Quality -> Path().apply { rect(6f, 10f, 18f, 14f); moveTo(12f, 10f); lineTo(12f, 14f); moveTo(6f, 12f); lineTo(18f, 12f) }
-        Ic.Plus -> Path().apply { moveTo(12f, 6f); lineTo(12f, 18f); moveTo(6f, 12f); lineTo(18f, 12f) }
-        Ic.Check -> Path().apply { moveTo(6f, 12f); lineTo(10f, 16f); lineTo(18f, 8f) }
-        Ic.Close -> Path().apply { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
-    }
-
 // ---------------------------------------------------------------------------- focus ring
 
 /**
- * A box that draws Netflix-style focus ring + scale + glow.
+ * A box that draws the Netflix-style focus ring + scale + glow.
  * Wrap any tile content with this and it will animate when focused.
  */
 @Composable
@@ -120,35 +173,35 @@ fun FocusBox(
     hasFocus: Boolean,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "")
     val scale by animateFloatAsState(
         targetValue = if (hasFocus) 1.06f else 1f,
-        animationSpec = tween(150, easing = LinearEasing)
+        animationSpec = tween(160, easing = LinearEasing),
+        label = "focusScale"
     )
-    val glowAlpha by animateFloatAsState(
+    val glow by animateFloatAsState(
         targetValue = if (hasFocus) 1f else 0f,
-        animationSpec = tween(200)
+        animationSpec = tween(200),
+        label = "focusGlow"
     )
 
     Box(
         modifier
-            .fillMaxSize()
             .graphicsLayer {
-                scaleX = scale; scaleY = scale
+                scaleX = scale
+                scaleY = scale
                 transformOrigin = TransformOrigin.Center
             }
-            .zIndex(if (hasFocus) 10 else 0)
+            .zIndex(if (hasFocus) 10f else 0f)
     ) {
-        if (hasFocus) {
+        content()
+        if (glow > 0f) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { this.alpha = glowAlpha }
-                    .background(BX.Red.copy(alpha = 0.15f))
-                    .border(4.dp, BX.Red, RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.06f * glow), RoundedCornerShape(8.dp))
+                    .border(3.dp, BX.Ink.copy(alpha = glow), RoundedCornerShape(8.dp))
             )
         }
-        content()
     }
 }
 
@@ -156,20 +209,21 @@ fun FocusBox(
 
 @Composable
 fun SkeletonBox(modifier: Modifier = Modifier.size(160.dp, 240.dp)) {
-    val shimmer = rememberInfiniteTransition(label = "")
-    val alpha by animateFloatAsState(
-        targetValue = 1f,
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val shimmer by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.6f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, delayMillis = 500, easing = LinearEasing),
+            animation = tween(900, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
-        )
+        ),
+        label = "shimmer"
     )
     Box(
         modifier
-            .fillMaxSize()
-            .background(BX.PanelHi)
-            .graphicsLayer { this.alpha = 0.4f + 0.3f * alpha }
             .clip(RoundedCornerShape(8.dp))
+            .background(BX.PanelHi)
+            .graphicsLayer { alpha = shimmer }
     )
 }
 
@@ -185,33 +239,55 @@ fun PillButton(
     filled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed = interactionSource.collectIsPressedAsState().value
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 1f
+            isPressed -> 0.96f
+            focused -> 1.05f
+            else -> 1f
+        },
+        animationSpec = tween(120),
+        label = "pillScale"
+    )
+
     val bgColor = if (filled) BX.Red else BX.PanelHi
-    val textColor = BX.Ink
-    val borderColor = if (filled) Color.Transparent else BX.Muted
+    val textColor = if (enabled) BX.Ink else BX.Ink.copy(alpha = 0.5f)
 
     Row(
         modifier
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .height(44.dp)
-            .fillMaxWidth()
-            .background(if (enabled) bgColor else bgColor.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-            .border(if (filled) 0.dp else 1.dp, borderColor, RoundedCornerShape(22.dp))
-            .clickable(enabled = enabled, interactionSource = interactionSource, onClick = onClick)
-            .graphicsLayer { scaleX = if (isPressed) 0.97f else 1f; scaleY = if (isPressed) 0.97f else 1f }
-            .then(modifier),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .height(48.dp)
+            .background(if (enabled) bgColor else bgColor.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
+            .border(
+                width = if (focused) 2.dp else if (filled) 0.dp else 1.dp,
+                color = if (focused) BX.Ink else BX.Muted,
+                shape = RoundedCornerShape(24.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 22.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         icon?.let {
             DrawIcon(it, 20.dp, textColor)
-            androidx.compose.foundation.layout.Spacer(Modifier.padding(end = 8.dp))
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) textColor else textColor.copy(alpha = 0.5f)
+            color = textColor
         )
     }
 }

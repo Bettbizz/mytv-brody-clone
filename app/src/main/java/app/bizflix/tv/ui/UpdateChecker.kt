@@ -14,9 +14,11 @@ import android.os.Environment
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -90,8 +92,8 @@ object UpdateChecker {
             val currentParts = current.split(".").map { it.toInt() }
 
             val maxParts = maxOf(latestParts.size, currentParts.size)
-            val latestPadded = latestParts.padEnd(maxParts, 0)
-            val currentPadded = currentParts.padEnd(maxParts, 0)
+            val latestPadded = List(maxParts) { i -> latestParts.getOrElse(i) { 0 } }
+            val currentPadded = List(maxParts) { i -> currentParts.getOrElse(i) { 0 } }
 
             for (i in 0 until maxParts) {
                 if (latestPadded[i] > currentPadded[i]) return true
