@@ -3,8 +3,11 @@ package com.you.mytv.resolve
 import com.you.mytv.sources.StreamUrl
 
 /**
- * Direct extraction for known file hosts (mixdrop, streamtape, voe, dood, filemoon, etc.).
- * Returns a StreamUrl with appropriate headers if the URL is a direct playable link.
+ * Decides whether a resolved URL can be handed straight to ExoPlayer.
+ *
+ * A source may return a direct playlist/file or an embed page. Anything ending in a media
+ * extension (or a master playlist) is playable; known file hosts are also accepted because
+ * their watch URLs redirect to media.
  */
 object DirectResolver {
 
@@ -21,8 +24,17 @@ object DirectResolver {
         "megacloud.tv", "megacloud.org"
     )
 
+    /** Media extensions / markers that ExoPlayer can open without a WebView. */
+    private val mediaMarkers = listOf(
+        ".m3u8", ".mp4", ".m4v", ".mpd", ".webm", ".mkv",
+        "/master.", "/playlist.", "manifest.mpd"
+    )
+
     fun isDirectUrl(url: String): Boolean {
-        return directHostPatterns.any { url.contains(it, ignoreCase = true) }
+        val lower = url.lowercase()
+        if (!lower.startsWith("http")) return false
+        if (mediaMarkers.any { lower.contains(it) }) return true
+        return directHostPatterns.any { lower.contains(it) }
     }
 
     fun resolveDirect(url: String, referer: String? = null): StreamUrl? {
@@ -31,7 +43,7 @@ object DirectResolver {
             url = url,
             sourceName = "Direct",
             referer = referer,
-            origin = referer?.let { "https://${java.net.URI(it).host}" },
+            origin = referer?.let { runCatching { "https://${java.net.URI(it).host}" }.getOrNull() },
             userAgent = "Mozilla/5.0 (Linux; Android 10; TV) AppleWebKit/537.36",
             isDirect = true
         )

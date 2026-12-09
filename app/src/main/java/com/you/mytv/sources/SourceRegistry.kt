@@ -1,28 +1,47 @@
 package com.you.mytv.sources
 
 /**
- * Registry of streaming sources (compiled defaults).
- * In Brody's TV, this list comes from remote config; here we ship a static list.
+ * Registry of streaming sources.
+ *
+ * Brody's TV builds this list from remote config. Here it is static and ordered:
+ *  1. Direct resolvers (return a playable HLS/MP4 URL immediately).
+ *  2. Embed resolvers (return an HTML player page; PlayerActivity loads it in the hidden
+ *     WebView and sniffs the real playlist out of the page's own player).
+ *
+ * Source URL templates come from the Brody APK / worker-config.json. Sites move often, so
+ * every resolver is best-effort and the player simply moves on to the next one.
  */
 object SourceRegistry {
 
-    val movieSources: List<Source> = listOf(
-        MovixSource(),
-        CinecalidadSource()
+    /** Sources that return a playable URL directly. */
+    val directSources: List<Source> = listOf(
+        VidlySource()
     )
 
-    val seriesSources: List<Source> = listOf(
-        MovixSource(),
-        CinecalidadSource()
+    /** Sources that return an embed page which must be sniffed in a WebView. */
+    val embedSources: List<Source> = listOf(
+        EmbedSource("VidFast", "https://vidfast.pro/movie/{id}", "https://vidfast.pro/tv/{id}/{s}/{e}"),
+        EmbedSource("Mapple", "https://mapple.uk/watch/movie/{id}", "https://mapple.uk/watch/tv/{id}/{s}-{e}"),
+        EmbedSource("VidNest", "https://vidnest.fun/movie/{id}", "https://vidnest.fun/tv/{id}/{s}/{e}"),
+        EmbedSource("VsEmbed", "https://vsembed.ru/embed/movie/{id}", "https://vsembed.ru/embed/tv/{id}/{s}/{e}"),
+        EmbedSource("VidUp", "https://vidup.to/movie/{id}", "https://vidup.to/tv/{id}/{s}/{e}"),
+        EmbedSource("Watched", "https://watched.cx/movie/{id}", "https://watched.cx/tv/{id}/{s}/{e}"),
+        EmbedSource("Dexter", "https://dexter.pw/movie/{id}", "https://dexter.pw/tv/{id}/{s}/{e}")
     )
+
+    val movieSources: List<Source> = directSources + embedSources
+    val seriesSources: List<Source> = directSources + embedSources
 }
 
 /**
- * MovixSource - queries the Movix API (one of the JSON APIs Brody's TV uses).
- * Endpoint pattern: https://movix-api.example.com/v1/movie/{tmdbId}
+ * A source that is just a URL template. The page itself contains the player; the sniffer
+ * extracts the playlist. `{id}`, `{s}` and `{e}` are substituted at resolve time.
  */
-class MovixSource : Source {
-    override val name = "Movix"
+class EmbedSource(
+    override val name: String,
+    private val movieTemplate: String,
+    private val seriesTemplate: String
+) : Source {
 
     override fun resolve(
         tmdbId: Int,
@@ -31,30 +50,22 @@ class MovixSource : Source {
         episode: Int?,
         queryOverride: String?
     ): List<StreamUrl> {
-        // TODO: Implement actual Movix API call
-        // For now, return empty list - real implementation would:
-        // 1. Call Movix API with TMDB ID
-        // 2. Parse embed URLs
-        // 3. Return StreamUrl objects
-        return emptyList()
-    }
-}
-
-/**
- * CinecalidadSource - regex scrapes Cinecalidad (an embed scraper source).
- */
-class CinecalidadSource : Source {
-    override val name = "Cinecalidad"
-
-    override fun resolve(
-        tmdbId: Int,
-        isSeries: Boolean,
-        season: Int?,
-        episode: Int?,
-        queryOverride: String?
-    ): List<StreamUrl> {
-        // TODO: Implement actual scraping logic
-        // For now, return empty list
-        return emptyList()
+        if (tmdbId <= 0) return emptyList()
+        val template = if (isSeries) seriesTemplate else movieTemplate
+        val url = template
+            .replace("{id}", tmdbId.toString())
+            .replace("{s}", (season ?: 1).toString())
+            .replace("{e}", (episode ?: 1).toString())
+        val referer = runCatching { "https://${java.net.URI(url).host}/" }.getOrNull()
+        return listOf(
+            StreamUrl(
+                url = url,
+                sourceName = name,
+                referer = referer,
+                origin = referer?.trimEnd('/'),
+                userAgent = VidlySource.USER_AGENT,
+                isDirect = false
+            )
+        )
     }
 }

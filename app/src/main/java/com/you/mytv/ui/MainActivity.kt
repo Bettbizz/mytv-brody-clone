@@ -59,6 +59,9 @@ class MainActivity : ComponentActivity() {
                                     startActivity(Intent(this@MainActivity, PlayerActivity::class.java).apply {
                                         putExtra("tmdb_id", t.id)
                                         putExtra("name", t.name)
+                                        putExtra("is_series", t.mediaType == "tv")
+                                        putExtra("season", 1)
+                                        putExtra("episode", 1)
                                     })
                                 }) {
                                     Column(Modifier.width(160.dp)) {

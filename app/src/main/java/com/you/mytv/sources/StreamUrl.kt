@@ -7,5 +7,6 @@ data class StreamUrl(
     val referer: String? = null,
     val origin: String? = null,
     val userAgent: String? = null,
+    val cookie: String? = null,
     val isDirect: Boolean = false
 )

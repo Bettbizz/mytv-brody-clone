@@ -30,8 +30,8 @@
         </activity>
 
         <activity
-            android:name=".ui.PlayerActivity"
-            android:exported="false"
+            android:name=".ui.player.PlayerActivity"
+            android:exported="true"
             android:configChanges="orientation|screenSize|keyboard" />
         <!-- Hidden sniffer WebView is attached to PlayerActivity (see SnifferWebView.kt) -->
     </application>

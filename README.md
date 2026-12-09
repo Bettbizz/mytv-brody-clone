@@ -1,46 +1,71 @@
-# MyTV — a full replica of Brody's TV architecture
+# MyTV — Android TV catalogue + stream resolver
 
-Target: Android TV (leanback launcher), Android 7+ (API 24+), Kotlin + Compose for TV + ExoPlayer, same stack as Brody's TV.
+Target: Android TV (leanback launcher), Android 7+ (API 24+), Kotlin + Compose + Media3/ExoPlayer.
 
-**Legal note:** this app is a *catalogue + resolver* app: TMDB provides the metadata, and third-party
-websites provide the streams. You need your own free TMDB API key (themoviedb.org → settings → API).
-No DRM anywhere — every source yields plain HLS/MP4.
+**Legal note:** this app is a *catalogue + resolver*. TMDB provides the metadata and third-party
+sites provide the streams. You need your own free TMDB API key
+(themoviedb.org → settings → API). No DRM is bypassed; every source it uses yields plain HLS/MP4.
 
-## What this scaffold contains
+## What it does
 
-Every subsystem from the Brody's TV teardown, wired together:
+1. Loads Trending / Popular / Top Rated rows from TMDB (with an on-disk HTTP cache).
+2. Opens a title in `PlayerActivity`, which asks each configured source for a stream.
+3. Plays the first stream that reaches `STATE_READY` on the TV, trying the next candidate on
+   error or timeout. The WebView sniffer is the fallback for sources that only expose a player page.
 
-| Layer | Brody's TV | This project | File |
+## Sources
+
+| Source | Kind | Status | Notes |
 |---|---|---|---|
-| Catalogue | TMDB + provider map | TmdbApi + disk cache (OkHttp → files) | `data/tmdb/TmdbApi.kt` |
-| Source list | per-title, per-language | SourceRegistry (compiled defaults) | `data/sources/SourceRegistry.kt` |
-| JSON APIs | movix, moviebox, vidy… | MovixSource (real endpoints, working) | `data/sources/MovixSource.kt` |
-| Embed scrapers | fy, xm3, … | CinecalidadSource (regex scrape) | `data/sources/CinecalidadSource.kt` |
-| Sniffer | hidden WebView + JS hooks | SnifferWebView + injected JS (jwplayer/Hls hooks, auto-click, anti-bot stubs) | `sniff/SnifferWebView.kt` |
-| Direct extraction | file-host regex | DirectResolver (mixdrop/streamtape/voe/dood/filemoon…) | `resolve/DirectResolver.kt` |
-| Player | ExoPlayer + headers | PlayerActivity (referer/origin/UA per media) | `ui/player/PlayerActivity.kt` |
-| 24/7 channels | gx.java arithmetic | ClockScheduler — same epoch math, fully local | `channels/ClockScheduler.kt` |
-| Remote config | workers.dev `/v1/config` | RemoteConfig + BuildConfig defaults | `data/remote/RemoteConfig.kt` |
+| **Vidly** (`vidly.pro`) | direct HLS | **working** | Server-rendered page already contains the playlist; one GET + regex. Needs `Referer: https://vidly.pro/`. Movies `movie/{tmdbId}`, series `tv/{tmdbId}/{season}/{episode}`. |
+| VidFast, Mapple, VidNest, VsEmbed, VidUp, Watched, Dexter | embed page | fallback only | Loaded in a hidden WebView; the page's own player is expected to request the playlist. These pages currently need per-site work (parent-frame handshake / server selection) before they resolve. |
 
-Deliberately **not** included (add later): accounts/device-pairing worker, OpenSubtitles auth,
-intro-skip DB, ESPN/TheSportsDB sports, Pluto-style provider channels beyond the filter.
+`SourceRegistry` orders direct sources first, then embed sources. Every resolver is best-effort:
+a failure just moves on to the next one.
+
+Other endpoints from Brody's config (`vidy` via `api.wecollege.net`, `pressplay` via
+`cdn.vidspark.to`) were probed: `cdn.vidspark.to` no longer resolves, its replacement host moved
+the API, and Vidy encrypts its `sources` response with an app-native decryptor. They are not
+wired in until that is reverse-engineered.
+
+## How playback works
+
+- `PlayerActivity` collects `StreamUrl` candidates from `SourceRegistry`.
+- Direct candidates are played in order. Each attempt waits up to 20 s for `STATE_READY`; a
+  `PlaybackException` or timeout advances to the next candidate.
+- The player sets `Referer`, `Origin`, `User-Agent` and cookies per stream via
+  `DefaultHttpDataSource`, and forces the HLS MIME type when the URL carries `.m3u8` (some hosts
+  put it in the query string).
+- If no direct stream plays, embed pages are sniffed sequentially (12 s each, 45 s total) by
+  `SnifferWebView`, which hooks Hls.js / jwplayer / fetch / XHR / `<video>` and intercepts
+  network requests.
 
 ## Build
 
 Requirements: JDK 17 and Android SDK Platform 34.
 
-1. Open this folder in Android Studio, or create `local.properties` with:
-   `sdk.dir=/path/to/Android/Sdk`
-   and `TMDB_API_KEY=your_key`.
-2. Build the debug APK: `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`).
-3. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-4. Install on your TV (enable USB debugging / Wireless Debugging in Developer Options):
+1. Create `local.properties` with:
+   ```
+   sdk.dir=/path/to/Android/Sdk
+   TMDB_API_KEY=your_key
+   ```
+2. Build: `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`).
+3. APK: `app/build/outputs/apk/debug/app-debug.apk`.
+4. Install on the TV (enable USB/Wireless debugging in Developer Options):
    `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-`local.properties` contains your TMDB key and is ignored by git.
+`local.properties`, Gradle downloads and build outputs are ignored by git. The debug APK embeds
+the TMDB key — rotate it before distributing builds.
 
-## What still needs real-device verification
+## Project layout
 
-Scrapers depend on the target sites' current HTML. Only the endpoints verified against the live
-config or the APK strings are marked "verified"; everything else is a documented template you
-fill in by opening the site once (each source module is ~30 lines: search URL → regex → embed URL).
+| Layer | File |
+|---|---|
+| Catalogue (TMDB + disk cache) | `data/tmdb/TmdbApi.kt` |
+| Source registry | `sources/SourceRegistry.kt`, `sources/Source.kt` |
+| Direct resolver (Vidly) | `sources/VidlySource.kt` |
+| Stream model | `sources/StreamUrl.kt` |
+| Playability checks | `resolve/DirectResolver.kt` |
+| Hidden WebView sniffer | `sniff/SnifferWebView.kt` |
+| Player | `ui/player/PlayerActivity.kt` |
+| Home screen | `ui/MainActivity.kt` |
