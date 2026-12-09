@@ -10,7 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.compose.ui.viewinterop.AndroidView
@@ -26,6 +28,7 @@ import kotlinx.coroutines.withContext
 class PlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
+    private val httpFactory = DefaultHttpDataSource.Factory()
     private val sniffer = SnifferWebView(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +36,9 @@ class PlayerActivity : ComponentActivity() {
         val tmdbId = intent.getIntExtra("tmdb_id", -1)
         val name = intent.getStringExtra("name") ?: "Title"
 
-        player = ExoPlayer.Builder(this).build()
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
 
         setContent {
             MaterialTheme {
@@ -76,13 +81,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun play(s: StreamUrl, how: String) {
-        val item = MediaItem.Builder().setUri(s.url)
-            .setHttpHeaders(mapOfNotNull(
-                "Referer" to s.referer,
-                "Origin" to s.origin,
-                "User-Agent" to s.userAgent
-            )).build()
-        player?.setMediaItem(item)
+        val headers = buildMap {
+            s.referer?.let { put("Referer", it) }
+            s.origin?.let { put("Origin", it) }
+            s.userAgent?.let { put("User-Agent", it) }
+        }
+        httpFactory.setDefaultRequestProperties(headers)
+        player?.setMediaItem(MediaItem.fromUri(s.url))
         player?.prepare()
         player?.playWhenReady = true
     }

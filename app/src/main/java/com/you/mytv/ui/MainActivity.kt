@@ -14,7 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
-import coil3.compose.AsyncImage
+import coil.compose.AsyncImage
 import com.you.mytv.tmdb.Title
 import com.you.mytv.tmdb.TmdbApi
 import com.you.mytv.ui.player.PlayerActivity
@@ -30,22 +30,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Deep link support: mytv://open?type=movie&id=550  (Brody's TV has none; mine does)
-        val data = intent?.data
         setContent {
             MaterialTheme {
-                LaunchedEffect(Unit) { /* rows load below */ }
                 var rows by remember { mutableStateOf<List<Pair<String, List<Title>>>>(emptyList()) }
+                var error by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(Unit) {
-                    rows = withContext(Dispatchers.IO) {
-                        listOf(
-                            "Trending" to tmdb.trending(),
-                            "Top Rated" to tmdb.topRated(),
-                            "Popular" to tmdb.popularMovies()
-                        )
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            listOf(
+                                "Trending" to tmdb.trending(),
+                                "Top Rated" to tmdb.topRated(),
+                                "Popular" to tmdb.popularMovies()
+                            )
+                        }
                     }
+                    rows = result.getOrDefault(emptyList())
+                    error = result.exceptionOrNull()?.message
                 }
                 Column(Modifier.fillMaxSize().padding(24.dp)) {
                     Text("MyTV", style = MaterialTheme.typography.headlineMedium)
+                    error?.let { Text("Could not load TMDB: $it") }
                     rows.forEach { (name, titles) ->
                         Text(name, style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))

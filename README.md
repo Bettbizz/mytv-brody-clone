@@ -27,9 +27,17 @@ intro-skip DB, ESPN/TheSportsDB sports, Pluto-style provider channels beyond the
 
 ## Build
 
-1. Android Studio → open the `brodys-clone` folder (it is a Gradle project).
-2. Create `local.properties` containing `TMDB_API_KEY=your_key` (the project reads it in `build.gradle.kts`).
-3. Run on your TV device (enable USB debugging / Wireless Debugging in Developer Options).
+Requirements: JDK 17 and Android SDK Platform 34.
+
+1. Open this folder in Android Studio, or create `local.properties` with:
+   `sdk.dir=/path/to/Android/Sdk`
+   and `TMDB_API_KEY=your_key`.
+2. Build the debug APK: `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`).
+3. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+4. Install on your TV (enable USB debugging / Wireless Debugging in Developer Options):
+   `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+`local.properties` contains your TMDB key and is ignored by git.
 
 ## What still needs real-device verification
 

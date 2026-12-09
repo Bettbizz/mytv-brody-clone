@@ -7,7 +7,6 @@ build/
 app/build/
 gradle-8.5-bin/
 gradle-8.5-bin.zip
-gradle-wrapper.jar
 
 # IDE
 .idea/
