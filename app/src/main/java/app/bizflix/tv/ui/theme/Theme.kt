@@ -97,7 +97,7 @@ private val Ic.path: Path
         Ic.Info -> Path().apply { addCircle(12f, 12f, 10f); moveTo(12f, 7f); lineTo(12f, 13f); moveTo(12f, 16f); lineTo(12f, 16f) }
         Ic.Search -> Path().apply { addCircle(11f, 11f, 7f); moveTo(16f, 16f); lineTo(21f, 21f) }
         Ic.Back -> Path().apply { moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f) }
-        Ic.Back10 -> Path().apply { moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f); moveTo(9f, 12f); lineTo(9f, 12f); Text("10", 12f) }
+        Ic.Back10 -> Path().apply { moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f); moveTo(9f, 12f); lineTo(9f, 12f) }
         Ic.Fwd10 -> Path().apply { moveTo(9f, 18f); lineTo(15f, 12f); lineTo(9f, 6f) }
         Ic.Next -> Path().apply { moveTo(9f, 18f); lineTo(15f, 12f); lineTo(9f, 6f) }
         Ic.Episodes -> Path().apply { rect(4f, 8f, 8f, 16f); rect(10f, 8f, 14f, 16f); rect(16f, 8f, 20f, 16f) }

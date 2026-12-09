@@ -8,17 +8,36 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.data.Library.Saved
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.browse.Actions
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
 import app.bizflix.tv.ui.browse.RowSpec
+import app.bizflix.tv.ui.browse.TileKind
 import app.bizflix.tv.ui.player.PlayerActivity
+import app.bizflix.tv.ui.theme.BX
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.collections.buildList
+import kotlin.collections.buildMap
 
 /** New Bizflix home screen with immersive billboard + rows. */
 class MainActivity : ComponentActivity() {
@@ -33,7 +52,7 @@ class MainActivity : ComponentActivity() {
 
         // Check for updates after a short delay to let UI load first
         Handler(Looper.getMainLooper()).postDelayed({
-            app.bizzflix.tv.ui.UpdateChecker.checkForUpdates(this)
+            app.bizflix.tv.ui.UpdateChecker.checkForUpdates(this)
         }, 3000)
 
         setContent {

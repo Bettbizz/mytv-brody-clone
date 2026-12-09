@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.theme.BX
+import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.FocusBox
 import app.bizflix.tv.ui.theme.Ic
 import app.bizflix.tv.ui.theme.PillButton
@@ -65,6 +66,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.collections.buildMap
+import kotlin.collections.buildList
 
 /**
  * Option B: a pinned billboard that follows focus, with the rows underneath. Moving the
