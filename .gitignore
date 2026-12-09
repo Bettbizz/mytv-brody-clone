@@ -1,0 +1,19 @@
+# Local configuration (contains TMDB_API_KEY)
+local.properties
+
+# Gradle
+.gradle/
+build/
+app/build/
+gradle-8.5-bin/
+gradle-8.5-bin.zip
+gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Build artifacts
+*.apk
+*.aab

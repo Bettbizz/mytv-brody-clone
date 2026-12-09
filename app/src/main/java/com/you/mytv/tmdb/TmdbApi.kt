@@ -1,0 +1,93 @@
+package com.you.mytv.tmdb
+
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * TMDB API client with disk cache (OkHttp → files), matching Brody's TV architecture.
+ * Reads TMDB_API_KEY from local.properties via BuildConfig.
+ */
+class TmdbApi {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val gson = Gson()
+    private val cacheDir = File(System.getProperty("java.io.tmpdir"), "tmdb_cache")
+
+    init { cacheDir.mkdirs() }
+
+    private val apiKey: String = try {
+        Class.forName("com.you.mytv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
+    } catch (e: Exception) {
+        "" // Fallback: will fail at runtime if not set
+    }
+
+    private fun <T> getCachedOrFetch(url: String, type: java.lang.reflect.Type): T {
+        val cacheFile = File(cacheDir, url.replace("[^a-zA-Z0-9]".toRegex(), "_"))
+        if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 3600_000) {
+            return gson.fromJson(cacheFile.readText(), type)
+        }
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Accept", "application/json")
+            .build()
+        val response = client.newCall(request).execute()
+        val body = response.body?.string() ?: throw RuntimeException("Empty response from $url")
+        cacheFile.writeText(body)
+        return gson.fromJson(body, type)
+    }
+
+    data class Title(
+        val id: Int,
+        val name: String,
+        val posterPath: String? = null,
+        val backdropPath: String? = null,
+        val overview: String? = null,
+        val releaseDate: String? = null,
+        val firstAirDate: String? = null,
+        val voteAverage: Double? = null,
+        val genreIds: List<Int>? = null,
+        val mediaType: String? = null
+    ) {
+        val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" }
+        val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
+    }
+
+    private val titleListType = object : TypeToken<List<Title>>() {}.type
+
+    private fun fetchList(endpoint: String): List<Title> {
+        val url = "https://api.themoviedb.org/3$endpoint&language=en-US&page=1"
+        val json = getCachedOrFetch(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val results = (json["results"] as? List<Map<String, Any>>) ?: return emptyList()
+        return results.mapNotNull { map ->
+            try {
+                Title(
+                    id = map["id"] as Int,
+                    name = (map["title"] as? String) ?: (map["name"] as? String) ?: "",
+                    posterPath = map["poster_path"] as? String,
+                    backdropPath = map["backdrop_path"] as? String,
+                    overview = map["overview"] as? String,
+                    releaseDate = map["release_date"] as? String,
+                    firstAirDate = map["first_air_date"] as? String,
+                    voteAverage = (map["vote_average"] as? Number)?.toDouble(),
+                    genreIds = (map["genre_ids"] as? List<Int>),
+                    mediaType = map["media_type"] as? String
+                )
+            } catch (e: Exception) { null }
+        }
+    }
+
+    fun trending(): List<Title> = fetchList("/trending/all/week?api_key=$apiKey")
+    fun topRated(): List<Title> = fetchList("/movie/top_rated?api_key=$apiKey")
+    fun popularMovies(): List<Title> = fetchList("/movie/popular?api_key=$apiKey")
+
+    fun discoverByGenre(genreId: Int): List<Title> = fetchList("/discover/movie?api_key=$apiKey&with_genres=$genreId")
+}
