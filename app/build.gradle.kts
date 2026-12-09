@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -34,9 +35,9 @@ android {
     // Only configured when CI provides the keystore (see .github/workflows/build.yml).
     signingConfigs {
         val ksPath = System.getenv("KEYSTORE_PATH")
-        if (ksPath != null && java.io.File(ksPath).let { it.exists() && it.length() > 0 }) {
+        if (ksPath != null && File(ksPath).let { it.exists() && it.length() > 0 }) {
             create("ci") {
-                storeFile = java.io.File(ksPath)
+                storeFile = File(ksPath)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEYSTORE_PASSWORD")
