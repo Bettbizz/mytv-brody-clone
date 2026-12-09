@@ -39,6 +39,7 @@ object Library {
             releaseDate = if (!isTv) year?.let { "$it-01-01" } else null,
             firstAirDate = if (isTv) year?.let { "$it-01-01" } else null,
             voteAverage = vote,
+            genreIds = emptyList(),
             mediaType = if (isTv) "tv" else "movie"
         )
     }
