@@ -40,5 +40,10 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard" />
         <!-- Hidden sniffer WebView is attached to PlayerActivity (see SnifferWebView.kt) -->
+
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>

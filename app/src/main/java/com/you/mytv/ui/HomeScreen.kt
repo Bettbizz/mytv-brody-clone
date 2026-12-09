@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,11 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.clip
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.awaitPointerEventScope
-import androidx.compose.ui.input.pointer.awaitFirstDown
-import androidx.compose.ui.geometry.Offset
+
 import coil.compose.AsyncImage
 import com.you.mytv.sources.LiveTvRepository
 import com.you.mytv.tmdb.Title
@@ -155,7 +152,7 @@ fun TopNavBar() {
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .fillMaxWidth()
                     .wrapContentWidth()
-                    .onClick { selectedIndex.value = index }
+                    .clickable { selectedIndex.value = index }
             ) {
                 Text(
                     text = item,
@@ -279,7 +276,6 @@ fun TitleCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(240.dp)
-                    .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
             )
             Column(Modifier.padding(12.dp)) {
                 Text(
@@ -331,8 +327,7 @@ fun LiveCategoryCard(
             Box(
                 Modifier
                     .size(120.dp)
-                    .background(Color(0xFF333333))
-                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF333333), RoundedCornerShape(16.dp))
             ) {
                 Text(
                     text = providerName.replace("_", " ").uppercase(),
