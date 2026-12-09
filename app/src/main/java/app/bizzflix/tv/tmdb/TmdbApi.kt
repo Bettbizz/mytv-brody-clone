@@ -159,3 +159,6 @@ class TmdbApi {
         }
     }
 }
+
+/** Convenience alias so UI code can import app.bizzflix.tv.tmdb.Title. */
+typealias Title = TmdbApi.Title
