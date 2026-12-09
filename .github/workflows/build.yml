@@ -62,6 +62,13 @@ jobs:
                   print('::error title=Compile error::' + esc(l[:900])); n += 1
           print('::error title=Build log tail::' + esc('\n'.join(clean[-40:])[:3500]))
           PY
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
       # TEMPORARY-DIAGNOSTICS-END
 
       - name: Create GitHub Release
