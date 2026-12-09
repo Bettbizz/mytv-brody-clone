@@ -31,31 +31,8 @@ jobs:
         run: ./gradlew dependencies --stacktrace
 
       - name: Build APK
-        shell: bash
-        run: ./gradlew assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+        run: ./gradlew assembleDebug --stacktrace
 
-      # TEMPORARY-DIAGNOSTICS-START
-      - name: Report build errors (temporary)
-        if: failure()
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import re, os
-          def esc(t):
-              return t.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
-          lines = open('build.log', errors='replace').read().splitlines() if os.path.exists('build.log') else []
-          clean = [l[:300] for l in lines if not re.match(r'\s*at (org|java|jdk|com\.android|kotlin)\.', l)]
-          for i, l in enumerate(clean):
-              if l.startswith('* What went wrong'):
-                  print('::error title=Gradle: what went wrong::' + esc('\n'.join(clean[i:i+25])[:3500]))
-                  break
-          errs = [re.sub(r'file:///home/runner/work/[^/]+/[^/]+/app/src/main/java/com/you/mytv/', '', l)[:220] for l in clean if l.startswith('e: ') or ' error: ' in l]
-          errs = list(dict.fromkeys(errs))
-          if errs:
-              print('::error title=All compile errors (%d)::' % len(errs) + esc('\n'.join(errs)[:8000]))
-          print('::error title=Build log tail::' + esc('\n'.join(clean[-40:])[:3500]))
-          PY
-      # TEMPORARY-DIAGNOSTICS-END
 
       - name: Create GitHub Release
         id: create_release
