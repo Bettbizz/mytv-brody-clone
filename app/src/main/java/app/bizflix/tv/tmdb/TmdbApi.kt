@@ -2,6 +2,7 @@ package app.bizflix.tv.tmdb
 
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -42,7 +43,12 @@ class TmdbApi {
     private fun <T> getCachedOrFetch(url: String, type: java.lang.reflect.Type): T {
         // TMDB v4 read tokens must go in the Authorization header. A JWT sent as ?api_key=
         // makes every request 401, so strip it here and always use the Bearer header below.
-        val cleanUrl = url.replace(API_KEY_PARAM, "")
+        val cleanUrl = url.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.removeAllQueryParameters("api_key")
+            ?.build()
+            ?.toString()
+            ?: url
         val cacheFile = cacheFileFor(cleanUrl)
         runCatching {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 3600_000) {
@@ -88,8 +94,6 @@ class TmdbApi {
 
     /** Build full TMDB image URL for a given width (w342, w500, w780, w1280, original). */
     companion object {
-        private val API_KEY_PARAM = Regex("[?&]api_key=[^&]*")
-
         fun image(path: String?, width: String): String? = path?.let { "https://image.tmdb.org/t/p/$width$it" }
     }
 
