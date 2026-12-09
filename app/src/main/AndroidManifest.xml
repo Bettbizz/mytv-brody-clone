@@ -45,5 +45,10 @@
             android:name=".ui.SettingsActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
+
+        <activity
+            android:name=".ui.EpisodePickerActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>

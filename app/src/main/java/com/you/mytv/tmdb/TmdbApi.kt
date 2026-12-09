@@ -78,6 +78,24 @@ class TmdbApi {
         val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
     }
 
+    data class SeasonInfo(
+        val seasonNumber: Int,
+        val name: String,
+        val overview: String?,
+        val airDate: String?,
+        val posterPath: String?,
+        val episodes: List<EpisodeInfo>
+    )
+
+    data class EpisodeInfo(
+        val episodeNumber: Int,
+        val name: String,
+        val overview: String?,
+        val airDate: String?,
+        val stillPath: String?,
+        val voteAverage: Double?
+    )
+
     private fun fetchList(endpoint: String): List<Title> {
         val url = "https://api.themoviedb.org/3$endpoint&language=en-US&page=1"
         val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
@@ -105,7 +123,39 @@ class TmdbApi {
     fun popularMovies(): List<Title> = fetchList("/movie/popular?api_key=$apiKey")
 
     fun discoverByGenre(genreId: Int): List<Title> = fetchList("/discover/movie?api_key=$apiKey&with_genres=$genreId")
-}
 
-/** Convenience alias so UI code can import com.you.mytv.tmdb.Title. */
-typealias Title = TmdbApi.Title
+    fun getSeasonDetails(tmdbId: Int): List<SeasonInfo> {
+        val url = "https://api.themoviedb.org/3/tv/$tmdbId?api_key=$apiKey&language=en-US"
+        val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val seasonsData = (json["seasons"] as? List<Map<String, Any>>) ?: return emptyList()
+        return seasonsData.mapNotNull { season ->
+            try {
+                val seasonNumber = (season["season_number"] as? Number)?.toInt() ?: return@mapNotNull null
+                if (seasonNumber == 0) return@mapNotNull null // Skip specials
+                val epUrl = "https://api.themoviedb.org/3/tv/$tmdbId/season/$seasonNumber?api_key=$apiKey&language=en-US"
+                val epJson = getCachedOrFetch<Map<String, Any>>(epUrl, object : TypeToken<Map<String, Any>>() {}.type)
+                val episodesData = (epJson["episodes"] as? List<Map<String, Any>>) ?: emptyList()
+                val episodes = episodesData.mapNotNull { ep ->
+                    try {
+                        EpisodeInfo(
+                            episodeNumber = (ep["episode_number"] as? Number)?.toInt() ?: return@mapNotNull null,
+                            name = (ep["name"] as? String) ?: "",
+                            overview = ep["overview"] as? String,
+                            airDate = ep["air_date"] as? String,
+                            stillPath = ep["still_path"] as? String,
+                            voteAverage = (ep["vote_average"] as? Number)?.toDouble()
+                        )
+                    } catch (e: Exception) { null }
+                }
+                SeasonInfo(
+                    seasonNumber = seasonNumber,
+                    name = (season["name"] as? String) ?: "Season $seasonNumber",
+                    overview = season["overview"] as? String,
+                    airDate = season["air_date"] as? String,
+                    posterPath = season["poster_path"] as? String,
+                    episodes = episodes
+                )
+            } catch (e: Exception) { null }
+        }
+    }
+}

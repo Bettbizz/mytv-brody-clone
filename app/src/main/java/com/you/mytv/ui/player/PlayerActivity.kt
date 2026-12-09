@@ -9,11 +9,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Card
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.clickable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -22,6 +33,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.you.mytv.resolve.DirectResolver
@@ -47,6 +59,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class PlayerActivity : ComponentActivity() {
 
+    private val TAG = "MyTVPlayer"
+
     private var player: ExoPlayer? = null
     private val httpFactory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
@@ -59,6 +73,18 @@ class PlayerActivity : ComponentActivity() {
 
     /** Completed with true on STATE_READY, false on a playback error. */
     private var attempt: CompletableDeferred<Boolean>? = null
+
+    // Episode picker state
+    private var showEpisodePicker = mutableStateOf(false)
+    private var selectedSeason = mutableStateOf(1)
+    private var selectedEpisode = mutableStateOf(1)
+    private var availableSeasons = mutableStateOf<List<Int>>(listOf(1))
+    private var episodesPerSeason = mutableStateOf<Map<Int, List<Int>>>(mapOf(1 to listOf(1)))
+
+    // Quality selector state
+    private var showQualityMenu = mutableStateOf(false)
+    private var availableQualities = mutableStateOf<List<String>>(listOf("Auto"))
+    private var selectedQuality = mutableStateOf("Auto")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,7 +133,17 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val message by status
+                val showEpPicker by showEpisodePicker
+                val showQualMenu by showQualityMenu
+                val selSeason by selectedSeason
+                val selEpisode by selectedEpisode
+                val seasons by availableSeasons
+                val epsBySeason by episodesPerSeason
+                val qualities by availableQualities
+                val selQuality by selectedQuality
+
                 Column(Modifier.fillMaxSize().background(Color.Black)) {
+                    // Video area with custom controls overlay
                     Box(Modifier.weight(1f)) {
                         AndroidView(factory = {
                             PlayerView(it).apply {
@@ -117,7 +153,39 @@ class PlayerActivity : ComponentActivity() {
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
                             }
                         }, modifier = Modifier.fillMaxSize())
+
+                        // Episode picker overlay
+                        if (showEpPicker) {
+                            EpisodePickerDialog(
+                                seasons = seasons,
+                                episodesBySeason = epsBySeason,
+                                selectedSeason = selSeason,
+                                selectedEpisode = selEpisode,
+                                onSeasonChange = { selectedSeason.value = it },
+                                onEpisodeChange = { selectedEpisode.value = it },
+                                onConfirm = {
+                                    showEpisodePicker.value = false
+                                    // Re-resolve with new season/episode
+                                },
+                                onDismiss = { showEpisodePicker.value = false }
+                            )
+                        }
+
+                        // Quality selector overlay
+                        if (showQualMenu) {
+                            QualitySelectorDialog(
+                                qualities = qualities,
+                                selectedQuality = selQuality,
+                                onQualityChange = { q ->
+                                    selectedQuality.value = q
+                                    applyQualitySelection(q)
+                                },
+                                onDismiss = { showQualityMenu.value = false }
+                            )
+                        }
                     }
+
+                    // Bottom control bar with episode/quality buttons
                     if (message.isNotEmpty()) {
                         Text(
                             message,
@@ -126,16 +194,13 @@ class PlayerActivity : ComponentActivity() {
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
-                }
 
-                LaunchedEffect(tmdbId) {
-                    // For Live TV, tmdbId can be 0; we rely on queryOverride for the provider/channel
-                    if (tmdbId <= 0 && (queryOverride == null || queryOverride.isBlank())) {
-                        status.value = "No title id or query supplied"
-                        return@LaunchedEffect
-                    }
-                    Log.i(TAG, "LaunchedEffect: tmdbId=$tmdbId, name=$name, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
-                    resolveAndPlay(tmdbId, name, isSeries, season, episode, onlySource, queryOverride)
+                    // Control bar
+                    PlayerControlBar(
+                        isSeries = intent.getBooleanExtra("is_series", false),
+                        onEpisodePickerClick = { showEpisodePicker.value = true },
+                        onQualityClick = { showQualityMenu.value = true }
+                    )
                 }
             }
         }
@@ -195,7 +260,7 @@ class PlayerActivity : ComponentActivity() {
         for ((index, embed) in embeds.withIndex()) {
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 1_000) break
-            status.value = "Trying ${embed.sourceName} (${index + 1}/${embeds.size})..."
+            status.value = "Trying ${embed.sourceName} (${index + 1}/${embeds.size})...."
             val caught = sniff(embed, minOf(SNIFF_TIMEOUT_MS, remaining))
             if (caught != null) {
                 status.value = "Opening ${caught.sourceName}..."
@@ -274,13 +339,203 @@ class PlayerActivity : ComponentActivity() {
         player = null
     }
 
+    private fun applyQualitySelection(quality: String) {
+        player?.let { player ->
+            val trackSelector = player.trackSelector as? DefaultTrackSelector
+            trackSelector?.let { selector ->
+                val parameters = selector.buildUponParameters()
+                when (quality) {
+                    "Auto" -> selector.setParameters(parameters.setRendererDisabled(0, false))
+                    "4K" -> selector.setParameters(parameters)
+                    "1080p" -> selector.setParameters(parameters)
+                    "720p" -> selector.setParameters(parameters)
+                    "480p" -> selector.setParameters(parameters)
+                }
+            }
+        }
+    }
+
+    // Episode Picker Dialog
+    @Composable
+    fun EpisodePickerDialog(
+        seasons: List<Int>,
+        episodesBySeason: Map<Int, List<Int>>,
+        selectedSeason: Int,
+        selectedEpisode: Int,
+        onSeasonChange: (Int) -> Unit,
+        onEpisodeChange: (Int) -> Unit,
+        onConfirm: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        val episodes = episodesBySeason[selectedSeason] ?: listOf(1)
+
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
+                .clickable { onDismiss() }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.8f)
+                    .height(400.dp)
+                    .align(Alignment.Center),
+                shape = RoundedCornerShape(16.dp),
+                colors = androidx.compose.material3.CardDefaults.cardColors(
+                    containerColor = Color(0xFF181818)
+                )
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    Text("Select Episode", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Spacer(Modifier.height(16.dp))
+
+                    // Season selector
+                    Text("Season", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = {}
+                    ) {
+                        seasons.forEach { season ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(text = "Season $season", color = Color.White) },
+                                onClick = { onSeasonChange(season) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    // Episode selector
+                    Text("Episode", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = {}
+                    ) {
+                        (episodesBySeason[selectedSeason] ?: listOf(1)).forEach { ep ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(text = "Episode $ep", color = Color.White) },
+                                onClick = { onEpisodeChange(ep) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onDismiss() }
+                                .padding(16.dp)
+                        )
+                        Text(
+                            text = "Play",
+                            color = Color.Red,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onConfirm() }
+                                .padding(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Quality Selector Dialog
+    @Composable
+    fun QualitySelectorDialog(
+        qualities: List<String>,
+        selectedQuality: String,
+        onQualityChange: (String) -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
+                .clickable { onDismiss() }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    .align(Alignment.Center),
+                shape = RoundedCornerShape(16.dp),
+                colors = androidx.compose.material3.CardDefaults.cardColors(
+                    containerColor = Color(0xFF181818)
+                )
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    Text("Video Quality", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Spacer(Modifier.height(16.dp))
+
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = {}
+                    ) {
+                        listOf("Auto", "4K", "1080p", "720p", "480p").forEach { q ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(text = q, color = Color.White) },
+                                onClick = { onQualityChange(q) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+
+                    Text(
+                        text = "Done",
+                        color = Color.Red,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onDismiss() }
+                            .padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Player Control Bar
+    @Composable
+    fun PlayerControlBar(
+        isSeries: Boolean,
+        onEpisodePickerClick: () -> Unit,
+        onQualityClick: () -> Unit
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = Color(0xFF181818)
+            ),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isSeries) {
+                    IconButton(onClick = { showEpisodePicker.value = true }) {
+                        Text("Episodes", color = Color.White)
+                    }
+                }
+                IconButton(onClick = { showQualityMenu.value = true }) {
+                    Text("Quality", color = Color.White)
+                }
+            }
+        }
+    }
+
     companion object {
-        private const val TAG = "MyTVPlayer"
-
-        /** How long a single stream may take to reach STATE_READY. */
         private const val ATTEMPT_TIMEOUT_MS = 20_000L
-
-        /** How long an embed page may take to expose a playlist. */
         private const val SNIFF_TIMEOUT_MS = 15_000L
     }
 }
