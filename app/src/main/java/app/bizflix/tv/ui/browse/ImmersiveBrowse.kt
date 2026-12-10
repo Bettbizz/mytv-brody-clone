@@ -83,6 +83,17 @@ fun ImmersiveBrowseScreen(
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
 
+    // Default billboard art = a Trending title (not Continue Watching). The billboard slowly
+    // rotates through trending titles until the user starts scrolling the rows.
+    val trendingHeroes = remember(visibleRows) {
+        val row = visibleRows.firstOrNull { it.id == "trending" || it.title.equals("Trending Now", true) }
+            ?: visibleRows.firstOrNull()
+        row?.tiles?.map { it.hero }?.filter { it.backdropUrl != null }?.take(6).orEmpty()
+    }
+    var autoIndex by remember { mutableStateOf(0) }
+    var userNavigated by remember { mutableStateOf(false) }
+    var ignoreNextFocus by remember { mutableStateOf(false) }
+
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
     var pendingHero by remember { mutableStateOf<Hero?>(null) }
     val listState = rememberLazyListState()
@@ -95,18 +106,30 @@ fun ImmersiveBrowseScreen(
         if (focusedHero == null) focusedHero = h else { delay(140); focusedHero = h }
     }
 
-    // On section change: reset the billboard, jump to the top, focus the first tile.
+    // On section change: default the billboard to Trending, jump to the top, focus the first tile.
     val firstRowId = visibleRows.firstOrNull()?.id
     LaunchedEffect(section, firstRowId) {
         runCatching { listState.scrollToItem(0) }
-        focusedHero = null
-        pendingHero = null
+        userNavigated = false
+        autoIndex = 0
+        val default = trendingHeroes.firstOrNull()
+        focusedHero = default
+        pendingHero = default
         val first = visibleRows.firstOrNull()?.tiles?.firstOrNull()
         if (first != null) {
-            focusedHero = first.hero
-            pendingHero = first.hero
+            ignoreNextFocus = true
             delay(60)
             runCatching { firstTileRequester.requestFocus() }
+        }
+    }
+
+    // Slowly rotate the default backdrop through trending titles until the user navigates.
+    LaunchedEffect(section, userNavigated, trendingHeroes) {
+        if (userNavigated || trendingHeroes.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(9_000)
+            autoIndex = (autoIndex + 1) % trendingHeroes.size
+            focusedHero = trendingHeroes[autoIndex]
         }
     }
 
@@ -190,7 +213,16 @@ fun ImmersiveBrowseScreen(
                     edge = edge,
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
-                    onFocusHero = { pendingHero = it },
+                    onFocusHero = { h ->
+                        if (ignoreNextFocus) {
+                            // Ignore the initial programmatic focus so the default Trending
+                            // billboard stays until the user actually scrolls.
+                            ignoreNextFocus = false
+                        } else {
+                            pendingHero = h
+                            userNavigated = true
+                        }
+                    },
                     onRowFocused = { }
                 )
             }
