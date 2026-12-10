@@ -123,6 +123,7 @@ class LiveTvHubActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentKey: String = ""
+    private var previewSuspended = false
     // Channels that failed during this session, and how many auto-skips remain.
     private val failedKeys = mutableSetOf<String>()
     private var autoSkipBudget = 0
@@ -332,7 +333,7 @@ class LiveTvHubActivity : ComponentActivity() {
 
     /** Try the next channel (preferring the same channel name from another provider) after a failure. */
     private fun autoAdvanceAfterFailure() {
-        if (autoSkipBudget <= 0) return
+        if (autoSkipBudget <= 0 || previewSuspended) return
         val rows = allChannels.value
         if (rows.isEmpty()) return
         // Use the pre-normalized names; never compile regexes per channel on the UI thread.
@@ -373,6 +374,7 @@ class LiveTvHubActivity : ComponentActivity() {
             .trim()
 
     private fun retuneTo(provider: String, index: Int) {
+        if (previewSuspended) return
         val key = "$provider:$index"
         if (key == currentKey) return
         currentKey = key
@@ -383,6 +385,8 @@ class LiveTvHubActivity : ComponentActivity() {
             }
             val stream = streams.firstOrNull()
             val p = player ?: return@launch
+            // A newer tune (or a suspended preview) makes this result stale.
+            if (previewSuspended || key != currentKey) return@launch
             if (stream == null) {
                 statusLine.value = "No stream for this channel"
                 return@launch
@@ -413,16 +417,21 @@ class LiveTvHubActivity : ComponentActivity() {
     }
 
     /**
-     * The channel keyboard is up: stop decoding the live preview so D-pad input and Compose stay
-     * responsive on low-powered TVs. Resume the moment the keyboard closes.
+     * The channel keyboard is up: fully unload the preview (pause alone does not stop a live
+     * HLS loader, and auto-skip could resume it behind the overlay). Tune it back on close.
      */
     private fun setPreviewSearchMode(searching: Boolean) {
+        if (searching == previewSuspended) return
+        previewSuspended = searching
         val p = player ?: return
         if (searching) {
-            p.pause()
+            p.stop()
+            p.clearMediaItems()
+            currentStream.value = null
         } else {
-            p.playWhenReady = true
-            p.volume = if (muted.value) 0f else 1f
+            val provider = currentProvider.value ?: return
+            currentKey = ""
+            retuneTo(provider, currentIndex.value)
         }
     }
 
@@ -553,13 +562,17 @@ private fun LiveCinemaScreen(
         visibleChannels = result
     }
     val searching = query.isNotBlank()
-    // Focus the search keyboard once it has been composed; also pause the live preview while
+    // Focus the search keyboard once it has been composed; also suspend the live preview while
     // it is up so the TV isn't decoding video and handling D-pad input at the same time.
     LaunchedEffect(searchOpen) {
         onSearchOpenChange(searchOpen)
         if (searchOpen) {
-            delay(80)
-            runCatching { searchFocus.requestFocus() }
+            // The overlay replaces the previously focused hub content and Compose can drop the
+            // focus right after it moves; re-assert it briefly until it sticks.
+            repeat(3) { attempt ->
+                delay(if (attempt == 0) 200L else 150L)
+                runCatching { searchFocus.requestFocus() }
+            }
         }
     }
     BackHandler(enabled = searchOpen) { searchOpen = false; query = "" }
