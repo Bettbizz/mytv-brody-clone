@@ -175,6 +175,10 @@ class PlayerActivity : ComponentActivity() {
     private val liveMatches = mutableStateOf<List<SportsApi.Match>>(emptyList())
     private val liveTab = mutableStateOf(LiveTab.CHANNELS)
     private val tickerOn = mutableStateOf(false)
+    // True while switching to another episode of the SAME series without a full-screen loader.
+    private val switching = mutableStateOf(false)
+    private var prefetchEp = -1
+    private var prefetchUrl: StreamUrl? = null
 
     // ---- request
     private var tmdbId = -1
@@ -253,6 +257,10 @@ class PlayerActivity : ComponentActivity() {
             .build()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    if (isSeries) nextEpisode()
+                    return
+                }
                 if (playbackState == Player.STATE_READY) {
                     attempt?.complete(true)
                     // A stream that only started after our short attempt timeout: recover instead
@@ -306,10 +314,16 @@ class PlayerActivity : ComponentActivity() {
     private fun start() {
         job?.cancel()
         sniffer.stop()
-        phase.value = Phase.RESOLVING
+        val alreadyPlaying = phase.value == Phase.PLAYING
+        if (alreadyPlaying) {
+            // Episode switch: keep the current video playing and show only a small spinner.
+            switching.value = true
+        } else {
+            phase.value = Phase.RESOLVING
+            overlay.value = false
+            panel.value = null
+        }
         errorText.value = ""
-        overlay.value = false
-        panel.value = null
         titleText.value = name
         episodeText.value = if (isSeries) "S$season:E$episode" else ""
         sourceLabel.value = ""
@@ -338,11 +352,13 @@ class PlayerActivity : ComponentActivity() {
                 false
             }
             if (ok) {
+                switching.value = false
                 phase.value = Phase.PLAYING
                 overlay.value = true
                 interaction.value = System.currentTimeMillis()
                 if (tmdbId > 0) Library.markWatched(buildTitle(), season, episode)
                 if (isLiveSession) loadLiveSwitcherData()
+                if (isSeries) prefetchNextEpisode()
             } else {
                 // Give a late-starting stream a grace period before showing the error screen
                 // (slow HLS manifests often reach READY just after the attempt timeout).
@@ -350,9 +366,38 @@ class PlayerActivity : ComponentActivity() {
                 while (waited < 9_000 && phase.value != Phase.PLAYING) {
                     delay(500); waited += 500
                 }
+                switching.value = false
                 if (phase.value != Phase.PLAYING) {
                     if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
                     phase.value = Phase.ERROR
+                }
+            }
+        }
+    }
+
+    /** Resolve the next episode in the background so advancing is instant and seamless. */
+    private fun prefetchNextEpisode() {
+        if (!isSeries) return
+        val nextNum = (episodeList.value?.firstOrNull { it.number > episode }?.number) ?: (episode + 1)
+        val targetSeason = season
+        prefetchEp = nextNum
+        prefetchUrl = null
+        val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull() ?: lastSessionSource
+        lifecycleScope.launch {
+            val candidates = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
+                .sortedBy { if (it.name == remembered) 0 else if (it.name == "Movix") 1 else 2 }
+            for (src in candidates) {
+                val streams = runCatching {
+                    withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                        src.resolve(tmdbId, true, targetSeason, nextNum, null)
+                    }
+                }.getOrNull().orEmpty().filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
+                if (streams.isEmpty()) continue
+                val ok = firstPlayable(streams)
+                if (ok != null && prefetchEp == nextNum) {
+                    prefetchUrl = ok
+                    Log.i(TAG, "prefetched S${targetSeason}E$nextNum via ${ok.sourceName}")
+                    return@launch
                 }
             }
         }
@@ -714,11 +759,36 @@ class PlayerActivity : ComponentActivity() {
         start()
     }
 
-    /** Move to the next episode (next in the list, else S+1E1). */
+    /** Move to the next episode (next in the list, else S+1E1). Uses the prefetched link if ready. */
     private fun nextEpisode() {
         if (!isSeries) return
         val list = episodeList.value
         val next = list?.firstOrNull { it.number > episode }
+        val nextNum = next?.number
+        val pre = prefetchUrl
+        if (next != null && prefetchEp == nextNum && pre != null) {
+            // Instant seamless switch using the link we prepared in the background.
+            prefetchUrl = null; prefetchEp = -1
+            episode = nextNum!!
+            titleText.value = name
+            episodeText.value = "S$season:E$episode"
+            switching.value = true
+            job?.cancel()
+            job = lifecycleScope.launch {
+                val ok = runCatching { attemptPlay(pre, ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+                switching.value = false
+                if (ok) {
+                    phase.value = Phase.PLAYING
+                    overlay.value = true
+                    interaction.value = System.currentTimeMillis()
+                    if (tmdbId > 0) Library.markWatched(buildTitle(), season, episode)
+                    prefetchNextEpisode()
+                } else {
+                    start()
+                }
+            }
+            return
+        }
         if (next != null) {
             chooseEpisode(next)
         } else {
@@ -916,6 +986,25 @@ class PlayerActivity : ComponentActivity() {
             if (ph == Phase.PLAYING && tickerOn.value) {
                 ScoresTicker(Modifier.align(Alignment.BottomCenter))
             }
+            if (ph == Phase.PLAYING && switching.value) {
+                ResolvingMini(Modifier.align(Alignment.BottomEnd).padding(28.dp))
+            }
+        }
+    }
+
+    @Composable
+    private fun ResolvingMini(modifier: Modifier) {
+        Column(
+            modifier
+                .width(190.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.86f))
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            RedSpinner(40.dp)
+            Spacer(Modifier.height(10.dp))
+            Text("Loading next…", color = BX.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
 
@@ -1102,10 +1191,38 @@ class PlayerActivity : ComponentActivity() {
             if (buffering) {
                 Box(Modifier.align(Alignment.Center)) { RedSpinner(56.dp) }
             }
+            val live = duration <= 0L
+            // Skip Intro during the opening; Skip Credits near the end (series advances).
+            if (!live && position in 12_000L..95_000L) {
+                SkipButton("Skip Intro", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)) {
+                    seekBy(85_000)
+                }
+            }
+            if (!live && duration > 180_000 && position > duration - 120_000) {
+                SkipButton(if (isSeries) "Skip Credits" else "Skip Credits", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)) {
+                    if (isSeries) nextEpisode() else seekBy(duration - position)
+                }
+            }
             AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
                 Controls(position, duration, playing)
             }
             currentPanel?.let { SidePanel(it) }
+        }
+    }
+
+    @Composable
+    private fun SkipButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Box(
+            modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White)
+                .border(if (focused) 3.dp else 0.dp, BX.Red, RoundedCornerShape(8.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            Text(label, color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 
@@ -1219,11 +1336,19 @@ class PlayerActivity : ComponentActivity() {
     private fun SidePanel(kind: Panel) {
         val first = remember { FocusRequester() }
         LaunchedEffect(kind) { runCatching { first.requestFocus() } }
+        val compact = kind == Panel.QUALITY || kind == Panel.AUDIO_SUBS
+        val shape = RoundedCornerShape(if (compact) 14.dp else 0.dp)
         Box(Modifier.fillMaxSize()) {
             Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(380.dp)
-                    .background(Color.Black.copy(alpha = 0.94f))
-                    .padding(horizontal = 28.dp, vertical = 40.dp)
+                Modifier
+                    .align(if (compact) Alignment.BottomEnd else Alignment.CenterEnd)
+                    .then(
+                        if (compact) Modifier.padding(end = 40.dp, bottom = 118.dp).width(420.dp).heightIn(max = 460.dp)
+                        else Modifier.fillMaxHeight().width(380.dp)
+                    )
+                    .clip(shape)
+                    .background(Color.Black.copy(alpha = 0.96f), shape)
+                    .padding(horizontal = if (compact) 24.dp else 28.dp, vertical = if (compact) 20.dp else 40.dp)
             ) {
                 when (kind) {
                     Panel.EPISODES -> {
