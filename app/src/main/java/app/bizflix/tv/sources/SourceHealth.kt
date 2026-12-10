@@ -81,7 +81,7 @@ object SourceHealth {
      */
     fun isCoolingDown(name: String): Boolean {
         val e = load(name)
-        return e.fail >= 2 && e.fail > e.ok &&
+        return e.fail >= 2 && e.fail > e.ok && e.lastFailAt > e.lastOkAt &&
             System.currentTimeMillis() - e.lastFailAt < 15 * 60_000L
     }
 }

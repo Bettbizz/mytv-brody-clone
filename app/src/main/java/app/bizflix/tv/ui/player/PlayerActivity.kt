@@ -762,7 +762,6 @@ class PlayerActivity : ComponentActivity() {
             if (!isLiveSession) SourceHealth.success(stream.sourceName.substringBefore(':'))
             return true
         }
-        if (!isLiveSession && lastError.isNotEmpty()) SourceHealth.failure(stream.sourceName.substringBefore(':'))
         log(
             if (lastError.isNotEmpty()) "${stream.sourceName}: failed (${lastError})"
             else "${stream.sourceName}: no picture after ${timeoutMs / 1000}s"
