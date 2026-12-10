@@ -1,6 +1,17 @@
 package app.bizflix.tv.ui.browse
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +20,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +67,7 @@ import app.bizflix.tv.ui.theme.SkeletonBox
  * with the content rows underneath. Moving the remote across a row swaps the backdrop,
  * title, synopsis and buttons for whatever is focused.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ImmersiveBrowseScreen(
     rows: List<RowSpec>,
@@ -62,13 +76,21 @@ fun ImmersiveBrowseScreen(
     onExit: () -> Unit = {}
 ) {
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
+    var pendingHero by remember { mutableStateOf<Hero?>(null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
+    LaunchedEffect(pendingHero?.key) {
+        val h = pendingHero ?: return@LaunchedEffect
+        if (focusedHero == null) focusedHero = h else { delay(160); focusedHero = h }
+    }
     val firstTileRequester = remember { FocusRequester() }
 
     // React only when the first row appears, so Live TV rows streaming in later don't steal focus.
     val firstRowId = rows.firstOrNull()?.id
     LaunchedEffect(firstRowId) {
         if (firstRowId != null) {
-            if (focusedHero == null) focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero
+            if (focusedHero == null) { focusedHero = rows.firstOrNull()?.tiles?.firstOrNull()?.hero; pendingHero = focusedHero }
             runCatching { firstTileRequester.requestFocus() }
         }
     }
@@ -106,48 +128,24 @@ fun ImmersiveBrowseScreen(
                 )
         )
 
-        // ---------- brand bar ----------
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(start = edge, top = if (compact) 18.dp else 26.dp)
-                .height(36.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clickable(onClick = onExit),
-                contentAlignment = Alignment.Center
-            ) {
-                DrawIcon(Ic.Back, 22.dp, BX.Muted)
-            }
-            Text(
-                text = "BIZFLIX",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Black,
-                color = BX.Red
-            )
-            Text(
-                text = "  Movies  •  Series  •  Live TV",
-                fontSize = 13.sp,
-                color = BX.Muted
-            )
-        }
-
-        // ---------- billboard ----------
+        // ---------- billboard (fixed height so nothing jumps) ----------
         Billboard(
             hero = focusedHero,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
                 .widthIn(max = maxWidth * 0.60f)
+                .height(rowsTop - billboardTop - 6.dp)
         )
 
-        // ---------- rows ----------
+        // ---------- rows: start below the billboard and clip there ----------
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = rowsTop, bottom = if (compact) 24.dp else 40.dp),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = rowsTop)
+                .clipToBounds(),
+            contentPadding = PaddingValues(top = 10.dp, bottom = maxHeight),
             verticalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 26.dp)
         ) {
             itemsIndexed(rows, key = { _, row -> row.id }) { rowIndex, row ->
@@ -155,7 +153,53 @@ fun ImmersiveBrowseScreen(
                     row = row,
                     edge = edge,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
-                    onFocusHero = { focusedHero = it }
+                    onFocusHero = { pendingHero = it },
+                    onRowFocused = { scope.launch { listState.animateScrollToItem(rowIndex) } }
+                )
+            }
+        }
+
+        // ---------- top bar: solid-to-clear gradient so it never vanishes ----------
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(if (compact) 84.dp else 110.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to BX.Black.copy(alpha = 0.96f),
+                        0.65f to BX.Black.copy(alpha = 0.78f),
+                        1f to BX.Black.copy(alpha = 0f)
+                    )
+                )
+        )
+        Row(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = edge, top = if (compact) 16.dp else 24.dp)
+                .height(40.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(36.dp).clickable(onClick = onExit), contentAlignment = Alignment.Center) {
+                DrawIcon(Ic.Back, 24.dp, BX.Ink)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "BIZFLIX",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                color = BX.Red,
+                style = TextStyle(shadow = Shadow(BX.Black, Offset(0f, 2f), 8f))
+            )
+            Spacer(Modifier.width(32.dp))
+            listOf("Home", "Movies", "Series", "Live TV").forEachIndexed { i, label ->
+                Text(
+                    text = label,
+                    fontSize = 17.sp,
+                    fontWeight = if (i == 0) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (i == 0) BX.Ink else BX.Ink2,
+                    style = TextStyle(shadow = Shadow(BX.Black, Offset(0f, 2f), 6f)),
+                    modifier = Modifier.padding(end = 24.dp)
                 )
             }
         }
@@ -266,14 +310,19 @@ private fun Billboard(hero: Hero?, modifier: Modifier = Modifier) {
 
 // ---------------------------------------------------------------------------- rows
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun BrowseRow(
     row: RowSpec,
     edge: Dp,
     firstTileRequester: FocusRequester?,
-    onFocusHero: (Hero) -> Unit
+    onFocusHero: (Hero) -> Unit,
+    onRowFocused: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        Modifier.onFocusChanged { if (it.hasFocus) onRowFocused() },
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text(
             text = row.title,
             fontSize = 20.sp,
@@ -282,6 +331,7 @@ private fun BrowseRow(
             modifier = Modifier.padding(start = edge)
         )
         LazyRow(
+            modifier = Modifier.focusRestorer(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge)
         ) {

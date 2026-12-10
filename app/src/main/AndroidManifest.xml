@@ -17,6 +17,8 @@
         android:label="Bizflix"
         android:theme="@style/Theme.MyTV"
         android:icon="@drawable/ic_logo"
+        android:roundIcon="@drawable/ic_logo"
+        android:banner="@drawable/banner"
         tools:replace="android:label">
 
         <provider
