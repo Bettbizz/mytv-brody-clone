@@ -66,7 +66,7 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
     return Hero(
         key = "${if (isTv) "tv" else "m"}_$id",
         title = name,
-        overview = overview.orEmpty(),
+        overview = overview.orEmpty().replace(Regex("\\s+"), " ").trim(),
         meta = meta,
         match = matchPercent,
         backdropUrl = app.bizflix.tv.tmdb.TmdbApi.image(backdropPath ?: posterPath, "w1280"),

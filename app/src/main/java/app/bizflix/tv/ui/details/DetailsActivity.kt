@@ -162,7 +162,7 @@ private fun DetailsScreen(
     val seasons = extra?.seasons.orEmpty()
     val seasonItems = if (seasons.isEmpty()) listOf(TmdbApi.SeasonInfo(1, 0, "Season 1")) else seasons
     val genreText = (extra?.genres?.takeIf { it.isNotEmpty() } ?: title.genreNames).take(2)
-    val runtime = extra?.runtimeMinutes
+    val runtime = extra?.runtimeMinutes?.takeIf { it > 0 }
 
     if (!ready) {
         Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
@@ -260,7 +260,9 @@ private fun DetailsScreen(
                     }
 
                     Text(
-                        text = extra?.tagline?.takeIf { it.isNotBlank() } ?: title.overview.orEmpty(),
+                        text = (extra?.tagline?.takeIf { it.isNotBlank() } ?: title.overview.orEmpty())
+                            .replace(Regex("\\s+"), " ")
+                            .trim(),
                         color = BX.Ink2,
                         fontSize = 15.sp,
                         maxLines = 3,

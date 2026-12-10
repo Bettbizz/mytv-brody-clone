@@ -178,7 +178,11 @@ private fun SearchScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
             items(results, key = { "${it.id}_${it.isTv}" }) { title ->
                 ResultCard(title = title, onClick = { onOpen(title) })
             }
@@ -222,7 +226,7 @@ private fun ResultCard(title: Title, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(
         Modifier
-            .width(132.dp)
+            .width(110.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -230,7 +234,7 @@ private fun ResultCard(title: Title, onClick: () -> Unit) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(196.dp)
+                .height(160.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .border(
                     width = if (focused) 3.dp else 0.dp,
