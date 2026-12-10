@@ -707,11 +707,14 @@ private fun ChannelTile(
 
 // ---------------------------------------------------------------------------- live sports panel
 
-// Default view = the five leagues the owner cares about, shown as one matchweek.
+// Default view = the competitions the owner cares about, shown as one matchweek.
 private enum class SportsFilter { TOP, LIVE, FINISHED, UPCOMING }
 
 private val DEFAULT_SPORT_LEAGUES = listOf(
-    "Premier League", "Champions League", "La Liga", "Serie A", "Ligue 1"
+    "Premier League", "Champions League", "La Liga", "Serie A", "Ligue 1",
+    "Europa League", "Conference League", "FA Cup", "Carabao Cup",
+    "World Cup", "European Championship", "UEFA Nations League",
+    "Africa Cup of Nations", "Copa America", "International"
 )
 
 private fun channelForLeague(league: String): String? = when {
@@ -719,6 +722,10 @@ private fun channelForLeague(league: String): String? = when {
     league.contains("Champions League", true) -> "TNT Sports"
     league.contains("La Liga", true) -> "Premier Sports"
     league.contains("Serie A", true) || league.contains("Bundesliga", true) -> "TNT Sports"
+    league.contains("Europa League", true) || league.contains("Conference League", true) -> "TNT Sports"
+    league.contains("FA Cup", true) || league.contains("Carabao", true) -> "BBC / Sky Sports"
+    league.contains("World Cup", true) || league.contains("European Championship", true) ||
+        league.contains("Nations League", true) || league.contains("Copa America", true) -> "SuperSport / BBC"
     league.contains("Kenyan", true) || league.contains("CAF", true) || league.contains("Africa", true) || league.contains("Nigeria", true) -> "SuperSport"
     league.contains("NFL", true) -> "Sky Sports NFL"
     league.contains("NBA", true) -> "TNT Sports / NBA TV"
@@ -734,9 +741,19 @@ private fun shortLeague(l: String): String = when {
     l == "All" -> "All"
     l.contains("Premier League", true) -> "EPL"
     l.contains("Champions League", true) -> "UCL"
+    l.contains("Conference League", true) -> "UECL"
+    l.contains("Europa League", true) -> "Europa"
     l.contains("La Liga", true) -> "LaLiga"
     l.contains("Serie A", true) -> "Serie A"
     l.contains("Ligue 1", true) -> "Ligue 1"
+    l.contains("FA Cup", true) -> "FA Cup"
+    l.contains("Carabao", true) -> "Carabao"
+    l.contains("World Cup", true) -> "World Cup"
+    l.contains("European Championship", true) -> "EURO"
+    l.contains("Nations League", true) -> "Nations"
+    l.contains("Africa Cup", true) -> "AFCON"
+    l.contains("Copa America", true) -> "Copa"
+    l.contains("International", true) -> "Intl"
     l.contains("Kenyan", true) -> "Kenya"
     l.contains("CAF", true) || l.contains("Africa", true) -> "Africa"
     else -> l.split(" ").firstOrNull()?.take(8) ?: l

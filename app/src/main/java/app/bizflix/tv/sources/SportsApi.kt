@@ -6,9 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParserFactory
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
@@ -77,20 +82,22 @@ object SportsApi {
     private val leaguePriority: Map<String, Int> =
         scoreboards.mapIndexed { i, (_, name) -> name to i }.toMap()
 
-    /** Live + upcoming matches, ordered: preferred leagues first, then LIVE, then upcoming. */
+    /**
+     * Live + upcoming + recent matches, ordered: preferred leagues first, then LIVE, then upcoming.
+     * ESPN's scoreboard is canonical but is blocked on some ISPs (notably in East Africa), so we
+     * try the reachable Livescore public CDN feed first and fall back to ESPN when needed.
+     */
     suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
-        val all = coroutineScope {
-            val jobs = scoreboards.map { (slug, league) ->
-                async {
-                    runCatching {
-                        val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
-                        parseScoreboard(get(url) ?: return@async emptyList<Match>(), league, slug.substringBefore('/'))
-                    }.getOrDefault(emptyList())
-                }
-            }
-            jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
-        }
-        Log.i(TAG, "fetchMatches: ${all.size} matches")
+        val livescore = runCatching {
+            withTimeoutOrNull(18_000) { fetchLivescoreMatches() }
+        }.getOrNull().orEmpty()
+        val espn = if (livescore.isEmpty()) {
+            runCatching {
+                withTimeoutOrNull(10_000) { fetchEspnMatches() }
+            }.getOrNull().orEmpty()
+        } else emptyList()
+        val all = if (livescore.isNotEmpty()) livescore else espn
+        Log.i(TAG, "fetchMatches: livescore=${livescore.size} espn=${espn.size} using=${all.size}")
         all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
             .sortedWith(
                 compareBy(
@@ -101,8 +108,137 @@ object SportsApi {
             )
     }
 
-    /** Sports headlines limited to European and African football, from Google News RSS. */
-    suspend fun fetchHeadlines(): List<Headline> = withContext(Dispatchers.IO) {
+    /** ESPN scoreboards (canonical, but unreachable on some networks). */
+    private suspend fun fetchEspnMatches(): List<Match> = coroutineScope {
+        val jobs = scoreboards.map { (slug, league) ->
+            async {
+                runCatching {
+                    val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
+                    parseScoreboard(get(url) ?: return@async emptyList<Match>(), league, slug.substringBefore('/'))
+                }.getOrDefault(emptyList())
+            }
+        }
+        jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
+    }
+
+    // ------------------------------------------------------------------ Livescore (fallback)
+
+    /**
+     * Livescore's public CDN feed, aggregated over a +/-3 day window so the UI has finished,
+     * live and upcoming fixtures for the requested leagues in one pass. Reachable where ESPN
+     * is blocked.
+     */
+    private suspend fun fetchLivescoreMatches(): List<Match> = coroutineScope {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        val fmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val days = (-3..3).map { offset ->
+            val c = cal.clone() as Calendar
+            c.add(Calendar.DAY_OF_YEAR, offset)
+            fmt.format(c.time)
+        }
+        val jobs = days.map { day ->
+            async { runCatching { fetchLivescoreDate(day) }.getOrDefault(emptyList()) }
+        }
+        jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
+            .filter { it.home.isNotBlank() && it.away.isNotBlank() }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun fetchLivescoreDate(day: String): List<Match> {
+        val url = "https://prod-cdn-public-api.livescore.com/v1/api/app/date/soccer/$day/0"
+        val body = get(url) ?: return emptyList()
+        val root = gson.fromJson(body, Map::class.java) ?: return emptyList()
+        val stages = root["Stages"] as? List<Map<String, Any>> ?: return emptyList()
+        val out = mutableListOf<Match>()
+        for (stage in stages) {
+            val league = mapLivescoreLeague(stage) ?: continue
+            val events = stage["Events"] as? List<Map<String, Any>> ?: continue
+            for (ev in events) {
+                try {
+                    val t1 = (ev["T1"] as? List<Map<String, Any>>)?.firstOrNull()
+                    val t2 = (ev["T2"] as? List<Map<String, Any>>)?.firstOrNull()
+                    val home = t1?.get("Nm") as? String ?: continue
+                    val away = t2?.get("Nm") as? String ?: continue
+                    val eps = (ev["Eps"] as? String).orEmpty().uppercase(Locale.US)
+                    val state = when (eps) {
+                        "FT", "AET", "PEN", "AWD", "WO" -> "FINAL"
+                        "1H", "HT", "2H", "ET", "BT", "P", "LIVE", "INT" -> "LIVE"
+                        else -> "SCHEDULED"
+                    }
+                    if (state == "SCHEDULED" && eps in setOf("PST", "CANC", "ABD", "SUSP")) continue
+                    val tr1 = (ev["Tr1"] as? String)?.toIntOrNull()
+                    val tr2 = (ev["Tr2"] as? String)?.toIntOrNull()
+                    val epr = (ev["Epr"] as? Number)?.toInt() ?: (ev["Epr"] as? String)?.toIntOrNull()
+                    val clock = when {
+                        state != "LIVE" -> null
+                        eps == "HT" -> "HT"
+                        eps == "P" -> "Pens"
+                        epr != null -> "$epr'"
+                        else -> null
+                    }
+                    out += Match(
+                        league = league,
+                        sport = "soccer",
+                        home = home,
+                        away = away,
+                        homeScore = if (state != "SCHEDULED") tr1 else null,
+                        awayScore = if (state != "SCHEDULED") tr2 else null,
+                        state = state,
+                        clock = clock,
+                        startTime = livescoreDateToIso(ev["Esd"] as? String),
+                        link = null
+                    )
+                } catch (_: Exception) {
+                    // skip malformed event
+                }
+            }
+        }
+        return out
+    }
+
+    /** Map a Livescore stage to one of the competitions we surface (null = ignore). */
+    private fun mapLivescoreLeague(stage: Map<String, Any>): String? {
+        val comp = ((stage["CompN"] as? String) ?: "").lowercase(Locale.US)
+        val cnm = ((stage["Cnm"] as? String) ?: "").lowercase(Locale.US)
+        val country = ((stage["Ccd"] as? String) ?: "").lowercase(Locale.US)
+        val name = comp.ifBlank { cnm }
+        return when {
+            name.contains("champions league") &&
+                !name.contains("africa") && !name.contains("caf") && !name.contains("afc") -> "Champions League"
+            name.contains("conference league") -> "Conference League"
+            name.contains("europa league") -> "Europa League"
+            name.contains("africa cup") || name.contains("afcon") -> "Africa Cup of Nations"
+            name.contains("caf") && name.contains("champions") -> "CAF Champions League"
+            name.contains("world cup") -> "World Cup"
+            name.contains("nations league") -> "UEFA Nations League"
+            name.contains("european championship") || name == "euro" || name == "euros" -> "European Championship"
+            name.contains("copa america") || name.contains("copa am") -> "Copa America"
+            name.contains("fa cup") || name.contains("fa challenge cup") -> "FA Cup"
+            name.contains("carabao") || name.contains("league cup") || name.contains("efl cup") -> "Carabao Cup"
+            name.contains("international friendl") || name == "international" -> "International"
+            name == "premier league" && country == "england" -> "Premier League"
+            (name == "laliga" || name == "la liga") && country == "spain" -> "La Liga"
+            name == "serie a" && country == "italy" -> "Serie A"
+            name == "ligue 1" && country == "france" -> "Ligue 1"
+            name == "bundesliga" && country == "germany" -> "Bundesliga"
+            country == "kenya" -> "Kenyan Premier League"
+            country == "nigeria" -> "Nigeria NPFL"
+            else -> null
+        }
+    }
+
+    /** Livescore "Esd" (yyyyMMddHHmmss, UTC) to an ISO-8601 instant string. */
+    private fun livescoreDateToIso(esd: String?): String? {
+        if (esd.isNullOrBlank() || esd.length < 14) return null
+        return try {
+            val fmt = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            fmt.parse(esd.substring(0, 14))?.toInstant()?.toString()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Sports headlines limited to European and African football, from Google News RSS. */    suspend fun fetchHeadlines(): List<Headline> = withContext(Dispatchers.IO) {
         // European football (top leagues + UEFA) and African football (CAF/AFCON/national).
         val queries = listOf(
             "%22Premier+League%22+OR+%22Champions+League%22+OR+%22La+Liga%22+OR+%22Serie+A%22+OR+%22Ligue+1%22+OR+%22Europa+League%22+OR+%22Bundesliga%22",
