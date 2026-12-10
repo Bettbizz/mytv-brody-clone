@@ -326,9 +326,14 @@ private fun Billboard(hero: Hero?, compact: Boolean, modifier: Modifier = Modifi
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
-            return@Column
+        } else {
+            BillboardBody(hero, compact)
         }
+    }
+}
 
+@Composable
+private fun BillboardBody(hero: Hero, compact: Boolean) {
         // Netflix-style info line: match %, year, HD, genres, FILM/SERIES.
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -410,7 +415,6 @@ private fun Billboard(hero: Hero?, compact: Boolean, modifier: Modifier = Modifi
                 )
             }
         }
-    }
 }
 
 // ---------------------------------------------------------------------------- rows
