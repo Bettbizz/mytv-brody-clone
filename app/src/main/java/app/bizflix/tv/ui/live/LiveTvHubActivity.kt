@@ -896,7 +896,7 @@ private fun Channel247Menu(
     onDismiss: () -> Unit
 ) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { delay(90); runCatching { first.requestFocus() } }
     BackHandler { onDismiss() }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.80f)),
@@ -943,7 +943,10 @@ private fun MenuRow(title: String, subtitle: String, active: Boolean, modifier: 
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (focused) Color.White else if (active) BX.Red.copy(alpha = 0.18f) else Color(0xFF1B1C22))
-            .border(if (active && !focused) 1.5.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
+            .then(
+                if (active && !focused) Modifier.border(1.5.dp, BX.Red, RoundedCornerShape(10.dp))
+                else Modifier
+            )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 11.dp),

@@ -89,6 +89,7 @@ import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
 import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.SportsGoApi
 import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceRegistry
@@ -134,7 +135,7 @@ class PlayerActivity : ComponentActivity() {
     private val TAG = "BizflixPlayer"
 
     private enum class Phase { RESOLVING, PLAYING, ERROR }
-    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH }
+    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH, REPLAY_MATCH, REPLAY_HALF }
     private enum class LiveTab { CHANNELS, LIVE_SPORTS, FAVOURITES }
 
     private class TrackOpt(val label: String, val group: TrackGroup, val index: Int, val selected: Boolean)
@@ -204,6 +205,13 @@ class PlayerActivity : ComponentActivity() {
     private var directOrigin: String? = null
     private var directCookie: String? = null
 
+    // SportsGo replay context (present when playing a past match's half).
+    private var sportsGoSlug: String? = null
+    private val sportsGoFixture = mutableStateOf<String?>(null)
+    private val replayFixtures = mutableStateOf<List<SportsGoApi.Fixture>>(emptyList())
+    private val replayHalves = mutableStateOf<List<SportsGoApi.Half>>(emptyList())
+    private val replayLoading = mutableStateOf(false)
+
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
     private var job: Job? = null
@@ -233,6 +241,8 @@ class PlayerActivity : ComponentActivity() {
         directReferer = intent.getStringExtra("referer")
         directOrigin = intent.getStringExtra("origin")
         directCookie = intent.getStringExtra("cookie")
+        sportsGoSlug = intent.getStringExtra("sportsgo_slug")
+        sportsGoFixture.value = intent.getStringExtra("sportsgo_fixture")
         @Suppress("UNCHECKED_CAST")
         episodeList.value = intent.getSerializableExtra("episodeList") as? List<TmdbApi.Episode>
         // If the episode list wasn't supplied (e.g. played from Continue Watching), fetch it here so
@@ -818,6 +828,60 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------------------ replay (SportsGo)
+
+    /** True when this player session is a SportsGo past-match replay. */
+    private val isReplaySession: Boolean
+        get() = sportsGoFixture.value != null
+
+    private fun playReplayFixture(f: SportsGoApi.Fixture) {
+        panel.value = null
+        lifecycleScope.launch {
+            replayLoading.value = true
+            val halves = withContext(Dispatchers.IO) {
+                runCatching { SportsGoApi.resolveHalves(f.url) }.getOrDefault(emptyList())
+            }
+            replayLoading.value = false
+            if (halves.isEmpty()) {
+                errorText.value = "No replay link found for ${f.title}."
+                phase.value = Phase.ERROR
+                return@launch
+            }
+            playReplay(f.url, f.title, halves.first())
+        }
+    }
+
+    private fun playReplay(fixtureUrl: String, title: String, half: SportsGoApi.Half) {
+        sportsGoFixture.value = fixtureUrl
+        name = "$title · ${half.label}"
+        titleText.value = name
+        episodeText.value = ""
+        sourceLabel.value = ""
+        panel.value = null
+        val stream = StreamUrl(
+            url = half.mp4,
+            sourceName = name,
+            referer = SportsGoApi.PLAY_REFERER,
+            userAgent = SportsGoApi.UA,
+            isDirect = true,
+            mimeType = "video/mp4"
+        )
+        if (phase.value == Phase.PLAYING) switching.value = true else phase.value = Phase.RESOLVING
+        job?.cancel()
+        job = lifecycleScope.launch {
+            val ok = runCatching { attemptPlay(stream, ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            switching.value = false
+            if (ok) {
+                phase.value = Phase.PLAYING
+                overlay.value = true
+                interaction.value = System.currentTimeMillis()
+            } else {
+                if (errorText.value.isEmpty()) errorText.value = "Could not play this replay."
+                phase.value = Phase.ERROR
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ live switcher
 
     /** True when this player session is a live channel (queryOverride set, tmdb_id=-1). */
@@ -1234,13 +1298,14 @@ class PlayerActivity : ComponentActivity() {
                 Box(Modifier.align(Alignment.Center)) { RedSpinner(56.dp) }
             }
             val live = duration <= 0L
+            val replay = isReplaySession
             // Skip Intro during the opening; Skip Credits near the end (series advances).
-            if (!live && position in 12_000L..95_000L) {
+            if (!live && !replay && position in 12_000L..95_000L) {
                 SkipButton("Skip Intro", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)) {
                     seekBy(85_000)
                 }
             }
-            if (!live && duration > 180_000 && position > duration - 120_000) {
+            if (!live && !replay && duration > 180_000 && position > duration - 120_000) {
                 val remainingSec = ((duration - position) / 1000).coerceAtLeast(0)
                 Row(
                     Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = 104.dp),
@@ -1385,6 +1450,9 @@ class PlayerActivity : ComponentActivity() {
                     if (isSeries) {
                         CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
                         CtrlButton(Ic.Episodes, "Episodes") { panel.value = Panel.EPISODES }
+                    } else if (isReplaySession) {
+                        CtrlButton(Ic.Episodes, "Matches") { panel.value = Panel.REPLAY_MATCH }
+                        CtrlButton(Ic.Play, "Halves") { panel.value = Panel.REPLAY_HALF }
                     }
                     Spacer(Modifier.weight(1f))
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
@@ -1503,6 +1571,63 @@ class PlayerActivity : ComponentActivity() {
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Panel.REPLAY_MATCH -> {
+                        Text("Matches", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        val fixtures = replayFixtures.value
+                        LaunchedEffect(sportsGoSlug) {
+                            val slug = sportsGoSlug ?: return@LaunchedEffect
+                            if (replayFixtures.value.isNotEmpty()) return@LaunchedEffect
+                            replayLoading.value = true
+                            replayFixtures.value = withContext(Dispatchers.IO) {
+                                runCatching { SportsGoApi.fetchFixtures(slug) }.getOrDefault(emptyList())
+                            }
+                            replayLoading.value = false
+                        }
+                        when {
+                            replayLoading.value && fixtures.isEmpty() ->
+                                Text("Loading matches…", color = BX.Muted, fontSize = 14.sp)
+                            fixtures.isEmpty() ->
+                                Text("No matches available.", color = BX.Muted, fontSize = 14.sp)
+                            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(fixtures) { f ->
+                                    val selected = f.url == sportsGoFixture.value
+                                    val mod = if (f === fixtures.first()) Modifier.focusRequester(first) else Modifier
+                                    OptionRow((if (selected) "▶ " else "") + f.title, selected, mod) {
+                                        playReplayFixture(f)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Panel.REPLAY_HALF -> {
+                        Text("Halves", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        val halves = replayHalves.value
+                        LaunchedEffect(sportsGoFixture.value) {
+                            val url = sportsGoFixture.value ?: return@LaunchedEffect
+                            replayLoading.value = true
+                            replayHalves.value = withContext(Dispatchers.IO) {
+                                runCatching { SportsGoApi.resolveHalves(url) }.getOrDefault(emptyList())
+                            }
+                            replayLoading.value = false
+                        }
+                        when {
+                            replayLoading.value && halves.isEmpty() ->
+                                Text("Preparing halves…", color = BX.Muted, fontSize = 14.sp)
+                            halves.isEmpty() ->
+                                Text("No halves found for this match.", color = BX.Muted, fontSize = 14.sp)
+                            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(halves) { h ->
+                                    val selected = name.endsWith("· ${h.label}")
+                                    val mod = if (h === halves.first()) Modifier.focusRequester(first) else Modifier
+                                    OptionRow(h.label, selected, mod) {
+                                        playReplay(sportsGoFixture.value ?: "", name.substringBefore(" · "), h)
                                     }
                                 }
                             }

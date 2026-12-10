@@ -523,10 +523,9 @@ private fun TileView(
     val expandable = tile.kind == TileKind.POSTER || tile.kind == TileKind.TOP10
 
     // Focused posters expand into a 16:9 landscape card, like Netflix's hover state.
-    val targetWidth = if (focused && expandable) 300.dp else base.first
-    val targetHeight = if (focused && expandable) 169.dp else base.second
-    val width by animateDpAsState(targetWidth, tween(170), label = "tileW")
-    val height by animateDpAsState(targetHeight, tween(170), label = "tileH")
+    // Applied instantly (no size animation) so D-pad scrolling never waits on layout.
+    val width = if (focused && expandable) 300.dp else base.first
+    val height = if (focused && expandable) 169.dp else base.second
 
     val landscape = focused && expandable && tile.hero.backdropUrl != null
 
@@ -534,8 +533,8 @@ private fun TileView(
         Modifier
             .zIndex(if (focused) 5f else 0f)
             .graphicsLayer {
-                scaleX = if (focused) 1.04f else 1f
-                scaleY = if (focused) 1.04f else 1f
+                scaleX = if (focused) 1.05f else 1f
+                scaleY = if (focused) 1.05f else 1f
             }
             .width(width)
             .height(height)
@@ -546,8 +545,13 @@ private fun TileView(
             }
             .clickable(onClick = tile.onClick)
             .border(
+                width = if (focused) 6.dp else 0.dp,
+                color = BX.Red,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .border(
                 width = if (focused) 3.dp else 0.dp,
-                color = if (focused) BX.Ink else Color.Transparent,
+                color = BX.Ink,
                 shape = RoundedCornerShape(8.dp)
             )
             .clip(RoundedCornerShape(8.dp))
