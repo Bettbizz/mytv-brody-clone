@@ -170,8 +170,43 @@ private fun DetailsScreen(
     val runtime = extra?.runtimeMinutes?.takeIf { it > 0 }
 
     if (!ready) {
-        Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = BX.Red)
+        // Show the title's own artwork immediately so the transition never flashes black.
+        Box(Modifier.fillMaxSize().background(BX.Bg)) {
+            val art = TmdbApi.image(title.backdropPath ?: title.posterPath, "w1280")
+            if (art != null) {
+                AsyncImage(
+                    model = art,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                SkeletonBox(Modifier.fillMaxSize())
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to BX.Black.copy(alpha = 0.15f),
+                        0.55f to BX.Bg.copy(alpha = 0.55f),
+                        1f to BX.Bg
+                    )
+                )
+            )
+            Column(
+                Modifier.align(Alignment.BottomStart).padding(start = 64.dp, end = 64.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    title.name,
+                    color = BX.Ink, fontSize = 42.sp, fontWeight = FontWeight.Black,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = BX.Red, strokeWidth = 3.dp, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Loading details…", color = BX.Ink2, fontSize = 14.sp)
+                }
+            }
         }
         return
     }
