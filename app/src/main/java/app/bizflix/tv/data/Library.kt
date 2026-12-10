@@ -104,6 +104,27 @@ object Library {
         get() = readList("my_list")
         set(v) = writeList("my_list", v)
 
+    // ------------------------------------------------------------------ search history
+
+    /** Recent search terms, most recent first. */
+    var searchHistory: MutableList<String>
+        get() {
+            val json = prefs.getString("search_history", null) ?: return mutableListOf()
+            return runCatching {
+                gson.fromJson<MutableList<String>>(json, object : TypeToken<MutableList<String>>() {}.type)
+            }.getOrNull() ?: mutableListOf()
+        }
+        set(v) { prefs.edit().putString("search_history", gson.toJson(v)).apply(); version++ }
+
+    fun addSearch(term: String) {
+        val t = term.trim()
+        if (t.length < 2) return
+        val list = searchHistory.toMutableList()
+        list.removeAll { it.equals(t, ignoreCase = true) }
+        list.add(0, t)
+        searchHistory = list.take(20).toMutableList()
+    }
+
     // ------------------------------------------------------------------ live channels
 
     /** A live channel as stored for favourites / last watched (provider + index into its playlist). */
