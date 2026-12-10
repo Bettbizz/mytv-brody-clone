@@ -3,6 +3,8 @@ package app.bizflix.tv.sources
 import android.util.Log
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,15 +71,17 @@ object SportsApi {
 
     /** Live + upcoming matches across the major leagues. */
     suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
-        val jobs = scoreboards.map { (slug, league) ->
-            kotlinx.coroutines.async {
-                runCatching {
-                    val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
-                    parseScoreboard(get(url) ?: return@runCatching emptyList<Match>(), league, slug.substringBefore('/'))
-                }.getOrDefault(emptyList())
+        val all = coroutineScope {
+            val jobs = scoreboards.map { (slug, league) ->
+                async {
+                    runCatching {
+                        val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
+                        parseScoreboard(get(url) ?: return@async emptyList<Match>(), league, slug.substringBefore('/'))
+                    }.getOrDefault(emptyList())
+                }
             }
+            jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
         }
-        val all = jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
         Log.i(TAG, "fetchMatches: ${all.size} matches")
         all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
             .sortedWith(
