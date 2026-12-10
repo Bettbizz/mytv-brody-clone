@@ -56,6 +56,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -900,7 +902,8 @@ class PlayerActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize()
             )
             when (ph) {
-                Phase.RESOLVING, Phase.ERROR -> StatusScreen(ph == Phase.ERROR)
+                Phase.RESOLVING -> ResolvingScreen()
+                Phase.ERROR -> StatusScreen(true)
                 Phase.PLAYING -> PlayingLayer()
             }
             if (ph == Phase.PLAYING && tickerOn.value) {
@@ -951,6 +954,34 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun ResolvingScreen() {
+        var p by remember { mutableStateOf(0f) }
+        LaunchedEffect(Unit) {
+            // Ease toward ~95% while sources resolve; a clean Netflix-style counter, no text.
+            while (true) { p = p + (0.95f - p) * 0.035f; delay(110) }
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(150.dp)) {
+                    val stroke = 9.dp.toPx()
+                    val inset = stroke / 2f
+                    val arcSize = Size(size.width - stroke, size.height - stroke)
+                    val topLeft = Offset(inset, inset)
+                    drawArc(
+                        color = Color(0xFF2A2A2E), startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                        topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = BX.Red, startAngle = -90f, sweepAngle = (360f * p).coerceAtLeast(6f), useCenter = false,
+                        topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
+                    )
+                }
+                Text("${(p * 100).toInt()}%", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
