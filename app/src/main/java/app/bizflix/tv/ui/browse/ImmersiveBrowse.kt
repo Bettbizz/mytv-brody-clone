@@ -92,7 +92,8 @@ fun ImmersiveBrowseScreen(
     }
     var autoIndex by remember { mutableStateOf(0) }
     var userNavigated by remember { mutableStateOf(false) }
-    var ignoreNextFocus by remember { mutableStateOf(false) }
+    // Focus events during this window are the programmatic/auto focus on load, not the user.
+    var settleUntil by remember { mutableStateOf(0L) }
 
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
     var pendingHero by remember { mutableStateOf<Hero?>(null) }
@@ -117,7 +118,7 @@ fun ImmersiveBrowseScreen(
         pendingHero = default
         val first = visibleRows.firstOrNull()?.tiles?.firstOrNull()
         if (first != null) {
-            ignoreNextFocus = true
+            settleUntil = System.currentTimeMillis() + 1_200
             delay(60)
             runCatching { firstTileRequester.requestFocus() }
         }
@@ -214,11 +215,9 @@ fun ImmersiveBrowseScreen(
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
                     onFocusHero = { h ->
-                        if (ignoreNextFocus) {
-                            // Ignore the initial programmatic focus so the default Trending
-                            // billboard stays until the user actually scrolls.
-                            ignoreNextFocus = false
-                        } else {
+                        // Ignore the auto/programmatic focus at load so the default Trending
+                        // billboard stays until the user actually navigates the rows.
+                        if (System.currentTimeMillis() >= settleUntil) {
                             pendingHero = h
                             userNavigated = true
                         }
