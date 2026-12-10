@@ -9,17 +9,19 @@ plugins {
 
 // Release keystore config (populated from GitHub secrets on CI)
 val releaseStoreFile: File? = try {
-    val b64 = System.getenv("KEYSTORE_BASE64") ?: return@try null
-    val alias = System.getenv("KEYSTORE_ALIAS") ?: return@try null
-    val storePass = System.getenv("KEYSTORE_STOREPASS") ?: return@try null
-    val keyPass = System.getenv("KEYSTORE_KEYPASS") ?: return@try null
-    val file = File(rootProject.buildDir, "bizflix-release.keystore")
-    file.writeBytes(Base64.getDecoder().decode(b64))
-    // Store props for signingConfig
-    project.ext.set("releaseKeyAlias", alias)
-    project.ext.set("releaseStorePass", storePass)
-    project.ext.set("releaseKeyPass", keyPass)
-    file
+    val b64 = System.getenv("KEYSTORE_BASE64")
+    val alias = System.getenv("KEYSTORE_ALIAS")
+    val storePass = System.getenv("KEYSTORE_STOREPASS")
+    val keyPass = System.getenv("KEYSTORE_KEYPASS")
+    if (b64 == null || alias == null || storePass == null || keyPass == null) null else {
+        val file = File(rootProject.buildDir, "bizflix-release.keystore")
+        file.writeBytes(Base64.getDecoder().decode(b64))
+        // Store props for signingConfig
+        project.ext.set("releaseKeyAlias", alias)
+        project.ext.set("releaseStorePass", storePass)
+        project.ext.set("releaseKeyPass", keyPass)
+        file
+    }
 } catch (e: Exception) {
     println("Release keystore not configured: ${e.message}")
     null
