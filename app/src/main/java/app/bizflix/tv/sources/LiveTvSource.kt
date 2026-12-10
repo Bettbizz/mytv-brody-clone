@@ -37,6 +37,11 @@ class LiveTvSource : Source {
         }
 
         return selected.map { ch ->
+            val mime = when {
+                ch.url.contains(".m3u8", true) -> "application/x-mpegURL"
+                ch.url.contains(".mpd", true) -> "application/dash+xml"
+                else -> null
+            }
             Log.i("LiveTvSource", "Channel ${ch.name}: url=${ch.url}, headers=${ch.headers}")
             StreamUrl(
                 url = ch.url,
@@ -46,7 +51,7 @@ class LiveTvSource : Source {
                 userAgent = ch.headers["User-Agent"],
                 cookie = ch.headers["Cookie"],
                 isDirect = true,
-                mimeType = "application/x-mpegURL"
+                mimeType = mime
             )
         }
     }

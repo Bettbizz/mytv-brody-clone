@@ -117,6 +117,9 @@ class LiveTvHubActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentKey: String = ""
+    // Channels that failed during this session, and how many auto-skips remain.
+    private val failedKeys = mutableSetOf<String>()
+    private var autoSkipBudget = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +137,8 @@ class LiveTvHubActivity : ComponentActivity() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 statusLine.value = "Stream failed (${error.errorCodeName})"
+                // Most playlist entries are geo-blocked or dead; skip to a working channel.
+                mainHandler.postDelayed({ autoAdvanceAfterFailure() }, 1_200)
             }
         })
 
@@ -163,6 +168,16 @@ class LiveTvHubActivity : ComponentActivity() {
                     recent = Library.recentChannels,
                     onPickFav = { f -> selectChannel(f.provider, f.index, f.name) },
                     onOpenMatch = { m -> openMatch(m) },
+                    onOpenRewatch = {
+                        startActivity(Intent(this@LiveTvHubActivity, RewatchActivity::class.java))
+                    },
+                    onOpenMarathon = { mode, title ->
+                        startActivity(
+                            Intent(this@LiveTvHubActivity, MarathonActivity::class.java)
+                                .putExtra("mode", mode)
+                                .putExtra("title", title)
+                        )
+                    },
                     onBack = { backToApp() }
                 )
             }
@@ -232,13 +247,53 @@ class LiveTvHubActivity : ComponentActivity() {
         }
     }
 
-    private fun selectChannel(provider: String, index: Int, name: String) {
+    private fun selectChannel(provider: String, index: Int, name: String, auto: Boolean = false) {
+        if (!auto) {
+            failedKeys.remove("$provider:$index")
+            autoSkipBudget = 12
+        }
         currentProvider.value = provider
         currentIndex.value = index
         currentName.value = name
         statusLine.value = ""
         retuneTo(provider, index)
     }
+
+    /** Try the next channel (preferring the same channel name from another provider) after a failure. */
+    private fun autoAdvanceAfterFailure() {
+        if (autoSkipBudget <= 0) return
+        val rows = allChannels.value
+        if (rows.isEmpty()) return
+        failedKeys.add(currentKey)
+        val pool = if (category.value == "All") rows
+                   else rows.filter { it.third.group?.equals(category.value, true) == true }.ifEmpty { rows }
+        if (pool.isEmpty()) return
+        val curName = normChannelName(currentName.value)
+        // 1) same-named channel from another provider (best odds of a working feed)
+        val same = pool.firstOrNull {
+            val key = "${it.first}:${it.second}"
+            key != currentKey && key !in failedKeys && normChannelName(it.third.name) == curName
+        }
+        val startAt = pool.indexOfFirst { "${it.first}:${it.second}" == currentKey }.coerceAtLeast(-1)
+        val next = same ?: (1..pool.size).asSequence()
+            .map { pool[(startAt + it).mod(pool.size)] }
+            .firstOrNull { "${it.first}:${it.second}" !in failedKeys }
+        if (next == null) {
+            statusLine.value = "No working channel found"
+            return
+        }
+        autoSkipBudget--
+        statusLine.value = "Trying ${next.third.name}…"
+        selectChannel(next.first, next.second, next.third.name, auto = true)
+    }
+
+    private fun normChannelName(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("\\(.*?\\)"), " ")
+            .replace(Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b"), " ")
+            .replace(Regex("^[a-z]{2,3}\\s*\\|\\s*"), " ")
+            .replace(Regex("[^a-z0-9]"), "")
+            .trim()
 
     private fun retuneTo(provider: String, index: Int) {
         val key = "$provider:$index"
@@ -362,16 +417,22 @@ private fun LiveCinemaScreen(
     recent: List<Library.ChannelFav>,
     onPickFav: (Library.ChannelFav) -> Unit,
     onOpenMatch: (Match) -> Unit,
+    onOpenRewatch: () -> Unit,
+    onOpenMarathon: (String, String) -> Unit,
     onBack: () -> Unit
 ) {
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var show247 by remember { mutableStateOf(false) }
+    var filter247 by remember { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
-    val visibleChannels = remember(allChannels, category, query) {
+    val visibleChannels = remember(allChannels, category, query, filter247) {
         if (query.isNotBlank()) {
             val q = query.trim()
             allChannels.filter { it.third.name.contains(q, ignoreCase = true) }
                 .sortedBy { it.third.name.lowercase() }
+        } else if (filter247 != null) {
+            allChannels.filter { matches247(filter247!!, it.third) }
         } else {
             sortForCategory(
                 if (category == "All") allChannels
@@ -411,7 +472,7 @@ private fun LiveCinemaScreen(
                 )
                 SportsSidePanel(
                     modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
-                    matches = matches ?: emptyList(),
+                    matches = matches,
                     onOpenMatch = onOpenMatch
                 )
                 NewsSidePanel(
@@ -436,7 +497,7 @@ private fun LiveCinemaScreen(
                     )
                 }
                 items(hubCategories) { c ->
-                    val selected = c == category && !searching
+                    val selected = c == category && !searching && filter247 == null
                     var chipFocused by remember { mutableStateOf(false) }
                     Box(
                         Modifier
@@ -444,7 +505,7 @@ private fun LiveCinemaScreen(
                             .background(when { chipFocused -> Color.White; selected -> Color(0xFF3A3A3A); else -> Color(0xFF17181B) })
                             .border(if (selected && !chipFocused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(18.dp))
                             .onFocusChanged { chipFocused = it.isFocused }
-                            .clickable { onSelectCategory(c); searchOpen = false; query = "" }
+                            .clickable { onSelectCategory(c); filter247 = null; searchOpen = false; query = "" }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -454,6 +515,15 @@ private fun LiveCinemaScreen(
                             fontWeight = if (selected || chipFocused) FontWeight.Bold else FontWeight.Medium
                         )
                     }
+                }
+                item {
+                    FilterChip("24/7", filter247 != null, accent = BX.Red) {
+                        show247 = true
+                        searchOpen = false
+                    }
+                }
+                item {
+                    FilterChip("Rewatch", false, accent = Color(0xFFF0803C)) { onOpenRewatch() }
                 }
             }
 
@@ -467,7 +537,7 @@ private fun LiveCinemaScreen(
                 )
             }
 
-            if (!searching && favourites.isNotEmpty()) {
+            if (!searching && filter247 == null && favourites.isNotEmpty()) {
                 SectionTitle("Favourites")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(favourites, key = { "fav_${it.provider}_${it.index}" }) { f ->
@@ -476,7 +546,7 @@ private fun LiveCinemaScreen(
                     }
                 }
             }
-            if (!searching && recent.isNotEmpty()) {
+            if (!searching && filter247 == null && recent.isNotEmpty()) {
                 SectionTitle("Recently played")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
@@ -486,10 +556,16 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            SectionTitle(if (searching) "Results" else "Channels")
-            if (searching && visibleChannels.isEmpty()) {
+            SectionTitle(
+                when {
+                    searching -> "Results"
+                    filter247 != null -> label247(filter247!!)
+                    else -> "Channels"
+                }
+            )
+            if ((searching || filter247 != null) && visibleChannels.isEmpty()) {
                 Text(
-                    "No channels match “${query.trim()}”",
+                    if (searching) "No channels match “${query.trim()}”" else "No channels in this collection.",
                     color = Color(0xFFB3B3B3), fontSize = 14.sp,
                     modifier = Modifier.padding(start = 20.dp, top = 8.dp)
                 )
@@ -501,6 +577,27 @@ private fun LiveCinemaScreen(
                         onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) })
                 }
             }
+        }
+
+        if (show247) {
+            Channel247Menu(
+                active = filter247,
+                onSelectFilter = { f ->
+                    filter247 = f
+                    show247 = false
+                    searchOpen = false
+                    query = ""
+                },
+                onMarathon = { mode, title ->
+                    show247 = false
+                    onOpenMarathon(mode, title)
+                },
+                onRewatch = {
+                    show247 = false
+                    onOpenRewatch()
+                },
+                onDismiss = { show247 = false }
+            )
         }
     }
 }
@@ -766,8 +863,102 @@ private fun shortLeague(l: String): String = when {
     else -> l.split(" ").firstOrNull()?.take(8) ?: l
 }
 
+// ---------------------------------------------------------------------------- 24/7 collections
+
+private fun matches247(filter: String, ch: LiveChannel): Boolean {
+    val g = (ch.group ?: "").lowercase()
+    val n = ch.name.lowercase()
+    return when (filter) {
+        "movies" -> g.contains("movie") || g.contains("cine") || g.contains("film") ||
+            n.contains("movie") || n.contains("cinema") || n.contains("film")
+        "tv" -> g.contains("drama") || g.contains("binge") || g.contains("series") ||
+            g.contains("comedy") || g.contains("entertain") || g.contains("reality") ||
+            g.contains("crime") || g.contains("anime") || g.contains("animation") ||
+            n.contains("tv") || n.contains("series")
+        "sports" -> g.contains("sport") || n.contains("sport")
+        else -> true
+    }
+}
+
+private fun label247(filter: String): String = when (filter) {
+    "movies" -> "Movies 24/7"
+    "tv" -> "TV Shows 24/7"
+    "sports" -> "Sports 24/7"
+    else -> "24/7 Channels"
+}
+
 @Composable
-private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatch: (Match) -> Unit) {
+private fun Channel247Menu(
+    active: String?,
+    onSelectFilter: (String) -> Unit,
+    onMarathon: (String, String) -> Unit,
+    onRewatch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    BackHandler { onDismiss() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.80f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.width(600.dp).clip(RoundedCornerShape(18.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF1B1D24), Color(0xFF101115))))
+                .border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(18.dp))
+                .padding(24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(BX.Red).padding(horizontal = 9.dp, vertical = 3.dp)) {
+                    Text("24/7", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Always-on channels", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            }
+            Text("Pick a collection to filter the channel list, or start a virtual replay channel.", color = Color(0xFF8A8F9A), fontSize = 12.sp)
+            Spacer(Modifier.height(16.dp))
+
+            MenuRow("Movies 24/7", "Always-on movie channels", active == "movies", Modifier.focusRequester(first)) { onSelectFilter("movies") }
+            MenuRow("TV Shows 24/7", "Drama, comedy and binge channels", active == "tv") { onSelectFilter("tv") }
+            MenuRow("Sports 24/7", "Round-the-clock sports channels", active == "sports") { onSelectFilter("sports") }
+
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF2A2C33)))
+            Spacer(Modifier.height(8.dp))
+
+            MenuRow("Recent Matches", "Latest matches, back-to-back", false) { onMarathon("recent", "Recent Matches 24/7") }
+            MenuRow("Classic Matches", "Older matches from the archive", false) { onMarathon("classic", "Classic Matches 24/7") }
+            MenuRow("Full-Match Replays", "Both halves, back-to-back", false) { onMarathon("full", "Full-Match Replays 24/7") }
+            MenuRow("Rewatch by league", "Browse past matches on demand", false) { onRewatch() }
+
+            Spacer(Modifier.height(8.dp))
+            Text("Press Back to close", color = Color(0xFF6E737D), fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(title: String, subtitle: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (focused) Color.White else if (active) BX.Red.copy(alpha = 0.18f) else Color(0xFF1B1C22))
+            .border(if (active && !focused) 1.5.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (focused) Color.Black else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = if (focused) Color.Black.copy(alpha = 0.65f) else Color(0xFF9AA0AA), fontSize = 11.sp)
+        }
+        if (active) Text("✓", color = if (focused) BX.Black else BX.Red, fontSize = 16.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun SportsSidePanel(modifier: Modifier, matches: List<Match>?, onOpenMatch: (Match) -> Unit) {
     // Default view: the 5 top leagues as a single matchweek (live -> upcoming -> FT).
     // Any other league is reachable by picking its chip manually.
     var filter by remember { mutableStateOf(SportsFilter.TOP) }
@@ -775,15 +966,18 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
 
-    val leagues = remember(matches) {
-        listOf("Top 5") + matches.map { it.league }.distinct()
+    val allMatches = matches ?: emptyList()
+    val loading = matches == null
+
+    val leagues = remember(allMatches) {
+        listOf("Top 5") + allMatches.map { it.league }.distinct()
             .filter { it.isNotBlank() }
             .sortedBy { l -> DEFAULT_SPORT_LEAGUES.indexOf(l).let { if (it < 0) 99 else it } }
     }
 
-    val shown = remember(matches, filter, league) {
-        val pool = if (league == "Top 5") matches.filter { it.league in DEFAULT_SPORT_LEAGUES }
-                   else matches.filter { it.league == league }
+    val shown = remember(allMatches, filter, league) {
+        val pool = if (league == "Top 5") allMatches.filter { it.league in DEFAULT_SPORT_LEAGUES }
+                   else allMatches.filter { it.league == league }
         when (filter) {
             SportsFilter.TOP -> pool.sortedWith(
                 compareBy(
@@ -852,7 +1046,17 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
             }
         }
         Spacer(Modifier.height(10.dp))
-        if (shown.isEmpty()) {
+        if (loading) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.width(36.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.6f)))
+                Spacer(Modifier.height(10.dp))
+                Text("Loading scores…", color = Color(0xFF8A8F9A), fontSize = 12.sp)
+            }
+        } else if (shown.isEmpty()) {
             Column(
                 Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.Center,

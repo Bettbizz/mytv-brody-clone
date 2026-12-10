@@ -73,7 +73,7 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
         title = name,
         overview = overview.orEmpty().replace(Regex("\\s+"), " ").trim(),
         meta = meta,
-        match = matchPercent,
+        match = runCatching { Library.matchScore(title) }.getOrNull() ?: title.matchPercent,
         backdropUrl = app.bizflix.tv.tmdb.TmdbApi.image(backdropPath ?: posterPath, "w1280"),
         tmdbId = id,
         isTv = isTv,

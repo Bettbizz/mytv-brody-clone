@@ -78,6 +78,18 @@
             android:configChanges="orientation|screenSize|keyboard" />
 
         <activity
+            android:name=".ui.live.RewatchActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.live.MarathonActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
             android:name=".ui.UpdateActivity"
             android:exported="false"
             android:screenOrientation="landscape"

@@ -5,6 +5,9 @@ import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -90,9 +93,17 @@ object SportsApi {
      * ESPN's scoreboard is canonical but is blocked on some ISPs (notably in East Africa), so we
      * try the reachable Livescore public CDN feed first and fall back to ESPN when needed.
      */
+    // Short-lived cache so re-opening the hub doesn't hammer the score feeds.
+    private var matchesCacheTime = 0L
+    private var matchesCache: List<Match> = emptyList()
+
     suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (matchesCache.isNotEmpty() && now - matchesCacheTime < 180_000L) {
+            return@withContext matchesCache
+        }
         val livescore = runCatching {
-            withTimeoutOrNull(18_000) { fetchLivescoreMatches() }
+            withTimeoutOrNull(30_000) { fetchLivescoreMatches() }
         }.getOrNull().orEmpty()
         val espn = if (livescore.isEmpty()) {
             runCatching {
@@ -101,7 +112,7 @@ object SportsApi {
         } else emptyList()
         val all = if (livescore.isNotEmpty()) livescore else espn
         Log.i(TAG, "fetchMatches: livescore=${livescore.size} espn=${espn.size} using=${all.size}")
-        all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
+        val ordered = all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
             .sortedWith(
                 compareBy(
                     { leaguePriority[it.league] ?: 99 },
@@ -109,6 +120,11 @@ object SportsApi {
                     { it.startTime ?: "" }
                 )
             )
+        if (ordered.isNotEmpty()) {
+            matchesCache = ordered
+            matchesCacheTime = System.currentTimeMillis()
+        }
+        ordered
     }
 
     /** ESPN scoreboards (canonical, but unreachable on some networks). */
@@ -129,7 +145,7 @@ object SportsApi {
     /**
      * Livescore's public CDN feed, aggregated over a +/-3 day window so the UI has finished,
      * live and upcoming fixtures for the requested leagues in one pass. Reachable where ESPN
-     * is blocked.
+     * is blocked. Requests are throttled and retried because bursts to the CDN are unreliable.
      */
     private suspend fun fetchLivescoreMatches(): List<Match> = coroutineScope {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
@@ -139,8 +155,18 @@ object SportsApi {
             c.add(Calendar.DAY_OF_YEAR, offset)
             fmt.format(c.time)
         }
+        val gate = Semaphore(2)
         val jobs = days.map { day ->
-            async { runCatching { fetchLivescoreDate(day) }.getOrDefault(emptyList()) }
+            async {
+                gate.withPermit {
+                    repeat(3) { attempt ->
+                        val r = runCatching { fetchLivescoreDate(day) }.getOrDefault(emptyList())
+                        if (r.isNotEmpty()) return@withPermit r
+                        if (attempt < 2) delay(400)
+                    }
+                    emptyList()
+                }
+            }
         }
         jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
             .filter { it.home.isNotBlank() && it.away.isNotBlank() }

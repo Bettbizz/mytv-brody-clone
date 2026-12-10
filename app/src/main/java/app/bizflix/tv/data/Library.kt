@@ -28,7 +28,8 @@ object Library {
         val isTv: Boolean = false,
         val season: Int = 1,
         val episode: Int = 1,
-        val ts: Long = 0L
+        val ts: Long = 0L,
+        val genreIds: List<Int>? = null
     ) {
         fun toTitle(): Title = Title(
             id = id,
@@ -39,7 +40,7 @@ object Library {
             releaseDate = if (!isTv) year?.let { "$it-01-01" } else null,
             firstAirDate = if (isTv) year?.let { "$it-01-01" } else null,
             voteAverage = vote,
-            genreIds = emptyList(),
+            genreIds = genreIds.orEmpty(),
             mediaType = if (isTv) "tv" else "movie"
         )
     }
@@ -208,7 +209,8 @@ object Library {
             isTv = title.isTv,
             season = if (title.isTv) season else 1,
             episode = if (title.isTv) episode else 1,
-            ts = System.currentTimeMillis()
+            ts = System.currentTimeMillis(),
+            genreIds = title.genreIds
         )
         val list = continueWatching.toMutableList()
         list.removeAll { it.id == saved.id && it.isTv == saved.isTv }
@@ -227,7 +229,8 @@ object Library {
             year = title.year,
             vote = title.voteAverage,
             isTv = title.isTv,
-            ts = System.currentTimeMillis()
+            ts = System.currentTimeMillis(),
+            genreIds = title.genreIds
         )
         val list = myList.toMutableList()
         if (list.any { it.id == saved.id && it.isTv == saved.isTv }) {
@@ -247,4 +250,40 @@ object Library {
     /** Build a Saved from a Title (for hero badge). */
     fun savedFrom(title: Title): Saved? = continueWatching.firstOrNull { it.id == title.id && it.isTv == title.isTv }
         ?: myList.firstOrNull { it.id == title.id && it.isTv == title.isTv }
+
+    // ------------------------------------------------------------------ recommendation
+
+    private var tasteVersion = -1
+    private var tasteCache: Map<Int, Int> = emptyMap()
+
+    /** How often each genre appears across the user's watch history + My List. */
+    private fun tasteProfile(): Map<Int, Int> {
+        if (tasteVersion == version) return tasteCache
+        val counts = mutableMapOf<Int, Int>()
+        for (s in (continueWatching + myList)) {
+            s.genreIds.orEmpty().forEach { g -> counts[g] = (counts[g] ?: 0) + 1 }
+        }
+        tasteCache = counts
+        tasteVersion = version
+        return counts
+    }
+
+    /**
+     * A personalised "Match" score (40–99) blending TMDB's audience rating with how often the
+     * title's genres appear in what the user actually watches and saves. Falls back to the
+     * audience rating when there is no history yet.
+     */
+    fun matchScore(title: Title): Int? {
+        val quality = title.voteAverage?.let { (it * 10).coerceIn(0.0, 100.0) }
+        val genres = title.genreIds.orEmpty()
+        if (quality == null && genres.isEmpty()) return null
+        val q = quality ?: 65.0
+        val prefs = tasteProfile()
+        if (prefs.isEmpty() || genres.isEmpty()) return q.toInt().coerceIn(40, 98)
+        val max = prefs.values.maxOrNull()?.coerceAtLeast(1) ?: 1
+        val overlap = genres.sumOf { prefs[it] ?: 0 }
+        val affinity = (overlap.toDouble() / (genres.size * max)).coerceIn(0.0, 1.0) * 100.0
+        val score = q * 0.55 + affinity * 0.45
+        return score.toInt().coerceIn(40, 99)
+    }
 }

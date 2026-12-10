@@ -233,7 +233,7 @@ private fun DetailsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        title.matchPercent?.let {
+                        runCatching { Library.matchScore(title) }.getOrNull()?.let {
                             Text("$it% Match", color = BX.Green, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         title.year?.let { Text(it.toString(), color = BX.Ink2, fontSize = 14.sp) }
