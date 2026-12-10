@@ -35,7 +35,14 @@ data class Tile(
     val onClick: () -> Unit
 )
 
-data class RowSpec(val id: String, val title: String, val tiles: List<Tile>)
+enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
+
+data class RowSpec(
+    val id: String,
+    val title: String,
+    val tiles: List<Tile>,
+    val sections: Set<Section> = setOf(Section.HOME)
+)
 
 /** Everything a screen can ask the host to do. */
 class Actions(
@@ -51,7 +58,7 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
     val meta = buildList {
         title.year?.let { add(it.toString()) }
         add(typeLabel(title))
-        title.genreNames.firstOrNull()?.let { add(it) }
+        title.genreNames.take(2).forEach { add(it) }
     }
     return Hero(
         key = "${if (isTv) "tv" else "m"}_$id",
