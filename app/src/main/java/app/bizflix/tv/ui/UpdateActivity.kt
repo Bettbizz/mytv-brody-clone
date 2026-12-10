@@ -111,47 +111,58 @@ class UpdateActivity : ComponentActivity() {
         }
     }
 
-    private fun download(url: String): File? = try {
-        val request = Request.Builder().url(url).header("User-Agent", "Bizflix").build()
-        val target = File(cacheDir, "bizflix-update.apk")
-        if (target.exists()) target.delete()
-        var expected = -1L
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body ?: return null
-            val total = body.contentLength()
-            expected = total
-            totalMb.value = if (total > 0) total / 1024.0 / 1024.0 else 0.0
-            body.byteStream().use { input ->
-                target.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var read = 0L
-                    var lastTick = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        read += n
-                        if (read - lastTick > 300 * 1024 || (total > 0 && read >= total)) {
-                            lastTick = read
-                            downloadedMb.value = read / 1024.0 / 1024.0
-                            if (total > 0) progress.value = ((read * 100) / total).toInt().coerceIn(0, 100)
+    private fun download(url: String): File? {
+        return try {
+            val request = Request.Builder().url(url).header("User-Agent", "Bizflix").build()
+            val target = File(cacheDir, "bizflix-update.apk")
+            if (target.exists()) target.delete()
+            var expected = -1L
+            var ok = true
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    ok = false
+                } else {
+                    val body = resp.body
+                    if (body == null) {
+                        ok = false
+                    } else {
+                        val total = body.contentLength()
+                        expected = total
+                        totalMb.value = if (total > 0) total / 1024.0 / 1024.0 else 0.0
+                        body.byteStream().use { input ->
+                            target.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var read = 0L
+                                var lastTick = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    read += n
+                                    if (read - lastTick > 300 * 1024 || (total > 0 && read >= total)) {
+                                        lastTick = read
+                                        downloadedMb.value = read / 1024.0 / 1024.0
+                                        if (total > 0) progress.value = ((read * 100) / total).toInt().coerceIn(0, 100)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+            if (!ok) return null
+            progress.value = 100
+            // Validate it is a real, complete APK (ZIP magic "PK" + expected size).
+            val len = target.length()
+            if (len < 500_000) return null
+            if (expected > 0 && len != expected) return null
+            val magic = ByteArray(2)
+            java.io.FileInputStream(target).use { it.read(magic) }
+            if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) return null
+            target
+        } catch (e: Exception) {
+            null
         }
-        progress.value = 100
-        // Validate it is a real, complete APK (ZIP magic "PK" + expected size).
-        val len = target.length()
-        if (len < 500_000) return null
-        if (expected > 0 && len != expected) return null
-        val magic = ByteArray(2)
-        java.io.FileInputStream(target).use { it.read(magic) }
-        if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) return null
-        target
-    } catch (e: Exception) {
-        null
     }
 
     private fun install(file: File) {

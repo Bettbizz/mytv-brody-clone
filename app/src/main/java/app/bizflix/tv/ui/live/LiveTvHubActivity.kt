@@ -578,7 +578,12 @@ private fun ChannelTile(
 
 // ---------------------------------------------------------------------------- live sports panel
 
-private enum class SportsFilter { LIVE, FINISHED, UPCOMING }
+// Default view = the five leagues the owner cares about, shown as one matchweek.
+private enum class SportsFilter { TOP, LIVE, FINISHED, UPCOMING }
+
+private val DEFAULT_SPORT_LEAGUES = listOf(
+    "Premier League", "Champions League", "La Liga", "Serie A", "Ligue 1"
+)
 
 private fun channelForLeague(league: String): String? = when {
     league.contains("Premier League", true) -> "Sky Sports / TNT Sports"
@@ -596,10 +601,13 @@ private fun channelForLeague(league: String): String? = when {
 }
 
 private fun shortLeague(l: String): String = when {
+    l == "Top 5" -> "Top 5"
     l == "All" -> "All"
     l.contains("Premier League", true) -> "EPL"
     l.contains("Champions League", true) -> "UCL"
     l.contains("La Liga", true) -> "LaLiga"
+    l.contains("Serie A", true) -> "Serie A"
+    l.contains("Ligue 1", true) -> "Ligue 1"
     l.contains("Kenyan", true) -> "Kenya"
     l.contains("CAF", true) || l.contains("Africa", true) -> "Africa"
     else -> l.split(" ").firstOrNull()?.take(8) ?: l
@@ -607,19 +615,53 @@ private fun shortLeague(l: String): String = when {
 
 @Composable
 private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatch: (Match) -> Unit) {
-    var filter by remember { mutableStateOf(SportsFilter.LIVE) }
-    var league by remember { mutableStateOf("All") }
+    // Default view: the 5 top leagues as a single matchweek (live -> upcoming -> FT).
+    // Any other league is reachable by picking its chip manually.
+    var filter by remember { mutableStateOf(SportsFilter.TOP) }
+    var league by remember { mutableStateOf("Top 5") }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
 
-    val leagues = remember(matches) { listOf("All") + matches.map { it.league }.distinct().sorted() }
+    val leagues = remember(matches) {
+        listOf("Top 5") + matches.map { it.league }.distinct()
+            .filter { it.isNotBlank() }
+            .sortedBy { l -> DEFAULT_SPORT_LEAGUES.indexOf(l).let { if (it < 0) 99 else it } }
+    }
+
     val shown = remember(matches, filter, league) {
-        matches.filter { m ->
-            (league == "All" || m.league == league) && when (filter) {
-                SportsFilter.LIVE -> m.state == "LIVE"
-                SportsFilter.FINISHED -> m.state == "FINAL"
-                SportsFilter.UPCOMING -> m.state == "SCHEDULED"
-            }
+        val pool = if (league == "Top 5") matches.filter { it.league in DEFAULT_SPORT_LEAGUES }
+                   else matches.filter { it.league == league }
+        when (filter) {
+            SportsFilter.TOP -> pool.sortedWith(
+                compareBy(
+                    // live first, then upcoming, then FT
+                    { when (it.state) { "LIVE" -> 0; "SCHEDULED" -> 1; else -> 2 } },
+                    // keep league groups together inside each state
+                    { DEFAULT_SPORT_LEAGUES.indexOf(it.league).let { i -> if (i < 0) 99 else i } },
+                    { parseStart(it.startTime) ?: Long.MAX_VALUE }
+                )
+            )
+            SportsFilter.LIVE -> pool.filter { it.state == "LIVE" }
+            SportsFilter.FINISHED -> pool.filter { it.state == "FINAL" }
+                .sortedByDescending { parseStart(it.startTime) ?: 0L }
+            SportsFilter.UPCOMING -> pool.filter { it.state == "SCHEDULED" }
+                .sortedBy { parseStart(it.startTime) ?: Long.MAX_VALUE }
+        }
+    }
+
+    val listState = rememberLazyListState()
+    var userActive by remember { mutableStateOf(false) }
+    // Gently auto-advance the matchweek view (pauses while the user focuses a card).
+    LaunchedEffect(shown, userActive) {
+        if (userActive || shown.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(4_500)
+            if (userActive) break
+            val total = listState.layoutInfo.totalItemsCount
+            if (total <= 1) break
+            val next = listState.firstVisibleItemIndex + 1
+            if (next < total) listState.animateScrollToItem(next)
+            else { delay(3_000); listState.animateScrollToItem(0) }
         }
     }
 
@@ -628,9 +670,10 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
         Spacer(Modifier.height(10.dp))
         // All filter buttons on ONE row
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { FilterChip("TOP", filter == SportsFilter.TOP) { filter = SportsFilter.TOP } }
             item { FilterChip("LIVE", filter == SportsFilter.LIVE) { filter = SportsFilter.LIVE } }
-            item { FilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED } }
             item { FilterChip("NEXT", filter == SportsFilter.UPCOMING) { filter = SportsFilter.UPCOMING } }
+            item { FilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED } }
             item { Spacer(Modifier.width(4.dp)) }
             items(leagues) { lg -> FilterChip(shortLeague(lg), league == lg) { league = lg } }
         }
@@ -638,6 +681,7 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
         if (shown.isEmpty()) {
             Text(
                 when (filter) {
+                    SportsFilter.TOP -> "No matches in the top leagues right now."
                     SportsFilter.LIVE -> "No live matches now."
                     SportsFilter.FINISHED -> "No finished matches."
                     SportsFilter.UPCOMING -> "No upcoming matches."
@@ -645,8 +689,13 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
                 color = Color(0xFFB3B3B3), fontSize = 13.sp
             )
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m -> MatchCard(m, now, onOpenMatch) }
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m ->
+                    MatchCard(m, now, onOpenMatch) { focused -> if (focused) userActive = true }
+                }
             }
         }
     }
@@ -667,7 +716,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MatchCard(m: Match, now: Long, onOpenMatch: (Match) -> Unit) {
+private fun MatchCard(m: Match, now: Long, onOpenMatch: (Match) -> Unit, onFocusChange: (Boolean) -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
     val start = parseStart(m.startTime)
     Column(
@@ -676,7 +725,7 @@ private fun MatchCard(m: Match, now: Long, onOpenMatch: (Match) -> Unit) {
             .clip(RoundedCornerShape(10.dp))
             .background(if (focused) Color.White.copy(alpha = 0.14f) else Color(0xFF1C1D22))
             .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
             .clickable { onOpenMatch(m) }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
