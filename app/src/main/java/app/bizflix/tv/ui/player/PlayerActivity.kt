@@ -85,6 +85,7 @@ import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
+import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.MainActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -605,8 +606,13 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = b.build()
     }
 
-    private fun chooseEpisode(episode: TmdbApi.Episode) {
-        episode = episode.number
+    private fun chooseEpisode(picked: TmdbApi.Episode) {
+        episode = picked.number
+        start()
+    }
+
+    private fun nextEpisode() {
+        episode += 1
         start()
     }
 

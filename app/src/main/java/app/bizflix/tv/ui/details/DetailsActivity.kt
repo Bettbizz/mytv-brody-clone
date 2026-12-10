@@ -79,14 +79,12 @@ class DetailsActivity : ComponentActivity() {
                 DetailsScreen(
                     tmdb = tmdb,
                     title = title,
-                    onPlay = { s, e ->
-                        val currentEpisodes = episodes
+                    onPlay = { s, e, _ ->
                         startActivity(
                             Intent(this, PlayerActivity::class.java).apply {
                                 putTitle(this, title)
                                 putExtra("season", s)
                                 putExtra("episode", e)
-                                putExtra("episodeList", currentEpisodes)
                             }
                         )
                     },
@@ -283,7 +281,7 @@ private fun DetailsScreen(
                             } else "Play",
                             icon = Ic.Play,
                             modifier = Modifier.focusRequester(playFocus),
-                            onClick = { onPlay(resume?.season ?: 1, resume?.episode ?: 1) }
+                            onClick = { onPlay(resume?.season ?: 1, resume?.episode ?: 1, emptyList()) }
                         )
                         PillButton(
                             text = if (inList) "In My List" else "My List",
