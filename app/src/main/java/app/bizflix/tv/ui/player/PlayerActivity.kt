@@ -89,6 +89,7 @@ import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
 import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.IntroDb
 import app.bizflix.tv.sources.SportsGoApi
 import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.Source
@@ -182,6 +183,8 @@ class PlayerActivity : ComponentActivity() {
     private var prefetchEp = -1
     private var prefetchUrl: StreamUrl? = null
     private val suggestion = mutableStateOf<Title?>(null)
+    private val skipSegments = mutableStateOf<IntroDb.Segments?>(null)
+    private var skipPrefetched = false
     private val tmdbApi = app.bizflix.tv.tmdb.TmdbApi()
 
     // ---- request
@@ -339,6 +342,9 @@ class PlayerActivity : ComponentActivity() {
     private fun start() {
         job?.cancel()
         sniffer.stop()
+        skipSegments.value = null
+        skipPrefetched = false
+        prefetchSkipSegments()
         val alreadyPlaying = phase.value == Phase.PLAYING
         if (alreadyPlaying) {
             // Episode switch: keep the current video playing and show only a small spinner.
@@ -431,6 +437,18 @@ class PlayerActivity : ComponentActivity() {
     private fun log(msg: String) {
         Log.i(TAG, msg)
         status.value = msg
+    }
+
+    /** Fetch real intro/recap/credits timestamps early, so the button is ready at the intro. */
+    private fun prefetchSkipSegments() {
+        if (tmdbId <= 0 || isReplaySession || isLiveSession || skipPrefetched) return
+        skipPrefetched = true
+        lifecycleScope.launch {
+            val segs = runCatching {
+                IntroDb.fetch(tmdbId, isSeries, season, episode, 0)
+            }.getOrNull()
+            skipSegments.value = segs
+        }
     }
 
     private fun buildTitle(): Title = Title(
@@ -1299,21 +1317,35 @@ class PlayerActivity : ComponentActivity() {
             }
             val live = duration <= 0L
             val replay = isReplaySession
-            // Skip Intro during the opening; Skip Credits near the end (series advances).
-            if (!live && !replay && position in 12_000L..95_000L) {
-                SkipButton("Skip Intro", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)) {
-                    seekBy(85_000)
-                }
+            // Real timestamps from TheIntroDB — no guessed windows.
+            val segs = skipSegments.value
+            val recapSeg = if (!live && !replay) segs?.activeRecap(position) else null
+            val introSeg = if (!live && !replay) segs?.activeIntro(position) else null
+            val creditsSeg = if (!live && !replay) segs?.activeCredits(position) else null
+
+            when {
+                recapSeg != null -> SkipButton(
+                    "Skip Recap",
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)
+                ) { player?.seekTo(recapSeg.endMs) }
+                introSeg != null -> SkipButton(
+                    "Skip Intro",
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)
+                ) { player?.seekTo(introSeg.endMs) }
             }
-            if (!live && !replay && duration > 180_000 && position > duration - 120_000) {
+
+            val nearEnd = !live && !replay && duration > 180_000 && position > duration - 120_000
+            if (nearEnd) {
                 val remainingSec = ((duration - position) / 1000).coerceAtLeast(0)
                 Row(
                     Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    SkipButton("Skip Credits", Modifier.align(Alignment.Bottom)) {
-                        if (isSeries) nextEpisode() else seekBy(duration - position)
+                    if (creditsSeg != null) {
+                        SkipButton("Skip Credits", Modifier.align(Alignment.Bottom)) {
+                            if (isSeries) nextEpisode() else player?.seekTo(duration)
+                        }
                     }
                     UpNextCard(remainingSec)
                 }
