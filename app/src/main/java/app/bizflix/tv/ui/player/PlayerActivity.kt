@@ -401,14 +401,18 @@ class PlayerActivity : ComponentActivity() {
             return false
         }
 
-        // The source that worked for this episode last time goes first.
+        // The source that worked for this title last time goes first; for series this is
+        // remembered across ALL episodes (keyed by series id).
         val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
-        // Priority: the source that worked last time, then Movix (fastest direct HLS), then the rest.
+        val session = lastSessionSource
+        // Priority: remembered-for-this-title, then the source used earlier this session,
+        // then Movix (fastest direct HLS), then the rest.
         val sources = all.sortedBy {
             when {
                 it.name == remembered -> 0
-                it.name == "Movix" -> 1
-                else -> 2
+                it.name == session -> 1
+                it.name == "Movix" -> 2
+                else -> 3
             }
         }
 
@@ -467,8 +471,8 @@ class PlayerActivity : ComponentActivity() {
             }.first { resolved ->
                 if (resolved.streams.isEmpty()) return@first false
 
-                val candidate = if (resolved.sniffed || resolved.sourceName == remembered) {
-                    // Sniffed streams are already real video; a remembered source played last time.
+                val candidate = if (resolved.sniffed || resolved.sourceName == remembered || resolved.sourceName == lastSessionSource) {
+                    // Sniffed streams are already real video; a remembered/session source played before.
                     resolved.streams.first()
                 } else {
                     log("${resolved.sourceName}: ${resolved.streams.size} link(s), checking…")
@@ -561,10 +565,13 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun cacheKey(): String =
-        "${if (isSeries) "tv" else "m"}_${tmdbId}_${if (isSeries) "${season}x$episode" else "1"}"
+        // Series is keyed by series id only, so a source that works for one episode is reused
+        // for every episode of that series.
+        "${if (isSeries) "tv" else "m"}_${tmdbId}"
 
     private fun rememberSource(name: String) {
         runCatching { sourceCache.edit().putString(cacheKey(), name).apply() }
+        lastSessionSource = name
     }
 
     private suspend fun attemptPlay(stream: StreamUrl, timeoutMs: Long): Boolean {
@@ -1479,6 +1486,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Source that most recently played in this app session (any title). */
+        private var lastSessionSource: String? = null
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
         private const val PROBE_BUDGET_MS = 5_000L
         private const val SNIFF_TIMEOUT_MS = 12_000L
