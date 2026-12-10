@@ -962,9 +962,16 @@ class PlayerActivity : ComponentActivity() {
     private fun ResolvingScreen() {
         var p by remember { mutableStateOf(0f) }
         LaunchedEffect(Unit) {
-            // Ease toward ~95% while sources resolve; a clean Netflix-style counter, no text.
-            while (true) { p = p + (0.95f - p) * 0.035f; delay(110) }
+            // Ease the percentage toward 99% while sources resolve.
+            while (true) { p = p + (0.99f - p) * 0.03f; delay(120) }
         }
+        val t = rememberInfiniteTransition(label = "resolveSpin")
+        val angle by t.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+            label = "resolveAngle"
+        )
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             Box(contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(150.dp)) {
@@ -972,12 +979,14 @@ class PlayerActivity : ComponentActivity() {
                     val inset = stroke / 2f
                     val arcSize = Size(size.width - stroke, size.height - stroke)
                     val topLeft = Offset(inset, inset)
+                    // faint track
                     drawArc(
-                        color = Color(0xFF2A2A2E), startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                        color = Color(0xFF232326), startAngle = 0f, sweepAngle = 360f, useCenter = false,
                         topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
                     )
+                    // revolving red segment
                     drawArc(
-                        color = BX.Red, startAngle = -90f, sweepAngle = (360f * p).coerceAtLeast(6f), useCenter = false,
+                        color = BX.Red, startAngle = angle, sweepAngle = 110f, useCenter = false,
                         topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
                     )
                 }
