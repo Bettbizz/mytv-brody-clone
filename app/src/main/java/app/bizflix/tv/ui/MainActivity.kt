@@ -164,6 +164,7 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
             appScope.launch {
                 liveLoading = true
                 val accumulated = mutableListOf(buildLiveHubRow(actions))
+                Log.i("Bizflix", "liveRows set to ${accumulated.size} row(s), first=${accumulated.first().id}, tiles=${accumulated.first().tiles.size}")
                 liveRows = accumulated.toList()
                 val providers = withContext(Dispatchers.IO) {
                     runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
@@ -176,6 +177,7 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
                     accumulated += row
                     liveRows = accumulated.toList()
                 }
+                Log.i("Bizflix", "liveRows final size=${liveRows.size}, ids=${liveRows.map { it.id }}")
                 liveLoading = false
                 liveLoading = false
             }
