@@ -107,6 +107,8 @@ class LiveTvHubActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
 
     private val allChannels = mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList())
+    /** Normalized channel names, parallel to [allChannels], so auto-skip never re-runs regexes. */
+    private var channelNames: List<String> = emptyList()
     private val matches = mutableStateOf<List<Match>?>(null)
     private val news = mutableStateOf<List<Headline>>(emptyList())
     private val category = mutableStateOf("All")
@@ -230,26 +232,34 @@ class LiveTvHubActivity : ComponentActivity() {
 
     private fun loadChannels() {
         lifecycleScope.launch {
-            val rows = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 LiveTvRepository.ensureInit(this@LiveTvHubActivity)
                 val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
-                providers.flatMap { p ->
+                val rows = providers.flatMap { p ->
                     runCatching { LiveTvRepository.getChannels(p) }
                         .getOrDefault(emptyList())
                         .mapIndexed { idx, ch -> Triple(p, idx, ch) }
                 }
+                // Name work is regex/string heavy over thousands of channels: never on the UI thread.
+                remapSavedChannels(rows)
+                rows to rows.map { normChannelName(it.third.name) }
             }
+            val rows = loaded.first
+            channelNames = loaded.second
             allChannels.value = rows
-            remapSavedChannels(rows)
             val last = Library.lastWatchedChannel
             val savedName = Library.lastWatchedChannelName
             val parts = last?.split(':')
             // Prefer the saved name: playlist pruning between releases shifts indices.
+            val names = channelNames
+            val target = savedName?.let { normChannelName(it) }
             val def = if (parts != null && parts.size == 2) {
-                rows.firstOrNull {
-                    savedName != null && it.first == parts[0] &&
-                        normChannelName(it.third.name) == normChannelName(savedName)
-                } ?: rows.firstOrNull {
+                val byName = if (target != null) {
+                    rows.indices.firstOrNull { i ->
+                        rows[i].first == parts[0] && names.getOrNull(i) == target
+                    }?.let { rows[it] }
+                } else null
+                byName ?: rows.firstOrNull {
                     it.first == parts[0] && it.second == (parts[1].toIntOrNull() ?: 0)
                 }
             } else null
@@ -261,14 +271,18 @@ class LiveTvHubActivity : ComponentActivity() {
     /**
      * Re-point favourites and recents by channel name. Pruning dead channels changes the index of
      * everything after them, so an old provider:index would zap to the wrong channel.
+     * Called off the UI thread: it touches every row.
      */
     private fun remapSavedChannels(rows: List<Triple<String, Int, LiveChannel>>) {
+        if (rows.isEmpty()) return
+        val byName = HashMap<String, MutableList<Triple<String, Int, LiveChannel>>>()
+        for (r in rows) byName.getOrPut(normChannelName(r.third.name)) { mutableListOf() }.add(r)
+
         fun resolve(f: Library.ChannelFav): Library.ChannelFav? {
             val exact = rows.firstOrNull { it.first == f.provider && it.second == f.index }
             if (exact != null && normChannelName(exact.third.name) == normChannelName(f.name)) return f
-            val hit = rows.firstOrNull { it.first == f.provider && normChannelName(it.third.name) == normChannelName(f.name) }
-                ?: rows.firstOrNull { normChannelName(it.third.name) == normChannelName(f.name) }
-                ?: return null
+            val candidates = byName[normChannelName(f.name)] ?: return null
+            val hit = candidates.firstOrNull { it.first == f.provider } ?: candidates.first()
             return f.copy(
                 provider = hit.first,
                 index = hit.second,
@@ -321,20 +335,26 @@ class LiveTvHubActivity : ComponentActivity() {
         if (autoSkipBudget <= 0) return
         val rows = allChannels.value
         if (rows.isEmpty()) return
+        // Use the pre-normalized names; never compile regexes per channel on the UI thread.
+        val names = if (channelNames.size == rows.size) channelNames
+                    else rows.map { normChannelName(it.third.name) }.also { channelNames = it }
         failedKeys.add(currentKey)
-        val pool = if (category.value == "All") rows
-                   else rows.filter { it.third.group?.equals(category.value, true) == true }.ifEmpty { rows }
+        val pool = if (category.value == "All") rows.indices.toList()
+                   else rows.indices.filter { rows[it].third.group?.equals(category.value, true) == true }
+                       .ifEmpty { rows.indices.toList() }
         if (pool.isEmpty()) return
-        val curName = normChannelName(currentName.value)
+        val curIdx = rows.indexOfFirst { "${it.first}:${it.second}" == currentKey }
+        val curName = names.getOrNull(curIdx) ?: normChannelName(currentName.value)
         // 1) same-named channel from another provider (best odds of a working feed)
-        val same = pool.firstOrNull {
-            val key = "${it.first}:${it.second}"
-            key != currentKey && key !in failedKeys && normChannelName(it.third.name) == curName
+        val sameIdx = rows.indices.firstOrNull { i ->
+            val key = "${rows[i].first}:${rows[i].second}"
+            key != currentKey && key !in failedKeys && names.getOrNull(i) == curName
         }
-        val startAt = pool.indexOfFirst { "${it.first}:${it.second}" == currentKey }.coerceAtLeast(-1)
-        val next = same ?: (1..pool.size).asSequence()
-            .map { pool[(startAt + it).mod(pool.size)] }
-            .firstOrNull { "${it.first}:${it.second}" !in failedKeys }
+        val startPos = pool.indexOfFirst { "${rows[it].first}:${rows[it].second}" == currentKey }
+        val nextIdx = sameIdx ?: (1..pool.size).asSequence()
+            .map { pool[(startPos + it).mod(pool.size)] }
+            .firstOrNull { "${rows[it].first}:${rows[it].second}" !in failedKeys }
+        val next = nextIdx?.let { rows[it] }
         if (next == null) {
             statusLine.value = "No working channel found"
             return
@@ -346,10 +366,10 @@ class LiveTvHubActivity : ComponentActivity() {
 
     private fun normChannelName(raw: String): String =
         raw.lowercase()
-            .replace(Regex("\\(.*?\\)"), " ")
-            .replace(Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b"), " ")
-            .replace(Regex("^[a-z]{2,3}\\s*\\|\\s*"), " ")
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(NAME_PARENS, " ")
+            .replace(NAME_QUALITY, " ")
+            .replace(NAME_PREFIX, " ")
+            .replace(NAME_NON_ALNUM, "")
             .trim()
 
     private fun retuneTo(provider: String, index: Int) {
@@ -450,6 +470,13 @@ class LiveTvHubActivity : ComponentActivity() {
 // ---------------------------------------------------------------------------- categories
 
 private val hubCategories = listOf("All", "News", "Sports", "Movies", "Documentary", "UK", "US")
+
+// Compiled once. normChannelName runs over thousands of channels; compiling these per call
+// was the cause of the Live TV hub ANRs while auto-skipping or remapping favourites.
+private val NAME_PARENS = Regex("\\(.*?\\)")
+private val NAME_QUALITY = Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b")
+private val NAME_PREFIX = Regex("^[a-z]{2,3}\\s*\\|\\s*")
+private val NAME_NON_ALNUM = Regex("[^a-z0-9]")
 
 private fun ukSportsRank(name: String): Int = when {
     name.contains("Sky Sports", true) -> 0

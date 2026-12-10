@@ -135,6 +135,10 @@ import java.util.concurrent.TimeUnit
  * Resolution order: direct streams are played the moment a source returns them; embed pages are
  * sniffed afterwards, one at a time.
  */
+private val LIVE_NAME_PARENS = Regex("\\(.*?\\)")
+private val LIVE_NAME_QUALITY = Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b")
+private val LIVE_NAME_NON_ALNUM = Regex("[^a-z0-9]")
+
 class PlayerActivity : ComponentActivity() {
 
     private val TAG = "BizflixPlayer"
@@ -1088,18 +1092,22 @@ class PlayerActivity : ComponentActivity() {
             runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
         }
         if (channels.isEmpty()) return
-        fun norm(s: String) = s.lowercase()
-            .replace(Regex("\\(.*?\\)"), " ")
-            .replace(Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b"), " ")
-            .replace(Regex("[^a-z0-9]"), "")
-            .trim()
-        val current = channels.getOrNull(index)
-        if (current != null && norm(current.name) == norm(wanted)) return
-        val hit = channels.indexOfFirst { norm(it.name) == norm(wanted) }
-        if (hit >= 0) {
-            queryOverride = "$provider:$hit"
+        // Normalize and search off the UI thread; this list can be thousands of channels.
+        val targetIndex = withContext(Dispatchers.IO) {
+            fun norm(s: String) = s.lowercase()
+                .replace(LIVE_NAME_PARENS, " ")
+                .replace(LIVE_NAME_QUALITY, " ")
+                .replace(LIVE_NAME_NON_ALNUM, "")
+                .trim()
+            val w = norm(wanted)
+            val current = channels.getOrNull(index)
+            if (current != null && norm(current.name) == w) index
+            else channels.indexOfFirst { norm(it.name) == w }.takeIf { it >= 0 }
+        } ?: return
+        if (targetIndex != index) {
+            queryOverride = "$provider:$targetIndex"
             Library.lastWatchedChannel = queryOverride
-            name = channels[hit].name
+            name = channels[targetIndex].name
             titleText.value = name
         }
     }
