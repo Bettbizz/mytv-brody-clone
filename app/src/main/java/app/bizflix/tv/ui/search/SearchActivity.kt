@@ -226,18 +226,19 @@ private fun Keyboard(firstKey: FocusRequester, onKey: (String) -> Unit, onDel: (
                 letters.forEach { ch ->
                     Key(
                         label = ch.toString(),
+                        width = 62.dp,
                         modifier = if (rowIndex == 0 && ch == 'A') Modifier.focusRequester(firstKey) else Modifier
                     ) { onKey(ch.toString()) }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            "1234567890".forEach { ch -> Key(label = ch.toString(), width = 40.dp) { onKey(ch.toString()) } }
+            "1234567890".forEach { ch -> Key(label = ch.toString(), width = 41.dp) { onKey(ch.toString()) } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key("SPACE", width = 150.dp) { onKey(" ") }
-            Key("DEL", width = 70.dp, onPress = onDel)
-            Key("CLEAR", width = 90.dp, onPress = onClear)
+            Key("SPACE", width = 250.dp) { onKey(" ") }
+            Key("DEL", width = 100.dp, onPress = onDel)
+            Key("CLEAR", width = 108.dp, onPress = onClear)
         }
     }
 }

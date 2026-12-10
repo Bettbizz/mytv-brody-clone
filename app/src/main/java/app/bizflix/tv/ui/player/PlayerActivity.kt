@@ -251,7 +251,18 @@ class PlayerActivity : ComponentActivity() {
             .build()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) attempt?.complete(true)
+                if (playbackState == Player.STATE_READY) {
+                    attempt?.complete(true)
+                    // A stream that only started after our short attempt timeout: recover instead
+                    // of leaving the error screen while audio plays underneath.
+                    if (phase.value != Phase.PLAYING) {
+                        phase.value = Phase.PLAYING
+                        overlay.value = true
+                        interaction.value = System.currentTimeMillis()
+                        if (tmdbId > 0) runCatching { Library.markWatched(buildTitle(), season, episode) }
+                        if (isLiveSession) loadLiveSwitcherData()
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -331,8 +342,16 @@ class PlayerActivity : ComponentActivity() {
                 if (tmdbId > 0) Library.markWatched(buildTitle(), season, episode)
                 if (isLiveSession) loadLiveSwitcherData()
             } else {
-                if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
-                phase.value = Phase.ERROR
+                // Give a late-starting stream a grace period before showing the error screen
+                // (slow HLS manifests often reach READY just after the attempt timeout).
+                var waited = 0
+                while (waited < 9_000 && phase.value != Phase.PLAYING) {
+                    delay(500); waited += 500
+                }
+                if (phase.value != Phase.PLAYING) {
+                    if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
+                    phase.value = Phase.ERROR
+                }
             }
         }
     }
@@ -819,7 +838,10 @@ class PlayerActivity : ComponentActivity() {
 
         val handled = when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (down) { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
+                if (down) {
+                    if (isLiveSession) { loadLiveSwitcherData(); panel.value = Panel.LIVE_SWITCH }
+                    else { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -1419,8 +1441,8 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
         private const val PROBE_BUDGET_MS = 5_000L
-        private const val SNIFF_TIMEOUT_MS = 18_000L
-        private const val SNIFF_BUDGET_MS = 35_000L
-        private const val RESOLVE_TIMEOUT_MS = 15_000L
+        private const val SNIFF_TIMEOUT_MS = 12_000L
+        private const val SNIFF_BUDGET_MS = 20_000L
+        private const val RESOLVE_TIMEOUT_MS = 12_000L
     }
 }

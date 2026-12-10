@@ -202,7 +202,7 @@ class LiveTvHubActivity : ComponentActivity() {
                 val parts = last.split(':')
                 rows.firstOrNull { it.first == parts[0] && it.second == (parts.getOrNull(1)?.toIntOrNull() ?: 0) }
             } else null
-            val pick = def ?: rows.firstOrNull() ?: return@launch
+            val pick = def ?: rows.firstOrNull { it.third.name.isNotBlank() } ?: rows.firstOrNull() ?: return@launch
             selectChannel(pick.first, pick.second, pick.third.name)
         }
     }
@@ -727,6 +727,14 @@ private fun NewsSidePanel(modifier: Modifier, news: List<Headline>) {
         val prio = listOf("premier league", "champions league", "la liga", "kenya", "africa", "afcon", "caf")
         news.sortedByDescending { h -> if (prio.any { h.title.lowercase().contains(it) }) 1 else 0 }
     }
+    var index by remember(ordered) { mutableStateOf(0) }
+    LaunchedEffect(ordered) {
+        if (ordered.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(10_000) // ~10s per headline: enough to read, not too slow
+            index = (index + 1) % ordered.size
+        }
+    }
     Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF14161B), Color(0xFF101115)))).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(BX.Red))
@@ -735,23 +743,36 @@ private fun NewsSidePanel(modifier: Modifier, news: List<Headline>) {
         }
         Spacer(Modifier.height(10.dp))
         if (ordered.isEmpty()) {
-            Text("Loading headlines…", color = Color(0xFFB3B3B3), fontSize = 12.sp)
+            Text("Loading headlines…", color = Color(0xFFB3B3B3), fontSize = 13.sp)
         } else {
-            val state = rememberLazyListState()
-            LaunchedEffect(ordered) {
-                // gentle auto-scroll through the headlines
-                while (true) {
-                    delay(3500)
-                    val next = state.firstVisibleItemIndex + 1
-                    if (next < ordered.size) state.animateScrollToItem(next) else state.animateScrollToItem(0)
-                }
+            val h = ordered[index.coerceIn(0, ordered.size - 1)]
+            // Image/logo of the article's source over a gradient backdrop.
+            Box(
+                Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF23262E), Color(0xFF14161B))))
+            ) {
+                val domain = h.source.ifBlank { "news.google.com" }
+                coil.compose.AsyncImage(
+                    model = "https://www.google.com/s2/favicons?domain=$domain&sz=256",
+                    contentDescription = h.source,
+                    modifier = Modifier.align(Alignment.Center).size(72.dp),
+                    contentScale = ContentScale.Fit
+                )
             }
-            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(ordered) { h ->
-                    Column {
-                        Text(h.title, color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text(h.source, color = BX.Red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
+            Spacer(Modifier.height(12.dp))
+            Text(h.source.uppercase(), color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text(h.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 27.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.weight(1f))
+            // page dots
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(minOf(ordered.size, 8)) { i ->
+                    Box(
+                        Modifier
+                            .size(if (i == index % 8) 8.dp else 5.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (i == index % 8) BX.Red else Color(0xFF3A3A3E))
+                    )
                 }
             }
         }
