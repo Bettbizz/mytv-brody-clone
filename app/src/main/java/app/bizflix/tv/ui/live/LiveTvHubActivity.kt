@@ -401,52 +401,65 @@ private fun LiveCinemaScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 64.dp, bottom = 40.dp)
         ) {
-            // ---------- preview window ----------
-            Box(
+            // ---------- preview window + live sports side panel ----------
+            Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 24.dp, start = 24.dp, end = 24.dp)
-                    .height(360.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black)
+                    .height(360.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (player != null) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                this.player = player
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                useController = false
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                // LIVE badge + channel number
-                Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Box(
+                    Modifier
+                        .weight(3f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black)
+                ) {
+                    if (player != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    this.player = player
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    useController = false
+                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (buffering) {
+                        Box(Modifier.align(Alignment.Center)) { DrawIcon(Ic.Live, 40.dp, BX.Red) }
+                    } else if (status.isNotBlank()) {
+                        Text(status, color = Color(0xFFFF6B73), fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+                    }
+                    Row(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DrawIcon(Ic.Live, 18.dp, BX.Red)
+                        Spacer(Modifier.width(8.dp))
+                        Text(currentName, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MuteButton(muted, onToggleMute)
+                    }
                 }
-                if (buffering) {
-                    Box(Modifier.align(Alignment.Center)) { DrawIcon(Ic.Live, 40.dp, BX.Red) }
-                } else if (status.isNotBlank()) {
-                    Text(status, color = Color(0xFFFF6B73), fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
-                }
-                // bottom: title + mute + full-screen hint
-                Row(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DrawIcon(Ic.Live, 18.dp, BX.Red)
-                    Spacer(Modifier.width(8.dp))
-                    Text(currentName, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MuteButton(muted, onToggleMute)
-                }
+                SportsSidePanel(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp)),
+                    matches = matches ?: emptyList(),
+                    onOpenMatch = onOpenMatch
+                )
             }
 
             // ---------- category chips ----------
@@ -568,24 +581,158 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            // ---------- live sports strip ----------
-            Row(Modifier.padding(start = 24.dp, top = 18.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Live sports now", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text("LIVE", color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            // ---------- live sports moved into the side panel beside the preview ----------
+        }
+    }
+}
+
+/** League -> likely UK/international channel carrying it (best effort, shown as "On …"). */
+private fun channelForLeague(league: String): String? = when {
+    league.contains("Premier League", true) -> "Sky Sports / TNT Sports"
+    league.contains("Champions League", true) -> "TNT Sports"
+    league.contains("La Liga", true) -> "Premier Sports"
+    league.contains("Serie A", true) || league.contains("Bundesliga", true) -> "TNT Sports"
+    league.contains("Kenyan", true) -> "SuperSport"
+    league.contains("CAF", true) || league.contains("Africa", true) -> "SuperSport"
+    league.contains("Nigeria", true) -> "SuperSport"
+    league.contains("NFL", true) -> "Sky Sports NFL"
+    league.contains("NBA", true) -> "TNT Sports / NBA TV"
+    league.contains("NHL", true) -> "Premier Sports"
+    league.contains("MLB", true) -> "TNT Sports"
+    league.contains("UFC", true) -> "TNT Sports"
+    league.contains("Boxing", true) -> "Sky Sports / DAZN"
+    league.contains("Tennis", true) -> "Sky Sports Tennis"
+    else -> null
+}
+
+private enum class SportsFilter { LIVE, FINISHED, UPCOMING }
+
+@Composable
+private fun SportsSidePanel(
+    modifier: Modifier,
+    matches: List<Match>,
+    onOpenMatch: (Match) -> Unit
+) {
+    var filter by remember { mutableStateOf(SportsFilter.LIVE) }
+    var league by remember { mutableStateOf("All") }
+    val leagues = remember(matches) {
+        listOf("All") + matches.map { it.league }.distinct().sorted()
+    }
+    val shown = remember(matches, filter, league) {
+        matches.filter { m ->
+            (league == "All" || m.league == league) && when (filter) {
+                SportsFilter.LIVE -> m.state == "LIVE"
+                SportsFilter.FINISHED -> m.state == "FINAL"
+                SportsFilter.UPCOMING -> m.state == "SCHEDULED"
             }
-            when {
-                matches == null -> Text("Loading matches…", color = Color(0xFFB3B3B3), fontSize = 14.sp, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
-                matches.isEmpty() -> Text("No live or upcoming matches right now.", color = Color(0xFFB3B3B3), fontSize = 14.sp, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
-                else -> LazyRow(
-                    Modifier.padding(top = 10.dp),
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(matches, key = { "${it.home}|${it.away}|${it.startTime}" }) { m ->
-                        MatchPill(m, onClick = { onOpenMatch(m) })
-                    }
+        }
+    }
+
+    Column(
+        modifier.background(Color(0xFF141518)).padding(14.dp)
+    ) {
+        Text("Live sports", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.height(8.dp))
+        // LIVE / FINISHED / UPCOMING tabs
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SportsFilterChip("LIVE", filter == SportsFilter.LIVE) { filter = SportsFilter.LIVE }
+            SportsFilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED }
+            SportsFilterChip("NEXT", filter == SportsFilter.UPCOMING) { filter = SportsFilter.UPCOMING }
+        }
+        Spacer(Modifier.height(6.dp))
+        // league chips (horizontal scroll)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(leagues) { lg ->
+                SportsFilterChip(shortLeague(lg), league == lg) { league = lg }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (shown.isEmpty()) {
+            Text(
+                when (filter) {
+                    SportsFilter.LIVE -> "No live matches now."
+                    SportsFilter.FINISHED -> "No finished matches."
+                    SportsFilter.UPCOMING -> "No upcoming matches."
+                },
+                color = Color(0xFFB3B3B3), fontSize = 13.sp
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m ->
+                    SportsPanelRow(m, onOpenMatch)
                 }
+            }
+        }
+    }
+}
+
+private fun shortLeague(l: String): String = when {
+    l == "All" -> "All"
+    l.contains("Premier League", true) -> "EPL"
+    l.contains("Champions League", true) -> "UCL"
+    l.contains("La Liga", true) -> "LaLiga"
+    l.contains("Kenyan", true) -> "Kenya"
+    l.contains("CAF", true) || l.contains("Africa", true) -> "Africa"
+    else -> l.split(" ").firstOrNull()?.take(8) ?: l
+}
+
+@Composable
+private fun SportsFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) Color.White else if (selected) Color(0xFF3A3A3A) else Color(0xFF202126))
+            .border(if (selected && !focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            label,
+            color = if (focused) Color.Black else Color.White,
+            fontSize = 11.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun SportsPanelRow(m: Match, onOpenMatch: (Match) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.14f) else Color(0xFF1C1D22))
+            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(8.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onOpenMatch(m) }
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when (m.state) {
+                    "LIVE" -> "LIVE"
+                    "SCHEDULED" -> m.clock ?: "UP"
+                    else -> "FT"
+                },
+                color = if (m.isLive) BX.Red else Color(0xFFB3B3B3),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.width(34.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text("${m.home} v ${m.away}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.league, color = Color(0xFFB3B3B3), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (m.homeScore != null && m.awayScore != null) {
+                Text("${m.homeScore}-${m.awayScore}", color = if (m.isLive) BX.Green else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        if (m.state != "FINAL") {
+            channelForLeague(m.league)?.let { ch ->
+                Text("On $ch", color = Color(0xFF8A8A8A), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 34.dp))
             }
         }
     }
