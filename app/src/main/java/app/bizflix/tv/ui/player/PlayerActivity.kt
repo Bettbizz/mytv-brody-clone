@@ -400,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
         episodeText.value = if (isSeries) "S$season:E$episode" else ""
         sourceLabel.value = ""
         job = lifecycleScope.launch {
+            if (isLiveSession) fixStaleLiveKey()
             val ok = try {
                 // Seamless handoff from the Live TV preview: play the known URL immediately.
                 val direct = directUrl
@@ -1069,6 +1070,38 @@ class PlayerActivity : ComponentActivity() {
     /** True when this player session is a live channel (queryOverride set, tmdb_id=-1). */
     private val isLiveSession: Boolean
         get() = tmdbId == -1 && !queryOverride.isNullOrBlank()
+
+    /**
+     * Playlist pruning between releases shifts channel indices. If the saved channel moved, find it
+     * by its saved name before resolving so a cold-start resume doesn't play the wrong channel.
+     */
+    private suspend fun fixStaleLiveKey() {
+        val key = queryOverride ?: return
+        val wanted = Library.lastWatchedChannelName ?: return
+        val parts = key.split(':')
+        if (parts.size != 2) return
+        val provider = parts[0]
+        val index = parts[1].toIntOrNull() ?: return
+        val channels = withContext(Dispatchers.IO) {
+            runCatching { LiveTvRepository.ensureInit(this@PlayerActivity) }
+            runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
+        }
+        if (channels.isEmpty()) return
+        fun norm(s: String) = s.lowercase()
+            .replace(Regex("\\(.*?\\)"), " ")
+            .replace(Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b"), " ")
+            .replace(Regex("[^a-z0-9]"), "")
+            .trim()
+        val current = channels.getOrNull(index)
+        if (current != null && norm(current.name) == norm(wanted)) return
+        val hit = channels.indexOfFirst { norm(it.name) == norm(wanted) }
+        if (hit >= 0) {
+            queryOverride = "$provider:$hit"
+            Library.lastWatchedChannel = queryOverride
+            name = channels[hit].name
+            titleText.value = name
+        }
+    }
 
     private fun loadLiveSwitcherData() {
         if (liveChannels.value.isNotEmpty() && liveMatches.value.isNotEmpty()) return

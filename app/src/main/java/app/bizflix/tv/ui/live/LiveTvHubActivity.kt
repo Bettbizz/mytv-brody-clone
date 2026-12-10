@@ -226,14 +226,49 @@ class LiveTvHubActivity : ComponentActivity() {
                 }
             }
             allChannels.value = rows
+            remapSavedChannels(rows)
             val last = Library.lastWatchedChannel
-            val def = if (last != null) {
-                val parts = last.split(':')
-                rows.firstOrNull { it.first == parts[0] && it.second == (parts.getOrNull(1)?.toIntOrNull() ?: 0) }
+            val savedName = Library.lastWatchedChannelName
+            val parts = last?.split(':')
+            // Prefer the saved name: playlist pruning between releases shifts indices.
+            val def = if (parts != null && parts.size == 2) {
+                rows.firstOrNull {
+                    savedName != null && it.first == parts[0] &&
+                        normChannelName(it.third.name) == normChannelName(savedName)
+                } ?: rows.firstOrNull {
+                    it.first == parts[0] && it.second == (parts[1].toIntOrNull() ?: 0)
+                }
             } else null
             val pick = def ?: rows.firstOrNull { it.third.name.isNotBlank() } ?: rows.firstOrNull() ?: return@launch
             selectChannel(pick.first, pick.second, pick.third.name)
         }
+    }
+
+    /**
+     * Re-point favourites and recents by channel name. Pruning dead channels changes the index of
+     * everything after them, so an old provider:index would zap to the wrong channel.
+     */
+    private fun remapSavedChannels(rows: List<Triple<String, Int, LiveChannel>>) {
+        fun resolve(f: Library.ChannelFav): Library.ChannelFav? {
+            val exact = rows.firstOrNull { it.first == f.provider && it.second == f.index }
+            if (exact != null && normChannelName(exact.third.name) == normChannelName(f.name)) return f
+            val hit = rows.firstOrNull { it.first == f.provider && normChannelName(it.third.name) == normChannelName(f.name) }
+                ?: rows.firstOrNull { normChannelName(it.third.name) == normChannelName(f.name) }
+                ?: return null
+            return f.copy(
+                provider = hit.first,
+                index = hit.second,
+                name = hit.third.name,
+                logo = hit.third.logo ?: f.logo,
+                group = hit.third.group ?: f.group
+            )
+        }
+        val favs = Library.favouriteChannels
+        val newFavs = favs.mapNotNull { resolve(it) }
+        if (newFavs != favs) Library.favouriteChannels = newFavs.toMutableList()
+        val recents = Library.recentChannels
+        val newRecents = recents.mapNotNull { resolve(it) }
+        if (newRecents != recents) Library.recentChannels = newRecents.toMutableList()
     }
 
     private fun loadMatches() {
