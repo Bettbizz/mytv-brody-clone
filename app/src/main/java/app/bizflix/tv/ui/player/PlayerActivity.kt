@@ -830,14 +830,10 @@ class PlayerActivity : ComponentActivity() {
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) { seekBy(10_000); overlay.value = true }; true }
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                if (down) { if (isLiveSession) zapDelta(-1) else overlay.value = true }; true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (down) { if (isLiveSession) zapDelta(1) else overlay.value = true }; true
-            }
-            KeyEvent.KEYCODE_CHANNEL_UP -> { if (down && isLiveSession) zapDelta(1); true }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down && isLiveSession) zapDelta(-1); true }
+            // Channel switching is panel-only (like the episode selector) so a stray scroll
+            // never changes the channel. UP/DOWN just reveal the controls.
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) overlay.value = true; true }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) overlay.value = true; true }
             else -> false
         }
         return handled || super.dispatchKeyEvent(event)
