@@ -74,6 +74,10 @@ object Library {
         var audioLanguage: String
             get() = p().getString("audio_language", "en") ?: "en"
             set(v) { p().edit().putString("audio_language", v).apply(); Library.version++ }
+        /** Optional live-scores ticker while watching. */
+        var scoresTicker: Boolean
+            get() = p().getBoolean("scores_ticker", false)
+            set(v) { p().edit().putBoolean("scores_ticker", v).apply(); Library.version++ }
     }
 
     // ------------------------------------------------------------------ lists

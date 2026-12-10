@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,6 +172,7 @@ class PlayerActivity : ComponentActivity() {
     private val liveChannels = mutableStateOf<List<Triple<String, Int, app.bizflix.tv.sources.LiveTvRepository.LiveChannel>>>(emptyList())
     private val liveMatches = mutableStateOf<List<SportsApi.Match>>(emptyList())
     private val liveTab = mutableStateOf(LiveTab.CHANNELS)
+    private val tickerOn = mutableStateOf(false)
 
     // ---- request
     private var tmdbId = -1
@@ -183,6 +187,13 @@ class PlayerActivity : ComponentActivity() {
     private var overview: String? = null
     private var year = 0
     private var vote = 0.0
+    // Direct stream handed over by the Live TV hub so going full screen doesn't re-resolve.
+    private var directUrl: String? = null
+    private var directMime: String? = null
+    private var directUa: String? = null
+    private var directReferer: String? = null
+    private var directOrigin: String? = null
+    private var directCookie: String? = null
 
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
@@ -207,6 +218,12 @@ class PlayerActivity : ComponentActivity() {
         overview = intent.getStringExtra("overview")
         year = intent.getIntExtra("year", 0)
         vote = intent.getDoubleExtra("vote", 0.0)
+        directUrl = intent.getStringExtra("directUrl")
+        directMime = intent.getStringExtra("mime")
+        directUa = intent.getStringExtra("ua")
+        directReferer = intent.getStringExtra("referer")
+        directOrigin = intent.getStringExtra("origin")
+        directCookie = intent.getStringExtra("cookie")
         @Suppress("UNCHECKED_CAST")
         episodeList.value = intent.getSerializableExtra("episodeList") as? List<TmdbApi.Episode>
         // If the episode list wasn't supplied (e.g. played from Continue Watching), fetch it here so
@@ -221,6 +238,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         Library.init(this)
+        tickerOn.value = Library.Settings.scoresTicker
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
         trackSelector = DefaultTrackSelector(this)
@@ -284,7 +302,23 @@ class PlayerActivity : ComponentActivity() {
         sourceLabel.value = ""
         job = lifecycleScope.launch {
             val ok = try {
-                resolveAndPlay()
+                // Seamless handoff from the Live TV preview: play the known URL immediately.
+                val direct = directUrl
+                if (!direct.isNullOrBlank()) {
+                    val stream = StreamUrl(
+                        url = direct,
+                        sourceName = name,
+                        referer = directReferer,
+                        origin = directOrigin,
+                        userAgent = directUa,
+                        cookie = directCookie,
+                        isDirect = true,
+                        mimeType = directMime
+                    )
+                    attemptPlay(stream, ATTEMPT_TIMEOUT_MS)
+                } else {
+                    resolveAndPlay()
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "resolve crashed", e)
                 errorText.value = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
@@ -851,6 +885,55 @@ class PlayerActivity : ComponentActivity() {
                 Phase.RESOLVING, Phase.ERROR -> StatusScreen(ph == Phase.ERROR)
                 Phase.PLAYING -> PlayingLayer()
             }
+            if (ph == Phase.PLAYING && tickerOn.value) {
+                ScoresTicker(Modifier.align(Alignment.BottomCenter))
+            }
+        }
+    }
+
+    @Composable
+    private fun ScoresTicker(modifier: Modifier) {
+        var list by remember { mutableStateOf<List<SportsApi.Match>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            list = withContext(Dispatchers.IO) {
+                runCatching { SportsApi.fetchMatches() }.getOrDefault(emptyList())
+            }.filter { it.state == "LIVE" }
+        }
+        val state = rememberLazyListState()
+        LaunchedEffect(list) {
+            if (list.isEmpty()) return@LaunchedEffect
+            while (true) {
+                delay(3000)
+                val n = state.firstVisibleItemIndex + 1
+                if (n < list.size) state.animateScrollToItem(n) else state.animateScrollToItem(0)
+            }
+        }
+        Box(
+            modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(Color.Black.copy(alpha = 0.72f))
+        ) {
+            if (list.isEmpty()) {
+                Text("Live scores — none right now", color = BX.Ink2, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp))
+            } else {
+                LazyRow(
+                    state = state,
+                    modifier = Modifier.fillMaxHeight(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp)
+                ) {
+                    items(list, key = { "${it.home}|${it.away}|${it.league}" }) { m ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(m.league, color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${m.home} ${m.homeScore}-${m.awayScore} ${m.away}", color = BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1021,6 +1104,10 @@ class PlayerActivity : ComponentActivity() {
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
                     if (isLiveSession) {
                         CtrlButton(Ic.Next, "Channels") { panel.value = Panel.LIVE_SWITCH }
+                        CtrlButton(Ic.Info, if (tickerOn.value) "Scores on" else "Scores") {
+                            tickerOn.value = !tickerOn.value
+                            Library.Settings.scoresTicker = tickerOn.value
+                        }
                     }
                     CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
                     CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }

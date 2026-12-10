@@ -5,14 +5,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
-import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +67,9 @@ import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.sources.LiveTvSource
 import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SportsApi
+import app.bizflix.tv.sources.SportsApi.Headline
 import app.bizflix.tv.sources.SportsApi.Match
+import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.ui.MainActivity
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
@@ -80,34 +79,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.rememberCoroutineScope
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
 
 /**
- * Option 1 — Cinema Window. A huge live preview window on top (single ExoPlayer, muted by
- * default), category chips, one horizontal row of channel tiles, and a "Live sports now"
- * strip with match pills. Focus moves the preview (debounced); OK goes full screen via
- * PlayerActivity; the player exposes a live switcher (channels / live sports / favourites).
+ * Cinema Window (Option 1). Big preview (50%) + live-sports panel (25%) + breaking-news panel (25%).
+ * Selecting a channel loads it into the preview; a second action on the preview goes full screen.
  */
 class LiveTvHubActivity : ComponentActivity() {
 
     private val liveSource: Source = LiveTvSource()
     private var player: ExoPlayer? = null
 
-    // ---- state
     private val allChannels = mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList())
     private val matches = mutableStateOf<List<Match>?>(null)
+    private val news = mutableStateOf<List<Headline>>(emptyList())
     private val category = mutableStateOf("All")
     private val currentProvider = mutableStateOf<String?>(null)
     private val currentIndex = mutableStateOf(0)
     private val currentName = mutableStateOf("")
-    private val currentLogo = mutableStateOf<String?>(null)
+    private val currentStream = mutableStateOf<StreamUrl?>(null)
     private val buffering = mutableStateOf(false)
     private val statusLine = mutableStateOf("")
     private val muted = mutableStateOf(true)
     private val favsVersion = mutableStateOf(Library.version)
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var retuneJob: Runnable? = null
     private var currentKey: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,7 +119,6 @@ class LiveTvHubActivity : ComponentActivity() {
         exo.volume = 0f
         player = exo
         muted.value = true
-
         exo.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering.value = state == androidx.media3.common.Player.STATE_BUFFERING
@@ -135,22 +134,17 @@ class LiveTvHubActivity : ComponentActivity() {
                 LiveCinemaScreen(
                     allChannels = allChannels.value,
                     matches = matches.value,
+                    news = news.value,
                     category = category.value,
                     currentName = currentName.value,
-                    currentLogo = currentLogo.value,
                     buffering = buffering.value,
                     status = statusLine.value,
                     muted = muted.value,
                     player = player,
                     onToggleMute = { toggleMute() },
-                    onSelectCategory = { category.value = it; retuneToFirstOf(it) },
-                    onChannelFocused = { provider, index, name, logo ->
-                        scheduleRetune(provider, index, name, logo)
-                    },
-                    onOpenChannel = { provider, index, name, logo ->
-                        Library.lastWatchedChannel = "$provider:$index"
-                        openFullScreen(provider, index, name, logo)
-                    },
+                    onFullScreen = { openFullScreenSeamless() },
+                    onSelectCategory = { category.value = it },
+                    onSelectChannel = { provider, index, name -> selectChannel(provider, index, name) },
                     onToggleFav = { provider, index, name, logo, group ->
                         Library.toggleFavChannel(provider, index, name, logo, group)
                         favsVersion.value = Library.version
@@ -158,10 +152,7 @@ class LiveTvHubActivity : ComponentActivity() {
                     isFav = { provider, index -> Library.isFavChannel(provider, index) },
                     favourites = Library.favouriteChannels,
                     recent = Library.recentChannels,
-                    onOpenFav = { f ->
-                        Library.lastWatchedChannel = "${f.provider}:${f.index}"
-                        openFullScreen(f.provider, f.index, f.name, f.logo)
-                    },
+                    onPickFav = { f -> selectChannel(f.provider, f.index, f.name) },
                     onOpenMatch = { m -> openMatch(m) },
                     onBack = { backToApp() }
                 )
@@ -170,18 +161,16 @@ class LiveTvHubActivity : ComponentActivity() {
 
         loadChannels()
         loadMatches()
+        loadNews()
     }
 
     override fun onDestroy() {
-        retuneJob?.let { mainHandler.removeCallbacks(it) }
         player?.release()
         player = null
         super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Like a phone video app: the preview starts muted and unmutes the moment a volume key
-        // is pressed (volume up/down keeps working through the system).
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (event.action == KeyEvent.ACTION_DOWN && muted.value) {
@@ -208,17 +197,13 @@ class LiveTvHubActivity : ComponentActivity() {
                 }
             }
             allChannels.value = rows
-            // Default: last watched, else first channel.
             val last = Library.lastWatchedChannel
-            val (p, i, ch) = if (last != null) {
+            val def = if (last != null) {
                 val parts = last.split(':')
-                val lp = parts[0]; val li = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                rows.firstOrNull { it.first == lp && it.second == li }
-                    ?: rows.firstOrNull()
-                    ?: return@launch
-            } else rows.firstOrNull() ?: return@launch
-            setCurrent(p, i, ch)
-            retuneTo(p, i)
+                rows.firstOrNull { it.first == parts[0] && it.second == (parts.getOrNull(1)?.toIntOrNull() ?: 0) }
+            } else null
+            val pick = def ?: rows.firstOrNull() ?: return@launch
+            selectChannel(pick.first, pick.second, pick.third.name)
         }
     }
 
@@ -226,23 +211,24 @@ class LiveTvHubActivity : ComponentActivity() {
         lifecycleScope.launch {
             matches.value = withContext(Dispatchers.IO) {
                 runCatching { SportsApi.fetchMatches() }.getOrDefault(emptyList())
-            }.takeIf { it.isNotEmpty() }
+            }
         }
     }
 
-    private fun setCurrent(provider: String, index: Int, ch: LiveChannel) {
-        currentProvider.value = provider
-        currentIndex.value = index
-        currentName.value = ch.name
-        currentLogo.value = ch.logo
-        statusLine.value = ""
+    private fun loadNews() {
+        lifecycleScope.launch {
+            news.value = withContext(Dispatchers.IO) {
+                runCatching { SportsApi.fetchHeadlines() }.getOrDefault(emptyList())
+            }
+        }
     }
 
-    private fun scheduleRetune(provider: String, index: Int, name: String, logo: String?) {
-        retuneJob?.let { mainHandler.removeCallbacks(it) }
-        retuneJob = Runnable { retuneTo(provider, index) }
-        mainHandler.postDelayed(retuneJob!!, 600)
-        setCurrent(provider, index, LiveChannel(name, "", emptyMap(), logo, null, null))
+    private fun selectChannel(provider: String, index: Int, name: String) {
+        currentProvider.value = provider
+        currentIndex.value = index
+        currentName.value = name
+        statusLine.value = ""
+        retuneTo(provider, index)
     }
 
     private fun retuneTo(provider: String, index: Int) {
@@ -260,6 +246,7 @@ class LiveTvHubActivity : ComponentActivity() {
                 statusLine.value = "No stream for this channel"
                 return@launch
             }
+            currentStream.value = stream
             statusLine.value = ""
             val headers = buildMap {
                 stream.userAgent?.let { put("User-Agent", it) }
@@ -273,15 +260,8 @@ class LiveTvHubActivity : ComponentActivity() {
                 lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
                 else -> null
             }
-            val item = MediaItem.Builder()
-                .setUri(stream.url)
-                .apply { mime?.let { setMimeType(it) } }
-                .build()
-            p.stop()
-            p.clearMediaItems()
-            p.setMediaItem(item)
-            p.prepare()
-            p.playWhenReady = true
+            val item = MediaItem.Builder().setUri(stream.url).apply { mime?.let { setMimeType(it) } }.build()
+            p.stop(); p.clearMediaItems(); p.setMediaItem(item); p.prepare(); p.playWhenReady = true
             p.volume = if (muted.value) 0f else 1f
         }
     }
@@ -291,41 +271,38 @@ class LiveTvHubActivity : ComponentActivity() {
         player?.volume = if (muted.value) 0f else 1f
     }
 
-    private fun retuneToFirstOf(cat: String) {
-        val rows = allChannels.value
-        val first = rows.firstOrNull { (_, _, ch) -> (ch.group ?: "General").equals(cat, true) }
-            ?: rows.firstOrNull() ?: return
-        setCurrent(first.first, first.second, first.third)
-        retuneTo(first.first, first.second)
-    }
-
-    private fun openFullScreen(provider: String, index: Int, name: String, logo: String?) {
+    private fun openFullScreenSeamless() {
+        val provider = currentProvider.value ?: return
+        val index = currentIndex.value
+        val s = currentStream.value
         player?.pause()
-        val group = allChannels.value.firstOrNull { it.first == provider && it.second == index }?.third?.group
-        Library.recordRecentChannel(provider, index, name, logo, group)
+        Library.lastWatchedChannel = "$provider:$index"
+        Library.recordRecentChannel(provider, index, currentName.value, null,
+            allChannels.value.firstOrNull { it.first == provider && it.second == index }?.third?.group)
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
                 putExtra("tmdb_id", -1)
-                putExtra("name", name)
+                putExtra("name", currentName.value)
                 putExtra("is_series", false)
                 putExtra("queryOverride", "$provider:$index")
+                s?.let {
+                    putExtra("directUrl", it.url)
+                    putExtra("mime", it.mimeType)
+                    putExtra("ua", it.userAgent)
+                    putExtra("referer", it.referer)
+                    putExtra("origin", it.origin)
+                    putExtra("cookie", it.cookie)
+                }
             }
         )
     }
 
     private fun openMatch(m: Match) {
-        // Best effort: play the first live channel carrying sports; otherwise open the Live Sports list.
         val rows = allChannels.value
         val sports = rows.firstOrNull { (_, _, ch) ->
             ch.group?.let { it.contains("Sport", true) || it.contains("ESPN", true) || it.contains("Sky", true) } == true
         }
-        if (sports != null) {
-            Library.lastWatchedChannel = "${sports.first}:${sports.second}"
-            openFullScreen(sports.first, sports.second, sports.third.name, sports.third.logo)
-        } else {
-            // Fall back to the SportsActivity full list.
-            startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS"))
-        }
+        if (sports != null) selectChannel(sports.first, sports.second, sports.third.name)
     }
 
     private fun backToApp() {
@@ -334,16 +311,14 @@ class LiveTvHubActivity : ComponentActivity() {
     }
 }
 
-// ---------------------------------------------------------------------------- UI
+// ---------------------------------------------------------------------------- categories
 
 private val hubCategories = listOf("All", "News", "Sports", "Movies", "Documentary", "UK", "US")
 
-/** UK sports channels (Sky, TNT, Eurosport) float to the top of the Sports/UK lists. */
 private fun ukSportsRank(name: String): Int = when {
     name.contains("Sky Sports", true) -> 0
     name.contains("TNT Sports", true) || name.contains("BT Sport", true) -> 1
     name.contains("Eurosport", true) -> 2
-    name.contains("Premier Sports", true) || name.contains("Viaplay", true) -> 3
     else -> 9
 }
 
@@ -355,137 +330,79 @@ private fun sortForCategory(
         list.sortedWith(compareBy({ ukSportsRank(it.third.name) }, { it.third.name.lowercase() }))
     else list
 
+// ---------------------------------------------------------------------------- screen
+
 @Composable
 private fun LiveCinemaScreen(
     allChannels: List<Triple<String, Int, LiveChannel>>,
     matches: List<Match>?,
+    news: List<Headline>,
     category: String,
     currentName: String,
-    currentLogo: String?,
     buffering: Boolean,
     status: String,
     muted: Boolean,
     player: ExoPlayer?,
     onToggleMute: () -> Unit,
+    onFullScreen: () -> Unit,
     onSelectCategory: (String) -> Unit,
-    onChannelFocused: (String, Int, String, String?) -> Unit,
-    onOpenChannel: (String, Int, String, String?) -> Unit,
+    onSelectChannel: (String, Int, String) -> Unit,
     onToggleFav: (String, Int, String, String?, String?) -> Unit,
     isFav: (String, Int) -> Boolean,
     favourites: List<Library.ChannelFav>,
     recent: List<Library.ChannelFav>,
-    onOpenFav: (Library.ChannelFav) -> Unit,
+    onPickFav: (Library.ChannelFav) -> Unit,
     onOpenMatch: (Match) -> Unit,
     onBack: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    var visibleChannels by remember(allChannels, category) {
-        mutableStateOf(
-            sortForCategory(
-                if (category == "All") allChannels
-                else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
-                category
-            )
+    val visibleChannels = remember(allChannels, category) {
+        sortForCategory(
+            if (category == "All") allChannels
+            else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
+            category
         )
     }
-    LaunchedEffect(category, allChannels) {
-        val base = if (category == "All") allChannels
-        else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) }
-        visibleChannels = sortForCategory(base, category)
-    }
-    // Merge favourites row (from Library) for the Favourites chip.
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 64.dp, bottom = 40.dp)
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 64.dp, bottom = 40.dp)
         ) {
-            // ---------- preview window + live sports side panel ----------
+            // ---------- preview (50%) + sports (25%) + news (25%) ----------
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp, start = 24.dp, end = 24.dp)
-                    .height(360.dp),
+                Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp).height(400.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    Modifier
-                        .weight(3f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black)
-                ) {
-                    if (player != null) {
-                        AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    this.player = player
-                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                    useController = false
-                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (buffering) {
-                        Box(Modifier.align(Alignment.Center)) { DrawIcon(Ic.Live, 40.dp, BX.Red) }
-                    } else if (status.isNotBlank()) {
-                        Text(status, color = Color(0xFFFF6B73), fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
-                    }
-                    Row(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        DrawIcon(Ic.Live, 18.dp, BX.Red)
-                        Spacer(Modifier.width(8.dp))
-                        Text(currentName, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MuteButton(muted, onToggleMute)
-                    }
-                }
+                PreviewPane(
+                    Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
+                    player = player,
+                    currentName = currentName,
+                    buffering = buffering,
+                    status = status,
+                    muted = muted,
+                    onToggleMute = onToggleMute,
+                    onFullScreen = onFullScreen
+                )
                 SportsSidePanel(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
                     matches = matches ?: emptyList(),
                     onOpenMatch = onOpenMatch
+                )
+                NewsSidePanel(
+                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
+                    news = news
                 )
             }
 
             // ---------- category chips ----------
-            Row(
-                Modifier.padding(start = 24.dp, top = 18.dp, end = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Row(Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 hubCategories.forEach { c ->
                     val selected = c == category
                     var chipFocused by remember { mutableStateOf(false) }
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                when {
-                                    chipFocused -> Color.White
-                                    selected -> Color(0xFF3A3A3A)
-                                    else -> Color(0xFF17181B)
-                                }
-                            )
-                            .border(
-                                width = if (selected && !chipFocused) 2.dp else 0.dp,
-                                color = if (selected && !chipFocused) BX.Red else Color.Transparent,
-                                shape = RoundedCornerShape(18.dp)
-                            )
+                            .background(when { chipFocused -> Color.White; selected -> Color(0xFF3A3A3A); else -> Color(0xFF17181B) })
+                            .border(if (selected && !chipFocused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(18.dp))
                             .onFocusChanged { chipFocused = it.isFocused }
                             .clickable { onSelectCategory(c) }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -500,171 +417,181 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            // ---------- favourites ----------
             if (favourites.isNotEmpty()) {
-                Text(
-                    "Favourites",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 24.dp, top = 16.dp)
-                )
-                LazyRow(
-                    Modifier.padding(top = 10.dp),
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+                SectionTitle("Favourites")
+                LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(favourites, key = { "fav_${it.provider}_${it.index}" }) { f ->
-                        ChannelTile(
-                            provider = f.provider,
-                            index = f.index,
-                            channel = LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null),
-                            fav = true,
-                            onFocused = {},
-                            onOpen = { onOpenFav(f) },
-                            onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) }
-                        )
+                        ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), true,
+                            onSelect = { onPickFav(f) }, onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) })
                     }
                 }
             }
-
-            // ---------- recently played ----------
             if (recent.isNotEmpty()) {
-                Text(
-                    "Recently played",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 24.dp, top = 16.dp)
-                )
-                LazyRow(
-                    Modifier.padding(top = 10.dp),
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+                SectionTitle("Recently played")
+                LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
-                        ChannelTile(
-                            provider = f.provider,
-                            index = f.index,
-                            channel = LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null),
-                            fav = isFav(f.provider, f.index),
-                            onFocused = {},
-                            onOpen = { onOpenFav(f) },
-                            onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) }
-                        )
+                        ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), isFav(f.provider, f.index),
+                            onSelect = { onPickFav(f) }, onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) })
                     }
                 }
             }
 
-            // ---------- channel row ----------
-            Text(
-                "Channels",
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 24.dp, top = 16.dp)
-            )
-            LazyRow(
-                Modifier.padding(top = 10.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            SectionTitle("Channels")
+            LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(visibleChannels, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
-                    ChannelTile(
-                        provider = provider,
-                        index = index,
-                        channel = ch,
-                        fav = isFav(provider, index),
-                        onFocused = { onChannelFocused(provider, index, ch.name, ch.logo) },
-                        onOpen = { onOpenChannel(provider, index, ch.name, ch.logo) },
-                        onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) }
-                    )
+                    ChannelTile(provider, index, ch, isFav(provider, index),
+                        onSelect = { onSelectChannel(provider, index, ch.name) },
+                        onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) })
                 }
             }
-
-            // ---------- live sports moved into the side panel beside the preview ----------
         }
     }
 }
 
-/** League -> likely UK/international channel carrying it (best effort, shown as "On …"). */
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp))
+}
+
+// ---------------------------------------------------------------------------- preview
+
+@Composable
+private fun PreviewPane(
+    modifier: Modifier,
+    player: ExoPlayer?,
+    currentName: String,
+    buffering: Boolean,
+    status: String,
+    muted: Boolean,
+    onToggleMute: () -> Unit,
+    onFullScreen: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .background(Color.Black)
+            .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(14.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onFullScreen)
+    ) {
+        if (player != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        this.player = player
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        useController = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+        if (buffering) Box(Modifier.align(Alignment.Center)) { DrawIcon(Ic.Live, 40.dp, BX.Red) }
+        else if (status.isNotBlank()) Text(status, color = Color(0xFFFF6B73), fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+
+        // Big title — premium channel font
+        Text(
+            currentName,
+            color = Color.White,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+        )
+        // Two focusable actions: mute + fullscreen
+        Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PreviewAction(if (muted) "Muted" else "Sound on", onToggleMute)
+            PreviewAction("Fullscreen", onFullScreen)
+        }
+    }
+}
+
+@Composable
+private fun PreviewAction(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
+            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+    ) {
+        Text(label, color = if (focused) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+// ---------------------------------------------------------------------------- channel tile
+
+@Composable
+private fun ChannelTile(
+    provider: String,
+    index: Int,
+    channel: LiveChannel,
+    fav: Boolean,
+    onSelect: () -> Unit,
+    onToggleFav: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.width(156.dp)) {
+        Box(
+            Modifier
+                .height(88.dp)
+                .width(156.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onSelect)
+                .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+                .background(Color(0xFF141518))
+        ) {
+            if (!channel.logo.isNullOrBlank()) {
+                coil.compose.AsyncImage(model = channel.logo, contentDescription = channel.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            } else {
+                Box(Modifier.fillMaxSize().background(Color(0xFF17181B)), contentAlignment = Alignment.Center) {
+                    Text(channel.name.take(4).uppercase(), color = Color(0xFFB3B3B3), fontSize = 16.sp, fontWeight = FontWeight.Black)
+                }
+            }
+            Box(
+                Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) { Text("${index + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clickable(onClick = onToggleFav)) {
+                Text(if (fav) "★" else "☆", color = if (fav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.6f), fontSize = 18.sp)
+            }
+        }
+        Text(channel.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Text(channel.group ?: "", color = Color(0xFFB3B3B3), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---------------------------------------------------------------------------- live sports panel
+
+private enum class SportsFilter { LIVE, FINISHED, UPCOMING }
+
 private fun channelForLeague(league: String): String? = when {
     league.contains("Premier League", true) -> "Sky Sports / TNT Sports"
     league.contains("Champions League", true) -> "TNT Sports"
     league.contains("La Liga", true) -> "Premier Sports"
     league.contains("Serie A", true) || league.contains("Bundesliga", true) -> "TNT Sports"
-    league.contains("Kenyan", true) -> "SuperSport"
-    league.contains("CAF", true) || league.contains("Africa", true) -> "SuperSport"
-    league.contains("Nigeria", true) -> "SuperSport"
+    league.contains("Kenyan", true) || league.contains("CAF", true) || league.contains("Africa", true) || league.contains("Nigeria", true) -> "SuperSport"
     league.contains("NFL", true) -> "Sky Sports NFL"
     league.contains("NBA", true) -> "TNT Sports / NBA TV"
     league.contains("NHL", true) -> "Premier Sports"
-    league.contains("MLB", true) -> "TNT Sports"
-    league.contains("UFC", true) -> "TNT Sports"
+    league.contains("MLB", true) || league.contains("UFC", true) -> "TNT Sports"
     league.contains("Boxing", true) -> "Sky Sports / DAZN"
     league.contains("Tennis", true) -> "Sky Sports Tennis"
     else -> null
-}
-
-private enum class SportsFilter { LIVE, FINISHED, UPCOMING }
-
-@Composable
-private fun SportsSidePanel(
-    modifier: Modifier,
-    matches: List<Match>,
-    onOpenMatch: (Match) -> Unit
-) {
-    var filter by remember { mutableStateOf(SportsFilter.LIVE) }
-    var league by remember { mutableStateOf("All") }
-    val leagues = remember(matches) {
-        listOf("All") + matches.map { it.league }.distinct().sorted()
-    }
-    val shown = remember(matches, filter, league) {
-        matches.filter { m ->
-            (league == "All" || m.league == league) && when (filter) {
-                SportsFilter.LIVE -> m.state == "LIVE"
-                SportsFilter.FINISHED -> m.state == "FINAL"
-                SportsFilter.UPCOMING -> m.state == "SCHEDULED"
-            }
-        }
-    }
-
-    Column(
-        modifier.background(Color(0xFF141518)).padding(14.dp)
-    ) {
-        Text("Live sports", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
-        Spacer(Modifier.height(8.dp))
-        // LIVE / FINISHED / UPCOMING tabs
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SportsFilterChip("LIVE", filter == SportsFilter.LIVE) { filter = SportsFilter.LIVE }
-            SportsFilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED }
-            SportsFilterChip("NEXT", filter == SportsFilter.UPCOMING) { filter = SportsFilter.UPCOMING }
-        }
-        Spacer(Modifier.height(6.dp))
-        // league chips (horizontal scroll)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(leagues) { lg ->
-                SportsFilterChip(shortLeague(lg), league == lg) { league = lg }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        if (shown.isEmpty()) {
-            Text(
-                when (filter) {
-                    SportsFilter.LIVE -> "No live matches now."
-                    SportsFilter.FINISHED -> "No finished matches."
-                    SportsFilter.UPCOMING -> "No upcoming matches."
-                },
-                color = Color(0xFFB3B3B3), fontSize = 13.sp
-            )
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m ->
-                    SportsPanelRow(m, onOpenMatch)
-                }
-            }
-        }
-    }
 }
 
 private fun shortLeague(l: String): String = when {
@@ -678,7 +605,54 @@ private fun shortLeague(l: String): String = when {
 }
 
 @Composable
-private fun SportsFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatch: (Match) -> Unit) {
+    var filter by remember { mutableStateOf(SportsFilter.LIVE) }
+    var league by remember { mutableStateOf("All") }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+
+    val leagues = remember(matches) { listOf("All") + matches.map { it.league }.distinct().sorted() }
+    val shown = remember(matches, filter, league) {
+        matches.filter { m ->
+            (league == "All" || m.league == league) && when (filter) {
+                SportsFilter.LIVE -> m.state == "LIVE"
+                SportsFilter.FINISHED -> m.state == "FINAL"
+                SportsFilter.UPCOMING -> m.state == "SCHEDULED"
+            }
+        }
+    }
+
+    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF191A1F), Color(0xFF121317)))).padding(14.dp)) {
+        Text("Live sports", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.height(10.dp))
+        // All filter buttons on ONE row
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { FilterChip("LIVE", filter == SportsFilter.LIVE) { filter = SportsFilter.LIVE } }
+            item { FilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED } }
+            item { FilterChip("NEXT", filter == SportsFilter.UPCOMING) { filter = SportsFilter.UPCOMING } }
+            item { Spacer(Modifier.width(4.dp)) }
+            items(leagues) { lg -> FilterChip(shortLeague(lg), league == lg) { league = lg } }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (shown.isEmpty()) {
+            Text(
+                when (filter) {
+                    SportsFilter.LIVE -> "No live matches now."
+                    SportsFilter.FINISHED -> "No finished matches."
+                    SportsFilter.UPCOMING -> "No upcoming matches."
+                },
+                color = Color(0xFFB3B3B3), fontSize = 13.sp
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m -> MatchCard(m, now, onOpenMatch) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -687,172 +661,125 @@ private fun SportsFilterChip(label: String, selected: Boolean, onClick: () -> Un
             .border(if (selected && !focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(12.dp))
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    ) {
-        Text(
-            label,
-            color = if (focused) Color.Black else Color.White,
-            fontSize = 11.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
-        )
-    }
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    ) { Text(label, color = if (focused) Color.Black else Color.White, fontSize = 11.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium) }
 }
 
 @Composable
-private fun SportsPanelRow(m: Match, onOpenMatch: (Match) -> Unit) {
+private fun MatchCard(m: Match, now: Long, onOpenMatch: (Match) -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val start = parseStart(m.startTime)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (focused) Color.White.copy(alpha = 0.14f) else Color(0xFF1C1D22))
-            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(8.dp))
+            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
             .clickable { onOpenMatch(m) }
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
+        Text("${m.home}  v  ${m.away}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(m.league, color = Color(0xFF9A9A9A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+
+        val score = if (m.homeScore != null && m.awayScore != null) "${m.homeScore} - ${m.awayScore}" else null
+        when (m.state) {
+            "LIVE" -> {
+                Text(matchClock(m), color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                if (score != null) Text(score, color = BX.Green, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                channelForLeague(m.league)?.let { OnChannel(it) }
+            }
+            "FINAL" -> {
+                Text("FT", color = Color(0xFF8A8A8A), fontSize = 12.sp, fontWeight = FontWeight.Black)
+                if (score != null) Text(score, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+            }
+            else -> {
+                // Upcoming: date/time, or a kickoff countdown inside 24h.
+                if (start != null) {
+                    val diff = start - now
+                    if (diff in 0..(24L * 3600 * 1000)) {
+                        Text("Kicks off in", color = Color(0xFFB9B9B9), fontSize = 11.sp)
+                        Text(countdown(diff), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    } else {
+                        Text(fmtDate(start), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(fmtTime(start), color = Color(0xFFB9B9B9), fontSize = 12.sp)
+                    }
+                } else {
+                    Text("TBD", color = Color(0xFFB9B9B9), fontSize = 12.sp)
+                }
+                channelForLeague(m.league)?.let { OnChannel(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnChannel(ch: String) {
+    Text("On $ch", color = Color(0xFF7F7F7F), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+// ---------------------------------------------------------------------------- news panel
+
+@Composable
+private fun NewsSidePanel(modifier: Modifier, news: List<Headline>) {
+    val ordered = remember(news) {
+        val prio = listOf("premier league", "champions league", "la liga", "kenya", "africa", "afcon", "caf")
+        news.sortedByDescending { h -> if (prio.any { h.title.lowercase().contains(it) }) 1 else 0 }
+    }
+    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF14161B), Color(0xFF101115)))).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when (m.state) {
-                    "LIVE" -> "LIVE"
-                    "SCHEDULED" -> m.clock ?: "UP"
-                    else -> "FT"
-                },
-                color = if (m.isLive) BX.Red else Color(0xFFB3B3B3),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier.width(34.dp)
-            )
-            Column(Modifier.weight(1f)) {
-                Text("${m.home} v ${m.away}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(m.league, color = Color(0xFFB3B3B3), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (m.homeScore != null && m.awayScore != null) {
-                Text("${m.homeScore}-${m.awayScore}", color = if (m.isLive) BX.Green else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-            }
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(BX.Red))
+            Spacer(Modifier.width(8.dp))
+            Text("Breaking sports", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
         }
-        if (m.state != "FINAL") {
-            channelForLeague(m.league)?.let { ch ->
-                Text("On $ch", color = Color(0xFF8A8A8A), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 34.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun MuteButton(muted: Boolean, onToggle: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            if (muted) "🔇 Muted" else "🔊 Sound on",
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
-private fun ChannelTile(
-    provider: String,
-    index: Int,
-    channel: LiveChannel,
-    fav: Boolean,
-    onFocused: () -> Unit,
-    onOpen: () -> Unit,
-    onToggleFav: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val requester = remember { FocusRequester() }
-    Column(Modifier.width(152.dp)) {
-        Box(
-            Modifier
-                .height(86.dp)
-                .width(152.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .focusRequester(requester)
-                .onFocusChanged { st ->
-                    focused = st.isFocused
-                }
-                .clickable(onClick = onOpen)
-                .border(
-                    width = if (focused) 3.dp else 0.dp,
-                    color = if (focused) Color.White else Color.Transparent,
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .background(Color(0xFF141518))
-        ) {
-            if (!channel.logo.isNullOrBlank()) {
-                coil.compose.AsyncImage(
-                    model = channel.logo,
-                    contentDescription = channel.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(Color(0xFF17181B)), contentAlignment = Alignment.Center) {
-                    Text(
-                        channel.name.take(4).uppercase(),
-                        color = Color(0xFFB3B3B3),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Black
-                    )
+        Spacer(Modifier.height(10.dp))
+        if (ordered.isEmpty()) {
+            Text("Loading headlines…", color = Color(0xFFB3B3B3), fontSize = 12.sp)
+        } else {
+            val state = rememberLazyListState()
+            LaunchedEffect(ordered) {
+                // gentle auto-scroll through the headlines
+                while (true) {
+                    delay(3500)
+                    val next = state.firstVisibleItemIndex + 1
+                    if (next < ordered.size) state.animateScrollToItem(next) else state.animateScrollToItem(0)
                 }
             }
-            // number badge
-            Box(
-                Modifier.align(Alignment.TopStart).padding(6.dp)
-                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text("${index + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-            // fav star
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).clickable(onClick = onToggleFav)
-            ) {
-                Text(if (fav) "★" else "☆", color = if (fav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.6f), fontSize = 18.sp)
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(ordered) { h ->
+                    Column {
+                        Text(h.title, color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(h.source, color = BX.Red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
-        Text(channel.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text(channel.group ?: "", color = Color(0xFFB3B3B3), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-@Composable
-private fun MatchPill(m: Match, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .width(280.dp)
-            .height(64.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (focused) Color(0xFF17181B) else Color(0xFF141518))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("${m.home} vs ${m.away}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(m.league, color = Color(0xFFB3B3B3), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(
-            when (m.state) {
-                "LIVE" -> "LIVE"
-                "SCHEDULED" -> m.clock ?: "UP"
-                else -> "FT"
-            },
-            color = if (m.isLive) BX.Red else Color(0xFFB3B3B3),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.sp
-        )
-    }
+// ---------------------------------------------------------------------------- time helpers
+
+private fun parseStart(iso: String?): Long? = try {
+    if (iso.isNullOrBlank()) null else Instant.parse(iso).toEpochMilli()
+} catch (e: Exception) { null }
+
+private fun fmtDate(ms: Long): String =
+    try { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(ms)) } catch (e: Exception) { "" }
+
+private fun fmtTime(ms: Long): String =
+    try { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms)) } catch (e: Exception) { "" }
+
+private fun countdown(ms: Long): String {
+    val total = max(0L, ms) / 1000
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+/** ESPN short detail like "45'", "HT", "2H", "FT", "Q3 04:12". */
+private fun matchClock(m: Match): String {
+    val c = m.clock?.trim().orEmpty()
+    return if (c.isNotBlank()) c else "LIVE"
 }
