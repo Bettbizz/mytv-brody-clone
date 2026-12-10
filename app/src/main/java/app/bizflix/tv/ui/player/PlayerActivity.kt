@@ -83,6 +83,7 @@ import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
 import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
@@ -166,7 +167,7 @@ class PlayerActivity : ComponentActivity() {
 
     // ---- live switcher (channels / live sports / favourites)
     private val liveChannels = mutableStateOf<List<Triple<String, Int, app.bizflix.tv.sources.LiveTvRepository.LiveChannel>>>(emptyList())
-    private val liveMatches = mutableStateOf<List<app.bizflix.tv.sources.SportsApi.Match>>(emptyList())
+    private val liveMatches = mutableStateOf<List<SportsApi.Match>>(emptyList())
     private val liveTab = mutableStateOf(LiveTab.CHANNELS)
 
     // ---- request
@@ -692,7 +693,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Play a live-sports match: find a sports channel that carries it, else open the list. */
-    private fun playLiveMatch(m: app.bizflix.tv.sources.SportsApi.Match) {
+    private fun playLiveMatch(m: SportsApi.Match) {
         val channels = liveChannels.value
         val sports = channels.firstOrNull { (_, _, ch) ->
             ch.group?.let { it.contains("Sport", true) || it.contains("ESPN", true) || it.contains("Sky", true) } == true
