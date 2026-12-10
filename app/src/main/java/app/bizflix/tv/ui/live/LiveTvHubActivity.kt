@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -356,13 +357,31 @@ private fun LiveCinemaScreen(
     onOpenMatch: (Match) -> Unit,
     onBack: () -> Unit
 ) {
-    val visibleChannels = remember(allChannels, category) {
-        sortForCategory(
-            if (category == "All") allChannels
-            else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
-            category
-        )
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    val visibleChannels = remember(allChannels, category, query) {
+        if (query.isNotBlank()) {
+            val q = query.trim()
+            allChannels.filter { it.third.name.contains(q, ignoreCase = true) }
+                .sortedBy { it.third.name.lowercase() }
+        } else {
+            sortForCategory(
+                if (category == "All") allChannels
+                else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
+                category
+            )
+        }
     }
+    val searching = query.isNotBlank()
+    // Focus the search keyboard once it has been composed.
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(80)
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+    BackHandler(enabled = searchOpen) { searchOpen = false; query = "" }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
         Column(
@@ -394,10 +413,23 @@ private fun LiveCinemaScreen(
                 )
             }
 
-            // ---------- category chips ----------
-            Row(Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                hubCategories.forEach { c ->
-                    val selected = c == category
+            // ---------- channel search + category chips ----------
+            LazyRow(
+                modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    ChannelSearchBar(
+                        query = query,
+                        open = searchOpen,
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) query = ""
+                        }
+                    )
+                }
+                items(hubCategories) { c ->
+                    val selected = c == category && !searching
                     var chipFocused by remember { mutableStateOf(false) }
                     Box(
                         Modifier
@@ -405,7 +437,7 @@ private fun LiveCinemaScreen(
                             .background(when { chipFocused -> Color.White; selected -> Color(0xFF3A3A3A); else -> Color(0xFF17181B) })
                             .border(if (selected && !chipFocused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(18.dp))
                             .onFocusChanged { chipFocused = it.isFocused }
-                            .clickable { onSelectCategory(c) }
+                            .clickable { onSelectCategory(c); searchOpen = false; query = "" }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -418,7 +450,17 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            if (favourites.isNotEmpty()) {
+            if (searchOpen) {
+                ChannelKeyboard(
+                    query = query,
+                    firstKey = searchFocus,
+                    onKey = { query += it },
+                    onDel = { query = query.dropLast(1) },
+                    onClear = { query = "" }
+                )
+            }
+
+            if (!searching && favourites.isNotEmpty()) {
                 SectionTitle("Favourites")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(favourites, key = { "fav_${it.provider}_${it.index}" }) { f ->
@@ -427,7 +469,7 @@ private fun LiveCinemaScreen(
                     }
                 }
             }
-            if (recent.isNotEmpty()) {
+            if (!searching && recent.isNotEmpty()) {
                 SectionTitle("Recently played")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
@@ -437,7 +479,14 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            SectionTitle("Channels")
+            SectionTitle(if (searching) "Results" else "Channels")
+            if (searching && visibleChannels.isEmpty()) {
+                Text(
+                    "No channels match “${query.trim()}”",
+                    color = Color(0xFFB3B3B3), fontSize = 14.sp,
+                    modifier = Modifier.padding(start = 20.dp, top = 8.dp)
+                )
+            }
             LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(visibleChannels, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
                     ChannelTile(provider, index, ch, isFav(provider, index),
@@ -446,6 +495,86 @@ private fun LiveCinemaScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelSearchBar(query: String, open: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val active = open || query.isNotBlank()
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(when { focused -> Color.White; active -> Color(0xFF3A3A3A); else -> Color(0xFF17181B) })
+            .border(if (active && !focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(18.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DrawIcon(Ic.Search, 16.dp, if (focused) Color.Black else Color(0xFFB3B3B3))
+        Text(
+            if (query.isBlank()) "Search channels" else query,
+            color = if (focused) Color.Black else if (active) Color.White else Color(0xFFB3B3B3),
+            fontSize = 14.sp,
+            fontWeight = if (active || focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(190.dp)
+        )
+    }
+}
+
+@Composable
+private fun ChannelKeyboard(
+    query: String,
+    firstKey: FocusRequester,
+    onKey: (String) -> Unit,
+    onDel: () -> Unit,
+    onClear: () -> Unit
+) {
+    val layout = listOf("ABCDEFG", "HIJKLMN", "OPQRSTU", "VWXYZ")
+    Column(Modifier.padding(start = 20.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            if (query.isBlank()) "Type to filter channels" else "Filtering: $query",
+            color = Color(0xFFB3B3B3), fontSize = 13.sp
+        )
+        layout.forEachIndexed { rowIndex, letters ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                letters.forEach { ch ->
+                    ChannelKey(
+                        label = ch.toString(),
+                        modifier = if (rowIndex == 0 && ch == 'A') Modifier.focusRequester(firstKey) else Modifier
+                    ) { onKey(ch.toString()) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            "1234567890".forEach { ch -> ChannelKey(label = ch.toString(), width = 46.dp) { onKey(ch.toString()) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChannelKey("SPACE", width = 220.dp) { onKey(" ") }
+            ChannelKey("DEL", width = 90.dp, onPress = onDel)
+            ChannelKey("CLEAR", width = 96.dp, onPress = onClear)
+        }
+    }
+}
+
+@Composable
+private fun ChannelKey(label: String, width: Dp = 52.dp, modifier: Modifier = Modifier, onPress: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .width(width)
+            .height(38.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onPress)
+            .background(if (focused) Color.White else Color(0xFF202126), RoundedCornerShape(6.dp))
+            .border(if (focused) 2.dp else 0.dp, if (focused) BX.Red else Color.Transparent, RoundedCornerShape(6.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (focused) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
