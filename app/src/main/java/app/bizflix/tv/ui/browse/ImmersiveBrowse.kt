@@ -104,7 +104,7 @@ fun ImmersiveBrowseScreen(
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
     LaunchedEffect(pendingHero?.key) {
         val h = pendingHero ?: return@LaunchedEffect
-        if (focusedHero == null) focusedHero = h else { delay(140); focusedHero = h }
+        if (focusedHero == null) focusedHero = h else { delay(90); focusedHero = h }
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -118,7 +118,7 @@ fun ImmersiveBrowseScreen(
         pendingHero = default
         val first = visibleRows.firstOrNull()?.tiles?.firstOrNull()
         if (first != null) {
-            settleUntil = System.currentTimeMillis() + 1_200
+            settleUntil = System.currentTimeMillis() + 500
             delay(60)
             runCatching { firstTileRequester.requestFocus() }
         }
