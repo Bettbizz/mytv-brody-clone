@@ -216,9 +216,9 @@ object SportsApi {
                         clock = clock,
                         startTime = livescoreDateToIso(ev["Esd"]),
                         link = null,
-                        homeLogo = (t1?.get("Img") as? String)?.takeIf { it.startsWith("http") },
-                        awayLogo = (t2?.get("Img") as? String)?.takeIf { it.startsWith("http") },
-                        leagueLogo = (stage["badgeUrl"] as? String)?.takeIf { it.startsWith("http") }
+                        homeLogo = (t1?.get("Img") as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" },
+                        awayLogo = (t2?.get("Img") as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" },
+                        leagueLogo = (stage["badgeUrl"] as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" }
                     )
                 } catch (_: Exception) {
                     // skip malformed event

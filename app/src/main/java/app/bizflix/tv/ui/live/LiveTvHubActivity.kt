@@ -700,13 +700,9 @@ private fun PreviewPane(
     onToggleMute: () -> Unit,
     onFullScreen: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
     Box(
         modifier
             .background(Color.Black)
-            .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(14.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onFullScreen)
     ) {
         if (player != null) {
             AndroidView(

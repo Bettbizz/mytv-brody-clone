@@ -217,8 +217,11 @@ class PlayerActivity : ComponentActivity() {
     private val sportsGoFixture = mutableStateOf<String?>(null)
     private val replayFixtures = mutableStateOf<List<SportsGoApi.Fixture>>(emptyList())
     private val replayHalves = mutableStateOf<List<SportsGoApi.Half>>(emptyList())
-    private val replayHalfIndex = mutableStateOf(-1)
+    private var replayHalfIndex = mutableStateOf(-1)
     private val replayLoading = mutableStateOf(false)
+    private val playerVersion = mutableStateOf(0)
+    private val switchError = mutableStateOf<String?>(null)
+    private var preflightPlayer: ExoPlayer? = null
 
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
@@ -266,6 +269,8 @@ class PlayerActivity : ComponentActivity() {
         }
         Library.init(this)
         tickerOn.value = Library.Settings.scoresTicker
+        // Open the disk cache off the main thread so the first play doesn't hitch.
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { MediaCache.get(this@PlayerActivity) } }
         // For movies, prepare a "because you watched" suggestion for the end-of-playback card.
         if (!isSeries && tmdbId > 0) {
             lifecycleScope.launch {
@@ -291,52 +296,7 @@ class PlayerActivity : ComponentActivity() {
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage("en")
             .build()
-        exo.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    if (isReplaySession) {
-                        val nextIdx = replayHalfIndex.value + 1
-                        if (nextIdx < replayHalves.value.size) playReplayHalf(nextIdx)
-                        else playNextReplayMatch()
-                        return
-                    }
-                    if (isSeries) nextEpisode()
-                    return
-                }
-                if (playbackState == Player.STATE_READY) {
-                    attempt?.complete(true)
-                    // A stream that only started after our short attempt timeout: recover instead
-                    // of leaving the error screen while audio plays underneath.
-                    if (phase.value != Phase.PLAYING) {
-                        phase.value = Phase.PLAYING
-                        overlay.value = true
-                        interaction.value = System.currentTimeMillis()
-                        if (tmdbId > 0) runCatching { Library.markWatched(buildTitle(), season, episode) }
-                        if (isLiveSession) loadLiveSwitcherData()
-                    }
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                Log.w(TAG, "playback error ${error.errorCodeName}", error)
-                lastError = error.errorCodeName
-                val a = attempt
-                if (a != null) {
-                    a.complete(false)
-                } else if (phase.value == Phase.PLAYING) {
-                    errorText.value = "Playback stopped (${error.errorCodeName})."
-                    phase.value = Phase.ERROR
-                }
-            }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                readTracks(tracks)
-            }
-
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                videoHeight.value = videoSize.height
-            }
-        })
+        exo.addListener(newPlayerListener())
         player = exo
         runCatching {
             val qh = when (Library.Settings.quality) { "1080p" -> 1080; "720p" -> 720; "480p" -> 480; else -> 0 }
@@ -353,6 +313,53 @@ class PlayerActivity : ComponentActivity() {
             BizflixPlayerUi()
         }
         start()
+    }
+
+    private fun newPlayerListener(): Player.Listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                if (isReplaySession) {
+                    val nextIdx = replayHalfIndex.value + 1
+                    if (nextIdx < replayHalves.value.size) playReplayHalf(nextIdx)
+                    else playNextReplayMatch()
+                    return
+                }
+                if (isSeries) nextEpisode()
+                return
+            }
+            if (playbackState == Player.STATE_READY) {
+                attempt?.complete(true)
+                // A stream that only started after our short attempt timeout: recover instead
+                // of leaving the error screen while audio plays underneath.
+                if (phase.value != Phase.PLAYING) {
+                    phase.value = Phase.PLAYING
+                    overlay.value = true
+                    interaction.value = System.currentTimeMillis()
+                    if (tmdbId > 0) runCatching { Library.markWatched(buildTitle(), season, episode) }
+                    if (isLiveSession) loadLiveSwitcherData()
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(TAG, "playback error ${error.errorCodeName}", error)
+            lastError = error.errorCodeName
+            val a = attempt
+            if (a != null) {
+                a.complete(false)
+            } else if (phase.value == Phase.PLAYING) {
+                errorText.value = "Playback stopped (${error.errorCodeName})."
+                phase.value = Phase.ERROR
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            readTracks(tracks)
+        }
+
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            videoHeight.value = videoSize.height
+        }
     }
 
     // ------------------------------------------------------------------ flow
@@ -1052,15 +1059,134 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Zap to channel [provider]:[index] without leaving the player. */
+    /** Zap to channel [provider]:[index] without losing the current channel if it doesn't play. */
     private fun zapTo(provider: String, index: Int, channelName: String) {
-        name = channelName
-        episodeText.value = ""
-        queryOverride = "$provider:$index"
-        Library.lastWatchedChannel = queryOverride
-        overlay.value = true
         panel.value = null
-        start()
+        val key = "$provider:$index"
+        if (key == queryOverride && phase.value == Phase.PLAYING) return
+        overlay.value = true
+        switchError.value = null
+        if (!isLiveSession || player == null || phase.value != Phase.PLAYING) {
+            name = channelName
+            episodeText.value = ""
+            queryOverride = key
+            Library.lastWatchedChannel = key
+            switching.value = false
+            start()
+            return
+        }
+        // Keep the current channel running while the new one is verified off-screen.
+        preflightPlayer?.let { runCatching { it.release() } }
+        preflightPlayer = null
+        switching.value = true
+        lifecycleScope.launch {
+            val stream = withContext(Dispatchers.IO) { buildLiveStream(provider, index) }
+            if (stream == null) {
+                switching.value = false
+                switchError.value = "That channel is no longer in the list."
+                return@launch
+            }
+            val ok = preflightLive(stream)
+            switching.value = false
+            if (!ok) {
+                switchError.value = "That channel isn't playing. Still on $name."
+                return@launch
+            }
+            preflightPlayer = null
+            name = channelName
+            titleText.value = name
+            episodeText.value = ""
+            queryOverride = key
+            Library.lastWatchedChannel = key
+            phase.value = Phase.PLAYING
+            overlay.value = true
+            interaction.value = System.currentTimeMillis()
+            loadLiveSwitcherData()
+        }
+    }
+
+    private suspend fun buildLiveStream(provider: String, index: Int): StreamUrl? = withContext(Dispatchers.IO) {
+        LiveTvRepository.ensureInit(this@PlayerActivity)
+        val ch = runCatching { LiveTvRepository.getChannels(provider).getOrNull(index) }.getOrNull() ?: return@withContext null
+        StreamUrl(
+            url = ch.url,
+            sourceName = "$provider:${ch.name}",
+            referer = ch.headers["Referer"],
+            origin = ch.headers["Origin"],
+            userAgent = ch.headers["User-Agent"],
+            cookie = ch.headers["Cookie"],
+            isDirect = true,
+            mimeType = when {
+                ch.url.contains(".m3u8", true) -> "application/x-mpegURL"
+                ch.url.contains(".mpd", true) -> "application/dash+xml"
+                else -> null
+            }
+        )
+    }
+
+    /**
+     * Play the candidate on a silent second player and only swap it in once it reaches READY.
+     * If it errors/times out, the current player is untouched and the caller shows a small error.
+     */
+    private suspend fun preflightLive(stream: StreamUrl): Boolean {
+        val headers = buildMap {
+            put("User-Agent", stream.userAgent ?: SnifferWebView.USER_AGENT)
+            stream.referer?.let { put("Referer", it) }
+            stream.origin?.let { put("Origin", it) }
+            stream.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        }
+        val ds = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(headers)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
+        val pre = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .build()
+        preflightPlayer = pre
+        pre.volume = 0f
+        val lower = stream.url.lowercase()
+        val mime = stream.mimeType ?: when {
+            lower.contains(".m3u8") -> "application/x-mpegURL"
+            lower.contains(".mpd") -> "application/dash+xml"
+            else -> null
+        }
+        val item = MediaItem.Builder()
+            .setUri(stream.url)
+            .apply { mime?.let { setMimeType(it) } }
+            .build()
+        pre.setMediaItem(item)
+        pre.prepare()
+        pre.playWhenReady = true
+
+        val deadline = System.currentTimeMillis() + 9_000
+        var ready = false
+        while (System.currentTimeMillis() < deadline) {
+            if (pre.playerError != null) break
+            if (pre.playbackState == Player.STATE_READY) { ready = true; break }
+            delay(200)
+        }
+        if (!ready) {
+            runCatching { pre.release() }
+            if (preflightPlayer === pre) preflightPlayer = null
+            return false
+        }
+
+        // Verified: make it the live player and retire the old one.
+        pre.volume = 1f
+        pre.trackSelectionParameters = pre.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage("en")
+            .build()
+        pre.addListener(newPlayerListener())
+        val old = player
+        player = pre
+        playerVersion.value++
+        readTracks(pre.currentTracks)
+        videoHeight.value = pre.videoSize.height
+        runCatching { old?.stop() }
+        runCatching { old?.release() }
+        runCatching { sniffer.stop() }
+        return true
     }
 
     private fun zapDelta(delta: Int) {
@@ -1187,6 +1313,8 @@ class PlayerActivity : ComponentActivity() {
         sniffer.stop()
         player?.release()
         player = null
+        runCatching { preflightPlayer?.release() }
+        preflightPlayer = null
     }
 
     // ------------------------------------------------------------------ UI
@@ -1194,6 +1322,20 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun BizflixPlayerUi() {
         val ph by phase
+        // Read the version so swapping the ExoPlayer instance rebinds the PlayerView.
+        val pv = playerVersion.value
+        // Clear the switch-failure toast after a few seconds; auto-close a menu left idle.
+        LaunchedEffect(switchError.value) {
+            if (switchError.value != null) {
+                delay(4_000)
+                switchError.value = null
+            }
+        }
+        LaunchedEffect(panel.value, interaction.value) {
+            val opened = panel.value ?: return@LaunchedEffect
+            delay(10_000)
+            if (panel.value == opened) panel.value = null
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = {
@@ -1204,6 +1346,7 @@ class PlayerActivity : ComponentActivity() {
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
                 },
+                update = { it.player = this@PlayerActivity.player },
                 modifier = Modifier.fillMaxSize()
             )
             when (ph) {
@@ -1217,6 +1360,27 @@ class PlayerActivity : ComponentActivity() {
             if (ph == Phase.PLAYING && switching.value) {
                 ResolvingMini(Modifier.align(Alignment.BottomEnd).padding(28.dp))
             }
+            if (ph == Phase.PLAYING) {
+                switchError.value?.let { msg ->
+                    SwitchErrorBox(msg, Modifier.align(Alignment.BottomEnd).padding(28.dp))
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SwitchErrorBox(text: String, modifier: Modifier) {
+        Column(
+            modifier
+                .width(260.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.90f))
+                .border(1.dp, BX.Red.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                .padding(14.dp)
+        ) {
+            Text("Couldn't switch", color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.height(4.dp))
+            Text(text, color = BX.Ink2, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 
