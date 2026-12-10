@@ -1,8 +1,28 @@
 import java.util.Properties
+import java.util.Base64
+import java.io.File
 
 plugins {
     id("com.android.application") version "8.2.2"
     id("org.jetbrains.kotlin.android") version "1.9.22"
+}
+
+// Release keystore config (populated from GitHub secrets on CI)
+val releaseStoreFile: File? = try {
+    val b64 = System.getenv("KEYSTORE_BASE64") ?: return@try null
+    val alias = System.getenv("KEYSTORE_ALIAS") ?: return@try null
+    val storePass = System.getenv("KEYSTORE_STOREPASS") ?: return@try null
+    val keyPass = System.getenv("KEYSTORE_KEYPASS") ?: return@try null
+    val file = File(rootProject.buildDir, "bizflix-release.keystore")
+    file.writeBytes(Base64.getDecoder().decode(b64))
+    // Store props for signingConfig
+    project.ext.set("releaseKeyAlias", alias)
+    project.ext.set("releaseStorePass", storePass)
+    project.ext.set("releaseKeyPass", keyPass)
+    file
+} catch (e: Exception) {
+    println("Release keystore not configured: ${e.message}")
+    null
 }
 
 android {
@@ -30,9 +50,25 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseStoreFile != null) {
+                storeFile = releaseStoreFile
+                storePassword = project.ext.get("releaseStorePass") as String
+                keyAlias = project.ext.get("releaseKeyAlias") as String
+                keyPassword = project.ext.get("releaseKeyPass") as String
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+        debug {
+            // Also sign debug with release key so updates work seamlessly
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
