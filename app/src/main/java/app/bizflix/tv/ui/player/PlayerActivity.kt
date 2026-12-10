@@ -142,9 +142,9 @@ class PlayerActivity : ComponentActivity() {
     private val sniffer = SnifferWebView(this)
     private val sourceCache by lazy { getSharedPreferences("bizflix_sources", MODE_PRIVATE) }
     private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(9, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -348,7 +348,14 @@ class PlayerActivity : ComponentActivity() {
 
         // The source that worked for this episode last time goes first.
         val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
-        val sources = all.sortedBy { if (it.name == remembered) 0 else 1 }
+        // Priority: the source that worked last time, then Movix (fastest direct HLS), then the rest.
+        val sources = all.sortedBy {
+            when {
+                it.name == remembered -> 0
+                it.name == "Movix" -> 1
+                else -> 2
+            }
+        }
 
         log("Looking for “$name”")
 
@@ -405,7 +412,8 @@ class PlayerActivity : ComponentActivity() {
             }.first { resolved ->
                 if (resolved.streams.isEmpty()) return@first false
 
-                val candidate = if (resolved.sniffed) {
+                val candidate = if (resolved.sniffed || resolved.sourceName == remembered) {
+                    // Sniffed streams are already real video; a remembered source played last time.
                     resolved.streams.first()
                 } else {
                     log("${resolved.sourceName}: ${resolved.streams.size} link(s), checking…")
@@ -449,9 +457,18 @@ class PlayerActivity : ComponentActivity() {
      * domains and expired links fail here in a second instead of after an ExoPlayer timeout.
      */
     private suspend fun firstPlayable(streams: List<StreamUrl>): StreamUrl? = coroutineScope {
-        streams.map { stream ->
-            async(Dispatchers.IO) { if (probe(stream)) stream else null }
-        }.mapNotNull { it.await() }.firstOrNull()
+        if (streams.isEmpty()) return@coroutineScope null
+        val winner = CompletableDeferred<StreamUrl>()
+        val jobs = streams.map { stream ->
+            launch(Dispatchers.IO) {
+                if (runCatching { probe(stream) }.getOrDefault(false) && !winner.isCompleted) {
+                    winner.complete(stream)
+                }
+            }
+        }
+        val result = withTimeoutOrNull(PROBE_BUDGET_MS) { winner.await() }
+        jobs.forEach { it.cancel() }
+        result
     }
 
     private fun probe(stream: StreamUrl): Boolean = try {
@@ -1309,9 +1326,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val ATTEMPT_TIMEOUT_MS = 15_000L
-        private const val SNIFF_TIMEOUT_MS = 28_000L
-        private const val SNIFF_BUDGET_MS = 90_000L
-        private const val RESOLVE_TIMEOUT_MS = 30_000L
+        private const val ATTEMPT_TIMEOUT_MS = 10_000L
+        private const val PROBE_BUDGET_MS = 5_000L
+        private const val SNIFF_TIMEOUT_MS = 18_000L
+        private const val SNIFF_BUDGET_MS = 35_000L
+        private const val RESOLVE_TIMEOUT_MS = 15_000L
     }
 }
