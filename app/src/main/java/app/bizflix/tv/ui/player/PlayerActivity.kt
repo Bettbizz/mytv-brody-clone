@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -179,6 +180,8 @@ class PlayerActivity : ComponentActivity() {
     private val switching = mutableStateOf(false)
     private var prefetchEp = -1
     private var prefetchUrl: StreamUrl? = null
+    private val suggestion = mutableStateOf<Title?>(null)
+    private val tmdbApi = app.bizflix.tv.tmdb.TmdbApi()
 
     // ---- request
     private var tmdbId = -1
@@ -245,6 +248,14 @@ class PlayerActivity : ComponentActivity() {
         }
         Library.init(this)
         tickerOn.value = Library.Settings.scoresTicker
+        // For movies, prepare a "because you watched" suggestion for the end-of-playback card.
+        if (!isSeries && tmdbId > 0) {
+            lifecycleScope.launch {
+                suggestion.value = withContext(Dispatchers.IO) {
+                    runCatching { tmdbApi.similar(tmdbId, false).firstOrNull() }.getOrNull()
+                }
+            }
+        }
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
         trackSelector = DefaultTrackSelector(this)
@@ -1199,8 +1210,16 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             if (!live && duration > 180_000 && position > duration - 120_000) {
-                SkipButton(if (isSeries) "Skip Credits" else "Skip Credits", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)) {
-                    if (isSeries) nextEpisode() else seekBy(duration - position)
+                val remainingSec = ((duration - position) / 1000).coerceAtLeast(0)
+                Row(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = 104.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    SkipButton("Skip Credits", Modifier.align(Alignment.Bottom)) {
+                        if (isSeries) nextEpisode() else seekBy(duration - position)
+                    }
+                    UpNextCard(remainingSec)
                 }
             }
             AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
@@ -1224,6 +1243,60 @@ class PlayerActivity : ComponentActivity() {
         ) {
             Text(label, color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
+    }
+
+    @Composable
+    private fun UpNextCard(remainingSec: Long) {
+        val next = if (isSeries) episodeList.value?.firstOrNull { it.number > episode } else null
+        val suggested = suggestion.value
+        val showSeries = isSeries && next != null
+        val showMovie = !isSeries && suggested != null
+        if (!showSeries && !showMovie) return
+        var focused by remember { mutableStateOf(false) }
+        val image = if (showSeries) next?.stillPath?.let { app.bizflix.tv.tmdb.TmdbApi.image(it, "w300") }
+                    else suggested?.posterPath?.let { app.bizflix.tv.tmdb.TmdbApi.image(it, "w342") }
+        val kicker = if (showSeries) "Next episode in ${clockShort(remainingSec)}" else "Because you watched"
+        val label = if (showSeries) (next?.name ?: "Next episode") else (suggested?.name ?: "")
+        Box(
+            Modifier
+                .width(360.dp).height(200.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(BX.Panel)
+                .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable {
+                    if (showSeries) nextEpisode()
+                    else suggested?.let { s ->
+                        startActivity(
+                            Intent(this@PlayerActivity, app.bizflix.tv.ui.details.DetailsActivity::class.java).apply {
+                                app.bizflix.tv.ui.putTitle(this, s)
+                            }
+                        )
+                    }
+                }
+        ) {
+            if (image != null) {
+                coil.compose.AsyncImage(model = image, contentDescription = label, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+            )
+            Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+                Text(kicker, color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(10.dp).size(34.dp).clip(RoundedCornerShape(17.dp))
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) { DrawIcon(Ic.Play, 18.dp, Color.White) }
+        }
+    }
+
+    private fun clockShort(sec: Long): String {
+        val s = sec.coerceAtLeast(0)
+        return "%d:%02d".format(s / 60, s % 60)
     }
 
     @Composable
