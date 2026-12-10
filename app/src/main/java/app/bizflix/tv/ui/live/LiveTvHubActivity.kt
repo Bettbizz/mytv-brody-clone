@@ -545,13 +545,14 @@ private fun LiveCinemaScreen(
         val q = query.trim()
         val cat = category
         val f = filter247
-        if (q.isNotBlank()) delay(80)
+        // Coalesce fast typing: one render per pause instead of one per key on this TV.
+        if (q.isNotBlank()) delay(250)
         val result = withContext(Dispatchers.Default) {
             when {
                 q.isNotBlank() -> allChannels
                     .filter { it.third.name.contains(q, ignoreCase = true) }
                     .sortedBy { it.third.name.lowercase() }
-                    .take(300)
+                    .take(120)
                 f != null -> allChannels.filter { matches247(f, it.third) }
                 else -> sortForCategory(
                     if (cat == "All") allChannels
@@ -870,7 +871,8 @@ private fun ChannelSearchOverlay(
             }
             Spacer(Modifier.width(20.dp))
             Text(
-                "${results.size} ${if (results.size == 1) "channel" else "channels"}",
+                if (results.size >= 120) "120+ channels"
+                else "${results.size} ${if (results.size == 1) "channel" else "channels"}",
                 color = Color(0xFF8A8F9A), fontSize = 14.sp
             )
         }
@@ -933,7 +935,8 @@ private fun ChannelSearchOverlay(
                         ChannelTile(
                             provider, index, ch, "$provider:$index" in favouriteKeys,
                             onSelect = { onSelect(provider, index, ch.name) },
-                            onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) }
+                            onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) },
+                            showLogo = false
                         )
                     }
                 }
@@ -1066,7 +1069,8 @@ private fun ChannelTile(
     channel: LiveChannel,
     fav: Boolean,
     onSelect: () -> Unit,
-    onToggleFav: () -> Unit
+    onToggleFav: () -> Unit,
+    showLogo: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.width(156.dp)) {
@@ -1080,7 +1084,7 @@ private fun ChannelTile(
                 .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
                 .background(Color(0xFF141518))
         ) {
-            if (!channel.logo.isNullOrBlank()) {
+            if (showLogo && !channel.logo.isNullOrBlank()) {
                 coil.compose.AsyncImage(model = channel.logo, contentDescription = channel.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             } else {
                 Box(Modifier.fillMaxSize().background(Color(0xFF17181B)), contentAlignment = Alignment.Center) {
