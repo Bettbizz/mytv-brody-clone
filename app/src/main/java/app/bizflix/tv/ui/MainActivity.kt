@@ -326,7 +326,7 @@ private fun buildLiveHubRow(actions: Actions): RowSpec {
         )
         return Tile(
             key = key,
-            kind = TileKind.LANDSCAPE,
+            kind = TileKind.HUB,
             imageUrl = null,
             title = label,
             hero = hero,
@@ -335,7 +335,7 @@ private fun buildLiveHubRow(actions: Actions): RowSpec {
     }
     return RowSpec(
         id = "live_hub",
-        title = "Live TV",
+        title = "Live & Sports",
         tiles = listOf(
             hubTile("hub_channels", "Live Channels", "Every channel, sorted by genre", actions.openLiveChannels),
             hubTile("hub_sports", "Sports Board", "Scores, news and updates", actions.openSportsBoard),

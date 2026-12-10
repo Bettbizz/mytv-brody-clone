@@ -497,7 +497,35 @@ private fun TileView(
             .background(BX.Panel)
     ) {
         val model = if (landscape) tile.hero.backdropUrl else tile.imageUrl
-        if (!model.isNullOrBlank()) {
+        if (tile.kind == TileKind.HUB) {
+            // Always-visible entry card: icon, name and a one-line description.
+            val hubIcon = when (tile.key) {
+                "hub_channels" -> Ic.Series
+                "hub_sports" -> Ic.Info
+                else -> Ic.Live
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(listOf(Color(0xFF2A0A0D), BX.Panel))
+                )
+            )
+            Column(
+                Modifier.fillMaxSize().padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                DrawIcon(hubIcon, 34.dp, if (focused) BX.Ink else BX.Red)
+                Column {
+                    Text(
+                        tile.title, fontSize = 20.sp, fontWeight = FontWeight.Black, color = BX.Ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        tile.hero.overview.orEmpty(), fontSize = 12.sp, color = BX.Ink2,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else if (!model.isNullOrBlank()) {
             AsyncImage(
                 model = model,
                 contentDescription = tile.title,
@@ -600,4 +628,5 @@ private fun tileSize(kind: TileKind): Pair<Dp, Dp> = when (kind) {
     TileKind.POSTER -> 150.dp to 225.dp
     TileKind.TOP10 -> 140.dp to 210.dp
     TileKind.CHANNEL -> 200.dp to 112.dp
+    TileKind.HUB -> 280.dp to 150.dp
 }

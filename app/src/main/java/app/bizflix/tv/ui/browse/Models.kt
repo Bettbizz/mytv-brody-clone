@@ -3,7 +3,7 @@ package app.bizflix.tv.ui.browse
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
 
-enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL }
+enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL, HUB }
 
 /** Sections switched by the left sidebar. */
 enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
