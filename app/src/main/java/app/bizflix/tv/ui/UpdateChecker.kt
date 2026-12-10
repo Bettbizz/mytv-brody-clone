@@ -171,8 +171,8 @@ object UpdateChecker {
         val downloadId = downloadManager.enqueue(request)
 
         // Poll for completion and then install
-        object : AsyncTask<Void, Void, Boolean>() {
-            override fun doInBackground(vararg params: Void?): Boolean {
+        object : AsyncTask<Void, Void, File?>() {
+            override fun doInBackground(vararg params: Void?): File? {
                 var downloading = true
                 while (downloading) {
                     val query = DownloadManager.Query().setFilterById(downloadId)
@@ -182,23 +182,24 @@ object UpdateChecker {
                         when (status) {
                             DownloadManager.STATUS_SUCCESSFUL -> {
                                 cursor.close()
-                                return true
+                                // Return the downloaded file
+                                return File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), ASSET_NAME)
                             }
                             DownloadManager.STATUS_FAILED, DownloadManager.STATUS_PAUSED -> {
                                 cursor.close()
-                                return false
+                                return null
                             }
                         }
                     }
                     cursor.close()
                     Thread.sleep(1000)
                 }
-                return false
+                return null
             }
 
-            override fun onPostExecute(success: Boolean) {
-                if (success) {
-                    installApk(context)
+            override fun onPostExecute(file: File?) {
+                if (file != null && file.exists()) {
+                    installApk(context, file)
                 } else {
                     Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
                 }
@@ -206,8 +207,7 @@ object UpdateChecker {
         }.execute()
     }
 
-    private fun installApk(context: Context) {
-        val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), ASSET_NAME)
+    private fun installApk(context: Context, file: File) {
         if (!file.exists()) {
             Toast.makeText(context, "APK file not found", Toast.LENGTH_SHORT).show()
             return
@@ -215,24 +215,27 @@ object UpdateChecker {
 
         val uri: Uri
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            uri = FileProvider.getUriForFile(context, PROVIDER_AUTHORITY, file)
+            try {
+                uri = FileProvider.getUriForFile(context, PROVIDER_AUTHORITY, file)
+            } catch (e: IllegalArgumentException) {
+                Log.e(TAG, "FileProvider failed for $file", e)
+                Toast.makeText(context, "Install failed: FileProvider error", Toast.LENGTH_LONG).show()
+                return
+            }
         } else {
             uri = Uri.fromFile(file)
         }
 
-        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
-        intent.data = uri
-        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        intent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, context.packageName)
+        // Use ACTION_VIEW with explicit MIME type - works on TV where INSTALL_PACKAGE may not resolve
+        val intent = Intent(Intent.ACTION_VIEW)
+        intent.setDataAndType(uri, "application/vnd.android.package-archive")
+        intent.flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
 
         if (intent.resolveActivity(context.packageManager) != null) {
             context.startActivity(intent)
         } else {
-            // Fallback for older Android versions
-            val fallbackIntent = Intent(Intent.ACTION_VIEW)
-            fallbackIntent.data = uri
-            fallbackIntent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(fallbackIntent)
+            Log.e(TAG, "No activity handles APK install")
+            Toast.makeText(context, "Cannot install: no package installer found", Toast.LENGTH_LONG).show()
         }
     }
 
