@@ -703,10 +703,8 @@ class PlayerActivity : ComponentActivity() {
         p.clearMediaItems()
         // Movies/series and replays go through the persistent disk cache; live is uncached.
         val useCache = !isLiveSession || isReplaySession
-        p.setMediaSourceFactory(
-            DefaultMediaSourceFactory(if (useCache) cachedFactory() else httpFactory)
-        )
-        p.setMediaItem(item)
+        val factory = if (useCache) cachedFactory() else httpFactory
+        p.setMediaSource(DefaultMediaSourceFactory(factory).createMediaSource(item))
         p.prepare()
         p.playWhenReady = true
         if (sniffer.isAttached()) sniffer.stop()
