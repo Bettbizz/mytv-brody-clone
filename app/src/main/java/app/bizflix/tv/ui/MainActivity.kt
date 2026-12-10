@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,8 @@ import app.bizflix.tv.ui.browse.Tile
 import app.bizflix.tv.ui.browse.TileKind
 import app.bizflix.tv.ui.browse.toTile
 import app.bizflix.tv.ui.details.DetailsActivity
+import app.bizflix.tv.ui.live.LiveChannelsActivity
+import app.bizflix.tv.ui.live.SportsActivity
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.search.SearchActivity
 import app.bizflix.tv.ui.theme.BX
@@ -64,7 +67,10 @@ class MainActivity : ComponentActivity() {
             openDetails = { title -> openDetails(title) },
             play = { title, season, episode -> playTitle(title, season, episode) },
             playLive = { provider, index, name -> playLive(provider, index, name) },
-            search = { startActivity(Intent(this, SearchActivity::class.java)) }
+            search = { startActivity(Intent(this, SearchActivity::class.java)) },
+            openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
+            openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
+            openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) }
         )
 
         setContent {
@@ -130,6 +136,12 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
     var liveStarted by remember { mutableStateOf(false) }
     val appScope = rememberCoroutineScope()
 
+    // BACK belongs to the app, never to the launcher: inside a section it returns Home, and
+    // at Home it does nothing. The sidebar's Exit item is the only way to close the app.
+    BackHandler {
+        if (section != Section.HOME) section = Section.HOME
+    }
+
     // Any library change (mark watched, add to list) rebuilds the local rows.
     val libVersion = Library.version
     val localRows = remember(libVersion, actions) { buildLocalRows(actions) }
@@ -151,7 +163,8 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
             liveStarted = true
             appScope.launch {
                 liveLoading = true
-                val accumulated = mutableListOf<RowSpec>()
+                val accumulated = mutableListOf(buildLiveHubRow(actions))
+                liveRows = accumulated.toList()
                 val providers = withContext(Dispatchers.IO) {
                     runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
                 }
@@ -163,6 +176,7 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
                     accumulated += row
                     liveRows = accumulated.toList()
                 }
+                liveLoading = false
                 liveLoading = false
             }
         }
@@ -294,4 +308,37 @@ private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
         )
     }
     return RowSpec("live_$provider", provider, tiles, setOf(Section.LIVE))
+}
+
+/** The three Live TV entry points: genre channels, sports board, live sports. */
+private fun buildLiveHubRow(actions: Actions): RowSpec {
+    fun hubTile(key: String, label: String, sub: String, onClick: () -> Unit): Tile {
+        val hero = Hero(
+            key = key,
+            title = label,
+            overview = sub,
+            meta = listOf("Live TV"),
+            badge = "LIVE",
+            onPlay = onClick,
+            onInfo = onClick
+        )
+        return Tile(
+            key = key,
+            kind = TileKind.LANDSCAPE,
+            imageUrl = null,
+            title = label,
+            hero = hero,
+            onClick = onClick
+        )
+    }
+    return RowSpec(
+        id = "live_hub",
+        title = "Live TV",
+        tiles = listOf(
+            hubTile("hub_channels", "Live Channels", "Every channel, sorted by genre", actions.openLiveChannels),
+            hubTile("hub_sports", "Sports Board", "Scores, news and updates", actions.openSportsBoard),
+            hubTile("hub_livesports", "Live Sports", "Live & upcoming matches", actions.openLiveSports)
+        ),
+        sections = setOf(Section.LIVE)
+    )
 }

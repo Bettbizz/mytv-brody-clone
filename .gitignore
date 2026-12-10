@@ -1,18 +1,28 @@
-# Local configuration (contains TMDB_API_KEY)
-local.properties
-
-# Gradle
+# System/Agent Cache Files
+.claude/
+.cache/
+.local/
+AppData/
 .gradle/
-build/
+
+# OS/Editor Files
+.gitconfig
+.bash_history
+.bash_profile
+.bashrc
+.viminfo
+.vscode/
+
+# Specific known junk files from previous runs
+NTUSER.DAT*
+
+# Android/Gradle build output & local secrets
 app/build/
+build/
+.gradle/
+local.properties
 gradle-8.5-bin/
 gradle-8.5-bin.zip
-
-# IDE
-.idea/
-*.iml
+*.keystore
+*.jks
 .DS_Store
-
-# Build artifacts
-*.apk
-*.aab

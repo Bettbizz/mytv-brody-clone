@@ -22,6 +22,8 @@ object SourceRegistry {
 
     /** Sources that return an embed page which must be sniffed in a WebView. */
     val embedSources: List<Source> = listOf(
+        // Brody's own API: the freshest set of players, usually the first page that works.
+        MovixSource(),
         EmbedSource("VidFast", "https://vidfast.pro/movie/{id}", "https://vidfast.pro/tv/{id}/{s}/{e}"),
         EmbedSource("Mapple", "https://mapple.uk/watch/movie/{id}", "https://mapple.uk/watch/tv/{id}/{s}-{e}"),
         EmbedSource("VidNest", "https://vidnest.fun/movie/{id}", "https://vidnest.fun/tv/{id}/{s}/{e}"),

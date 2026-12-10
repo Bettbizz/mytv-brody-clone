@@ -124,7 +124,7 @@ class PlayerActivity : ComponentActivity() {
     private val TAG = "BizflixPlayer"
 
     private enum class Phase { RESOLVING, PLAYING, ERROR }
-    private enum class Panel { QUALITY, AUDIO_SUBS }
+    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES }
 
     private class TrackOpt(val label: String, val group: TrackGroup, val index: Int, val selected: Boolean)
 
@@ -197,6 +197,8 @@ class PlayerActivity : ComponentActivity() {
         overview = intent.getStringExtra("overview")
         year = intent.getIntExtra("year", 0)
         vote = intent.getDoubleExtra("vote", 0.0)
+        @Suppress("UNCHECKED_CAST")
+        episodeList = intent.getSerializableExtra("episodeList") as? List<TmdbApi.Episode>
         Library.init(this)
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
@@ -616,6 +618,20 @@ class PlayerActivity : ComponentActivity() {
         start()
     }
 
+    /** Move to the next episode (next in the list, else S+1E1). */
+    private fun nextEpisode() {
+        if (!isSeries) return
+        val list = episodeList
+        val next = list?.firstOrNull { it.number > episode }
+        if (next != null) {
+            chooseEpisode(next)
+        } else {
+            season += 1
+            episode = 1
+            start()
+        }
+    }
+
     // ------------------------------------------------------------------ keys
 
     /** Closing the player returns to the app, even when nothing is beneath it. */
@@ -881,7 +897,10 @@ class PlayerActivity : ComponentActivity() {
                         CtrlButton(Ic.Back10, "-10s") { seekBy(-10_000) }
                         CtrlButton(Ic.Fwd10, "+10s") { seekBy(10_000) }
                     }
-                    if (isSeries) CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
+                    if (isSeries) {
+                        CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
+                        CtrlButton(Ic.Episodes, "Episodes") { panel.value = Panel.EPISODES }
+                    }
                     Spacer(Modifier.weight(1f))
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
                     CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
@@ -936,6 +955,51 @@ class PlayerActivity : ComponentActivity() {
                     .padding(horizontal = 28.dp, vertical = 40.dp)
             ) {
                 when (kind) {
+                    Panel.EPISODES -> {
+                        val eps = episodeList ?: emptyList()
+                        Text("Episodes", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        if (eps.isEmpty()) {
+                            Text("No episode list for this series.", color = BX.Muted, fontSize = 14.sp)
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(eps) { ep ->
+                                    val selected = ep.number == episode
+                                    val mod = if (ep === eps.first()) Modifier.focusRequester(first) else Modifier
+                                    var focused by remember { mutableStateOf(false) }
+                                    Column(
+                                        mod
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .background(if (selected) BX.PanelHi else Color.Transparent, RoundedCornerShape(8.dp))
+                                            .border(1.dp, if (selected) BX.Red else Color.Transparent, RoundedCornerShape(8.dp))
+                                            .onFocusChanged { focused = it.isFocused }
+                                            .clickable { chooseEpisode(ep); panel.value = null }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            "${ep.number}. ${ep.name}",
+                                            color = BX.Ink,
+                                            fontSize = 16.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!ep.overview.isNullOrBlank()) {
+                                            Text(
+                                                ep.overview,
+                                                color = BX.Muted,
+                                                fontSize = 13.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Panel.QUALITY -> {
                         Text("Quality", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(16.dp))

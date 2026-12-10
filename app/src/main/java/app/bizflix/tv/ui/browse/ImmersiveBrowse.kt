@@ -40,13 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,7 +70,6 @@ import kotlinx.coroutines.launch
  * rows underneath, and a left icon rail that switches between Home / Movies / Series /
  * Live TV / My List.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ImmersiveBrowseScreen(
     section: Section,
@@ -419,7 +416,6 @@ private fun BillboardBody(hero: Hero, compact: Boolean) {
 
 // ---------------------------------------------------------------------------- rows
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun BrowseRow(
     row: RowSpec,
@@ -441,7 +437,7 @@ private fun BrowseRow(
             modifier = Modifier.padding(start = edge)
         )
         LazyRow(
-            modifier = Modifier.height(if (compact) 208.dp else 234.dp).focusRestorer(),
+            modifier = Modifier.height(if (compact) 208.dp else 234.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge),
             verticalAlignment = Alignment.CenterVertically

@@ -2,7 +2,9 @@ package app.bizflix.tv.sniff
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -18,6 +20,7 @@ import app.bizflix.tv.sources.StreamUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -34,6 +37,7 @@ class SnifferWebView(private val context: Context) {
     private var onFoundCallback: ((StreamUrl) -> Unit)? = null
     private val scope = CoroutineScope(Dispatchers.IO)
     private val seen = ConcurrentHashMap.newKeySet<String>()
+    private var landingHost: String? = null
 
     fun onFound(callback: (StreamUrl) -> Unit) {
         onFoundCallback = callback
@@ -52,7 +56,10 @@ class SnifferWebView(private val context: Context) {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            visibility = View.INVISIBLE
+            // Transparent rather than INVISIBLE: Chromium only feeds dispatched touch events
+            // into a page that is actually drawn, and the player pages need a tap to start.
+            alpha = 0f
+            visibility = View.VISIBLE
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -64,7 +71,6 @@ class SnifferWebView(private val context: Context) {
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = USER_AGENT
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -85,7 +91,42 @@ class SnifferWebView(private val context: Context) {
         val headers = HashMap<String, String>()
         wrapReferrer?.let { headers["Referer"] = it }
         headers["User-Agent"] = USER_AGENT
+        landingHost = runCatching { java.net.URI(url).host }.getOrNull()
         wv.loadUrl(url, headers)
+    }
+
+    /**
+     * Player pages only start after a tap, and the button usually lives in a cross-origin
+     * iframe where injected JavaScript cannot reach. The injected script measures the biggest
+     * video/iframe on the page and reports its centre; a touch dispatched at that point goes
+     * through Chromium's input pipeline and lands inside the frame. Tapping blindly at the
+     * middle of the page hits ad overlays instead and navigates away, so the target matters.
+     */
+    private fun tap(x: Float, y: Float) {
+        val wv = webView ?: return
+        if (x <= 0f || y <= 0f || x >= wv.width || y >= wv.height) return
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
+        runCatching {
+            wv.dispatchTouchEvent(down)
+            wv.dispatchTouchEvent(up)
+        }
+        down.recycle()
+        up.recycle()
+    }
+
+    private fun tapRatio(fx: Float, fy: Float) {
+        val wv = webView ?: return
+        wv.post {
+            tap(wv.width * fx.coerceIn(0.02f, 0.98f), wv.height * fy.coerceIn(0.02f, 0.98f))
+        }
+    }
+
+    private fun killAds(url: String): Boolean {
+        val lower = url.lowercase()
+        if (lower.startsWith("https://static.cloudflareinsights.com")) return true
+        return AD_HOSTS.any { lower.contains(it) }
     }
 
     fun stop() {
@@ -140,11 +181,10 @@ class SnifferWebView(private val context: Context) {
             view: WebView?,
             request: WebResourceRequest?
         ): WebResourceResponse? {
-            val url = request?.url?.toString()
-            if (url != null) {
-                Log.d(TAG, "req: $url")
-                if (url.contains(".m3u8", true) || url.contains(".mp4", true)) report(url, "network")
-            }
+            val url = request?.url?.toString() ?: return null
+            if (killAds(url)) return emptyAdResponse()
+            Log.d(TAG, "req: $url")
+            if (url.contains(".m3u8", true) || url.contains(".mp4", true)) report(url, "network")
             return null
         }
 
@@ -154,9 +194,33 @@ class SnifferWebView(private val context: Context) {
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            return false
+            // Ad overlays try to send the whole WebView to casino/landing pages, which ends the
+            // sniff. Only top-level jumps to another site are blocked; frames are untouched.
+            if (!request.isForMainFrame) return false
+            val target = request.url ?: return true
+            if (target.scheme != "http" && target.scheme != "https") return true
+            val landing = landingHost ?: return false
+            val host = target.host ?: return true
+            if (sameSite(landing, host)) return false
+            val path = target.toString().lowercase()
+            val playerLike = path.contains("/embed") || path.contains("/e/") ||
+                path.contains("/watch") || path.contains("/movie") || path.contains("/tv/")
+            if (playerLike && !path.contains("casino") && !path.contains("bet")) return false
+            Log.d(TAG, "blocked top-level jump: $path")
+            return true
+        }
+
+        private fun sameSite(a: String, b: String): Boolean {
+            val x = a.lowercase().removePrefix("www.").split('.')
+            val y = b.lowercase().removePrefix("www.").split('.')
+            val tailA = x.takeLast(2).joinToString(".")
+            val tailB = y.takeLast(2).joinToString(".")
+            return tailA == tailB
         }
     }
+
+    private fun emptyAdResponse(): WebResourceResponse =
+        WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun injectSnifferJS(view: WebView) {
         val js = """
@@ -172,6 +236,33 @@ class SnifferWebView(private val context: Context) {
                     try {
                         var re = /https?:\/\/[^"'\s\\<>]+?\.(m3u8|mp4)[^"'\s\\<>]*/gi;
                         var m; while ((m = re.exec(text)) !== null) send(m[0], how);
+                    } catch (e) {}
+                }
+
+                // Tap the biggest video surface on the page. The play button usually lives
+                // inside that frame, and a touch at its centre reaches cross-origin frames.
+                function pressTarget() {
+                    try {
+                        var v = document.querySelector('video');
+                        if (v && !v.paused && v.currentTime > 0.5) return;
+                        var best = null, bestArea = 0;
+                        var items = document.querySelectorAll('video, iframe');
+                        for (var i = 0; i < items.length; i++) {
+                            var el = items[i], r = el.getBoundingClientRect();
+                            if (r.width < 240 || r.height < 130) continue;
+                            var st = window.getComputedStyle(el);
+                            if (st.visibility === 'hidden' || st.display === 'none') continue;
+                            if (parseFloat(st.opacity || '1') < 0.05) continue;
+                            var area = r.width * r.height;
+                            if (area > bestArea) { bestArea = area; best = r; }
+                        }
+                        if (!best) return;
+                        var w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+                        var fx = (best.left + best.width / 2) / w;
+                        var fy = (best.top + best.height / 2) / h;
+                        if (fx > 0.01 && fx < 0.99 && fy > 0.01 && fy < 0.99) {
+                            window.Sniffer.onPoint(fx, fy);
+                        }
                     } catch (e) {}
                 }
 
@@ -256,7 +347,7 @@ class SnifferWebView(private val context: Context) {
                         document.querySelectorAll(sel).forEach(function(el) {
                             if (el.offsetParent === null) return;
                             var label = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.className || '')).toLowerCase();
-                            if (/subtitle|download|share|report|settings|quality/.test(label)) return;
+                            if (/subtitle|download|share|report|settings|quality|casino|bet|ad/.test(label)) return;
                             try { el.click(); } catch (e) {}
                         });
                     } catch (e) {}
@@ -280,6 +371,9 @@ class SnifferWebView(private val context: Context) {
                 setTimeout(autoClick, 1500);
                 setTimeout(autoClick, 4000);
                 setTimeout(autoClick, 8000);
+                [1200, 2800, 4500, 6500, 9000, 12000, 16000, 20000, 24000].forEach(function(t) {
+                    setTimeout(pressTarget, t);
+                });
             })();
         """.trimIndent()
         view.evaluateJavascript(js, null)
@@ -290,10 +384,29 @@ class SnifferWebView(private val context: Context) {
         fun onFound(url: String, source: String) {
             scope.launch { report(url, source) }
         }
+
+        @JavascriptInterface
+        fun onPoint(fx: Float, fy: Float) {
+            tapRatio(fx, fy)
+        }
     }
 
     companion object {
         private const val TAG = "MyTVSniff"
+
+        /** Ad and analytics hosts that only delay playback on these player pages. */
+        private val AD_HOSTS = listOf(
+            "imasdk.googleapis.com",
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "heroagigo.com",
+            "popads.net",
+            "onclickads.net",
+            "googletagmanager.com",
+            "histats.com"
+        )
+
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

@@ -174,7 +174,7 @@ class TmdbApi {
     data class SeasonInfo(val number: Int, val episodeCount: Int, val name: String)
     data class Episode(
         val number: Int, val name: String, val overview: String?, val stillPath: String?, val runtime: Int?
-    )
+    ) : java.io.Serializable
 
     @Suppress("UNCHECKED_CAST")
     fun extra(id: Int, isTv: Boolean): Extra? = try {

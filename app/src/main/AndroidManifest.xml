@@ -58,5 +58,17 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.live.LiveChannelsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.live.SportsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
     </application>
 </manifest>
