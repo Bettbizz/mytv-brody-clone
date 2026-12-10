@@ -214,11 +214,11 @@ object SportsApi {
                         awayScore = if (state != "SCHEDULED") tr2 else null,
                         state = state,
                         clock = clock,
-                        startTime = livescoreDateToIso(ev["Esd"] as? String),
+                        startTime = livescoreDateToIso(ev["Esd"]),
                         link = null,
-                        homeLogo = t1?.get("Img") as? String,
-                        awayLogo = t2?.get("Img") as? String,
-                        leagueLogo = stage["badgeUrl"] as? String
+                        homeLogo = (t1?.get("Img") as? String)?.takeIf { it.startsWith("http") },
+                        awayLogo = (t2?.get("Img") as? String)?.takeIf { it.startsWith("http") },
+                        leagueLogo = (stage["badgeUrl"] as? String)?.takeIf { it.startsWith("http") }
                     )
                 } catch (_: Exception) {
                     // skip malformed event
@@ -259,12 +259,17 @@ object SportsApi {
         }
     }
 
-    /** Livescore "Esd" (yyyyMMddHHmmss, UTC) to an ISO-8601 instant string. */
-    private fun livescoreDateToIso(esd: String?): String? {
-        if (esd.isNullOrBlank() || esd.length < 14) return null
+    /** Livescore "Esd" (yyyyMMddHHmmss, UTC — comes as a number or string) to ISO-8601. */
+    private fun livescoreDateToIso(esd: Any?): String? {
+        val raw = when (esd) {
+            is Number -> esd.toLong().toString()
+            is String -> esd
+            else -> null
+        } ?: return null
+        if (raw.length < 14) return null
         return try {
             val fmt = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-            fmt.parse(esd.substring(0, 14))?.toInstant()?.toString()
+            fmt.parse(raw.substring(0, 14))?.toInstant()?.toString()
         } catch (e: Exception) {
             null
         }
