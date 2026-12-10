@@ -100,6 +100,53 @@ object Library {
         get() = readList("my_list")
         set(v) = writeList("my_list", v)
 
+    // ------------------------------------------------------------------ live channels
+
+    /** A live channel as stored for favourites / last watched (provider + index into its playlist). */
+    data class ChannelFav(
+        val provider: String,
+        val index: Int,
+        val name: String,
+        val logo: String? = null,
+        val group: String? = null,
+        val ts: Long = 0L
+    )
+
+    private fun readChannelList(key: String): MutableList<ChannelFav> {
+        val json = prefs.getString(key, null) ?: return mutableListOf()
+        return runCatching {
+            gson.fromJson<MutableList<ChannelFav>>(json, object : TypeToken<MutableList<ChannelFav>>() {}.type)
+        }.getOrNull() ?: mutableListOf()
+    }
+
+    private fun writeChannelList(key: String, list: List<ChannelFav>) {
+        prefs.edit().putString(key, gson.toJson(list)).apply()
+        version++
+    }
+
+    /** Favourite channels (local for now; sync later). */
+    var favouriteChannels: MutableList<ChannelFav>
+        get() = readChannelList("fav_channels")
+        set(v) = writeChannelList("fav_channels", v)
+
+    fun isFavChannel(provider: String, index: Int): Boolean =
+        favouriteChannels.any { it.provider == provider && it.index == index }
+
+    fun toggleFavChannel(provider: String, index: Int, name: String, logo: String?, group: String?) {
+        val list = favouriteChannels.toMutableList()
+        if (list.any { it.provider == provider && it.index == index }) {
+            list.removeAll { it.provider == provider && it.index == index }
+        } else {
+            list.add(0, ChannelFav(provider, index, name, logo, group, System.currentTimeMillis()))
+        }
+        favouriteChannels = list
+    }
+
+    /** Last-watched live channel (provider + index), so the hub resumes it by default. */
+    var lastWatchedChannel: String?
+        get() = prefs.getString("last_watched_channel", null)
+        set(v) { prefs.edit().putString("last_watched_channel", v).apply(); version++ }
+
     /** Recently added to My List (for the "New" row). */
     var recentlyAdded: MutableList<Saved>
         get() = readList("recently_added")

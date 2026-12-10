@@ -217,6 +217,7 @@ fun ImmersiveBrowseScreen(
             rail = rail,
             onSection = onSection,
             onSearch = actions.search,
+            onLiveHub = actions.openLiveHub,
             onExit = onExit
         )
     }
@@ -244,6 +245,7 @@ private fun Sidebar(
     rail: Dp,
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
+    onLiveHub: () -> Unit,
     onExit: () -> Unit
 ) {
     Column(
@@ -267,7 +269,7 @@ private fun Sidebar(
         NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
         NavItem(Ic.Series, "Series", selected = section == Section.SERIES, compact = compact) { onSection(Section.SERIES) }
         NavItem(Ic.Movies, "Movies", selected = section == Section.MOVIES, compact = compact) { onSection(Section.MOVIES) }
-        NavItem(Ic.Live, "Live TV", selected = section == Section.LIVE, compact = compact) { onSection(Section.LIVE) }
+        NavItem(Ic.Live, "Live TV", selected = false, compact = compact, onClick = onLiveHub)
         NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
 
         Spacer(Modifier.weight(1f))

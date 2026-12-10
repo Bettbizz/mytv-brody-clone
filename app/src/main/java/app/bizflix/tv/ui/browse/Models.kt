@@ -52,6 +52,7 @@ class Actions(
     val play: (title: Title, season: Int, episode: Int) -> Unit,
     val playLive: (provider: String, index: Int, name: String) -> Unit,
     val search: () -> Unit = {},
+    val openLiveHub: () -> Unit = {},
     val openLiveChannels: () -> Unit = {},
     val openSportsBoard: () -> Unit = {},
     val openLiveSports: () -> Unit = {}

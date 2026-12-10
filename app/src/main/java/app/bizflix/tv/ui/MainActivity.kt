@@ -36,6 +36,7 @@ import app.bizflix.tv.ui.browse.TileKind
 import app.bizflix.tv.ui.browse.toTile
 import app.bizflix.tv.ui.details.DetailsActivity
 import app.bizflix.tv.ui.live.LiveChannelsActivity
+import app.bizflix.tv.ui.live.LiveTvHubActivity
 import app.bizflix.tv.ui.live.SportsActivity
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.search.SearchActivity
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
             play = { title, season, episode -> playTitle(title, season, episode) },
             playLive = { provider, index, name -> playLive(provider, index, name) },
             search = { startActivity(Intent(this, SearchActivity::class.java)) },
+            openLiveHub = { startActivity(Intent(this, LiveTvHubActivity::class.java)) },
             openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
             openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
             openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) }

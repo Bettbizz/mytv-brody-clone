@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,6 +103,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -125,7 +127,8 @@ class PlayerActivity : ComponentActivity() {
     private val TAG = "BizflixPlayer"
 
     private enum class Phase { RESOLVING, PLAYING, ERROR }
-    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES }
+    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH }
+    private enum class LiveTab { CHANNELS, LIVE_SPORTS, FAVOURITES }
 
     private class TrackOpt(val label: String, val group: TrackGroup, val index: Int, val selected: Boolean)
 
@@ -160,6 +163,11 @@ class PlayerActivity : ComponentActivity() {
     private val audioTracks = mutableStateOf<List<TrackOpt>>(emptyList())
     private val textTracks = mutableStateOf<List<TrackOpt>>(emptyList())
     private val subsOn = mutableStateOf(false)
+
+    // ---- live switcher (channels / live sports / favourites)
+    private val liveChannels = mutableStateOf<List<Triple<String, Int, app.bizflix.tv.sources.LiveTvRepository.LiveChannel>>>(emptyList())
+    private val liveMatches = mutableStateOf<List<app.bizflix.tv.sources.SportsApi.Match>>(emptyList())
+    private val liveTab = mutableStateOf(LiveTab.CHANNELS)
 
     // ---- request
     private var tmdbId = -1
@@ -275,6 +283,7 @@ class PlayerActivity : ComponentActivity() {
                 overlay.value = true
                 interaction.value = System.currentTimeMillis()
                 if (tmdbId > 0) Library.markWatched(buildTitle(), season, episode)
+                if (isLiveSession) loadLiveSwitcherData()
             } else {
                 if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
                 phase.value = Phase.ERROR
@@ -628,6 +637,75 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------------------ live switcher
+
+    /** True when this player session is a live channel (queryOverride set, tmdb_id=-1). */
+    private val isLiveSession: Boolean
+        get() = tmdbId == -1 && !queryOverride.isNullOrBlank()
+
+    private fun loadLiveSwitcherData() {
+        if (liveChannels.value.isNotEmpty() && liveMatches.value.isNotEmpty()) return
+        lifecycleScope.launch {
+            val channels = withContext(Dispatchers.IO) {
+                LiveTvRepository.ensureInit(this@PlayerActivity)
+                val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
+                providers.flatMap { p ->
+                    runCatching { LiveTvRepository.getChannels(p) }
+                        .getOrDefault(emptyList())
+                        .mapIndexed { idx, ch -> Triple(p, idx, ch) }
+                }
+            }
+            liveChannels.value = channels
+            val matches = withContext(Dispatchers.IO) {
+                runCatching { SportsApi.fetchMatches() }.getOrDefault(emptyList())
+            }
+            liveMatches.value = matches
+        }
+    }
+
+    /** Zap to channel [provider]:[index] without leaving the player. */
+    private fun zapTo(provider: String, index: Int, channelName: String) {
+        name = channelName
+        episodeText.value = ""
+        queryOverride = "$provider:$index"
+        Library.lastWatchedChannel = queryOverride
+        overlay.value = true
+        panel.value = null
+        start()
+    }
+
+    private fun zapDelta(delta: Int) {
+        val channels = liveChannels.value
+        if (channels.isEmpty()) return
+        val current = queryOverride
+        val currentPos = current?.let { key ->
+            val p = key.substringBefore(':'); val i = key.substringAfter(':').toIntOrNull()
+            channels.indexOfFirst { it.first == p && it.second == i }
+        } ?: -1
+        val next = if (currentPos >= 0) {
+            (currentPos + delta + channels.size) % channels.size
+        } else {
+            0
+        }
+        val (p, i, ch) = channels[next]
+        zapTo(p, i, ch.name)
+    }
+
+    /** Play a live-sports match: find a sports channel that carries it, else open the list. */
+    private fun playLiveMatch(m: app.bizflix.tv.sources.SportsApi.Match) {
+        val channels = liveChannels.value
+        val sports = channels.firstOrNull { (_, _, ch) ->
+            ch.group?.let { it.contains("Sport", true) || it.contains("ESPN", true) || it.contains("Sky", true) } == true
+        }
+        if (sports != null) {
+            zapTo(sports.first, sports.second, sports.third.name)
+        } else {
+            overlay.value = true
+            panel.value = null
+            startActivity(Intent(this, app.bizflix.tv.ui.live.SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS"))
+        }
+    }
+
     // ------------------------------------------------------------------ keys
 
     /** Closing the player returns to the app, even when nothing is beneath it. */
@@ -681,9 +759,22 @@ class PlayerActivity : ComponentActivity() {
                 if (down) { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
                 true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) { seekBy(-10_000); overlay.value = true }; true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (down) {
+                    if (isLiveSession) { loadLiveSwitcherData(); panel.value = Panel.LIVE_SWITCH }
+                    else { seekBy(-10_000); overlay.value = true }
+                }
+                true
+            }
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) { seekBy(10_000); overlay.value = true }; true }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) overlay.value = true; true }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (down) { if (isLiveSession) zapDelta(-1) else overlay.value = true }; true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (down) { if (isLiveSession) zapDelta(1) else overlay.value = true }; true
+            }
+            KeyEvent.KEYCODE_CHANNEL_UP -> { if (down && isLiveSession) zapDelta(1); true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down && isLiveSession) zapDelta(-1); true }
             else -> false
         }
         return handled || super.dispatchKeyEvent(event)
@@ -899,6 +990,9 @@ class PlayerActivity : ComponentActivity() {
                     }
                     Spacer(Modifier.weight(1f))
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
+                    if (isLiveSession) {
+                        CtrlButton(Ic.Next, "Channels") { panel.value = Panel.LIVE_SWITCH }
+                    }
                     CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
                     CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }
                 }
@@ -1042,6 +1136,75 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     }
+                    Panel.LIVE_SWITCH -> {
+                        loadLiveSwitcherData()
+                        val channels = liveChannels.value
+                        val matches = liveMatches.value
+                        val favourites = Library.favouriteChannels
+                        Text("Switch", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        // tabs
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LiveTabChip("Channels", liveTab.value == LiveTab.CHANNELS, Modifier.focusRequester(first)) { liveTab.value = LiveTab.CHANNELS }
+                            LiveTabChip("Live sports", liveTab.value == LiveTab.LIVE_SPORTS) { liveTab.value = LiveTab.LIVE_SPORTS }
+                            LiveTabChip("Favourites", liveTab.value == LiveTab.FAVOURITES) { liveTab.value = LiveTab.FAVOURITES }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        when (liveTab.value) {
+                            LiveTab.CHANNELS -> {
+                                if (channels.isEmpty()) {
+                                    Text("Loading channels…", color = BX.Muted, fontSize = 14.sp)
+                                } else {
+                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        items(channels) { (p, i, ch) ->
+                                            val selected = queryOverride == "$p:$i"
+                                            LiveRow(
+                                                number = "${i + 1}",
+                                                name = ch.name,
+                                                sub = ch.group ?: "",
+                                                selected = selected,
+                                                onClick = { zapTo(p, i, ch.name) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            LiveTab.LIVE_SPORTS -> {
+                                if (matches.isEmpty()) {
+                                    Text("No live/upcoming matches right now.", color = BX.Muted, fontSize = 14.sp)
+                                } else {
+                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        items(matches) { m ->
+                                            LiveRow(
+                                                number = if (m.isLive) "●" else "",
+                                                name = "${m.home} vs ${m.away}",
+                                                sub = "${m.league} • ${m.state}",
+                                                selected = false,
+                                                onClick = { playLiveMatch(m) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            LiveTab.FAVOURITES -> {
+                                if (favourites.isEmpty()) {
+                                    Text("No favourites yet. Star a channel on the Live TV page.", color = BX.Muted, fontSize = 14.sp)
+                                } else {
+                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        items(favourites) { f ->
+                                            LiveRow(
+                                                number = "★",
+                                                name = f.name,
+                                                sub = f.group ?: "",
+                                                selected = queryOverride == "${f.provider}:${f.index}",
+                                                onClick = { zapTo(f.provider, f.index, f.name) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1073,6 +1236,54 @@ class PlayerActivity : ComponentActivity() {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+
+    @Composable
+    private fun LiveTabChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Box(
+            modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (selected || focused) Color.White else Color(0xFF1F1F1F), RoundedCornerShape(16.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(
+                label,
+                color = if (selected || focused) Color.Black else BX.Ink2,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+
+    @Composable
+    private fun LiveRow(number: String, name: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .background(if (selected) BX.PanelHi else if (focused) Color(0xFF2B2B2B) else Color.Transparent, RoundedCornerShape(8.dp))
+                .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                number,
+                color = if (number == "●" || number == "★") BX.Red else BX.Muted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.width(28.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text(name, color = BX.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, color = BX.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 
