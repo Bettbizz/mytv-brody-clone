@@ -163,6 +163,11 @@ private fun SearchScreen(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                "1234567890".forEach { ch ->
+                    Key(label = ch.toString()) { query += ch }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Key("SPACE", width = 186.dp) { query += " " }
                 Key("DEL", width = 90.dp) { query = query.dropLast(1) }
                 Key("CLEAR", width = 100.dp) { query = "" }
