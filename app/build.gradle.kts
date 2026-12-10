@@ -13,19 +13,25 @@ val releaseStoreFile: File? = try {
     val alias = System.getenv("KEYSTORE_ALIAS")
     val storePass = System.getenv("KEYSTORE_STOREPASS")
     val keyPass = System.getenv("KEYSTORE_KEYPASS")
-    if (b64 == null || alias == null || storePass == null || keyPass == null) null else {
+    if (b64 == null || alias == null || storePass == null || keyPass == null) {
+        println("Release keystore secrets not found, using debug signing")
+        null
+    } else {
         val file = File(rootProject.buildDir, "bizflix-release.keystore")
         file.writeBytes(Base64.getDecoder().decode(b64))
         // Store props for signingConfig
         project.ext.set("releaseKeyAlias", alias)
         project.ext.set("releaseStorePass", storePass)
         project.ext.set("releaseKeyPass", keyPass)
+        println("Release keystore configured successfully")
         file
     }
 } catch (e: Exception) {
-    println("Release keystore not configured: ${e.message}")
+    println("Release keystore setup failed: ${e.message}")
     null
 }
+
+val hasReleaseKeystore = releaseStoreFile != null
 
 android {
     namespace = "app.bizflix.tv"
@@ -54,7 +60,7 @@ android {
 
     signingConfigs {
         create("release") {
-            if (releaseStoreFile != null) {
+            if (hasReleaseKeystore) {
                 storeFile = releaseStoreFile
                 storePassword = project.ext.get("releaseStorePass") as String
                 keyAlias = project.ext.get("releaseKeyAlias") as String
@@ -66,11 +72,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKeystore) signingConfig = signingConfigs.getByName("release")
         }
         debug {
             // Also sign debug with release key so updates work seamlessly
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKeystore) signingConfig = signingConfigs.getByName("release")
         }
     }
 
