@@ -35,6 +35,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -157,13 +160,13 @@ class LiveTvHubActivity : ComponentActivity() {
                     player = player,
                     onToggleMute = { toggleMute() },
                     onFullScreen = { openFullScreenSeamless() },
+                    onSearchOpenChange = { setPreviewSearchMode(it) },
                     onSelectCategory = { category.value = it },
                     onSelectChannel = { provider, index, name -> selectChannel(provider, index, name) },
                     onToggleFav = { provider, index, name, logo, group ->
                         Library.toggleFavChannel(provider, index, name, logo, group)
                         favsVersion.value = Library.version
                     },
-                    isFav = { provider, index -> Library.isFavChannel(provider, index) },
                     favourites = Library.favouriteChannels,
                     recent = Library.recentChannels,
                     onPickFav = { f -> selectChannel(f.provider, f.index, f.name) },
@@ -378,6 +381,20 @@ class LiveTvHubActivity : ComponentActivity() {
         player?.volume = if (muted.value) 0f else 1f
     }
 
+    /**
+     * The channel keyboard is up: stop decoding the live preview so D-pad input and Compose stay
+     * responsive on low-powered TVs. Resume the moment the keyboard closes.
+     */
+    private fun setPreviewSearchMode(searching: Boolean) {
+        val p = player ?: return
+        if (searching) {
+            p.pause()
+        } else {
+            p.playWhenReady = true
+            p.volume = if (muted.value) 0f else 1f
+        }
+    }
+
     private fun openFullScreenSeamless() {
         val provider = currentProvider.value ?: return
         val index = currentIndex.value
@@ -453,10 +470,10 @@ private fun LiveCinemaScreen(
     player: ExoPlayer?,
     onToggleMute: () -> Unit,
     onFullScreen: () -> Unit,
+    onSearchOpenChange: (Boolean) -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectChannel: (String, Int, String) -> Unit,
     onToggleFav: (String, Int, String, String?, String?) -> Unit,
-    isFav: (String, Int) -> Boolean,
     favourites: List<Library.ChannelFav>,
     recent: List<Library.ChannelFav>,
     onPickFav: (Library.ChannelFav) -> Unit,
@@ -470,24 +487,38 @@ private fun LiveCinemaScreen(
     var show247 by remember { mutableStateOf(false) }
     var filter247 by remember { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
-    val visibleChannels = remember(allChannels, category, query, filter247) {
-        if (query.isNotBlank()) {
-            val q = query.trim()
-            allChannels.filter { it.third.name.contains(q, ignoreCase = true) }
-                .sortedBy { it.third.name.lowercase() }
-        } else if (filter247 != null) {
-            allChannels.filter { matches247(filter247!!, it.third) }
-        } else {
-            sortForCategory(
-                if (category == "All") allChannels
-                else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
-                category
-            )
+    val favouriteKeys = remember(favourites) {
+        favourites.mapTo(HashSet()) { "${it.provider}:${it.index}" }
+    }
+    // Filter/sort off the main thread. The full list is several thousand channels, and doing
+    // this inside composition dropped whole seconds of frames on the TV while typing.
+    var visibleChannels by remember { mutableStateOf(allChannels) }
+    LaunchedEffect(allChannels, category, query, filter247) {
+        val q = query.trim()
+        val cat = category
+        val f = filter247
+        if (q.isNotBlank()) delay(80)
+        val result = withContext(Dispatchers.Default) {
+            when {
+                q.isNotBlank() -> allChannels
+                    .filter { it.third.name.contains(q, ignoreCase = true) }
+                    .sortedBy { it.third.name.lowercase() }
+                    .take(300)
+                f != null -> allChannels.filter { matches247(f, it.third) }
+                else -> sortForCategory(
+                    if (cat == "All") allChannels
+                    else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(cat, true) },
+                    cat
+                )
+            }
         }
+        visibleChannels = result
     }
     val searching = query.isNotBlank()
-    // Focus the search keyboard once it has been composed.
+    // Focus the search keyboard once it has been composed; also pause the live preview while
+    // it is up so the TV isn't decoding video and handling D-pad input at the same time.
     LaunchedEffect(searchOpen) {
+        onSearchOpenChange(searchOpen)
         if (searchOpen) {
             delay(80)
             runCatching { searchFocus.requestFocus() }
@@ -496,7 +527,25 @@ private fun LiveCinemaScreen(
     BackHandler(enabled = searchOpen) { searchOpen = false; query = "" }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
-        Column(
+        if (searchOpen) {
+            ChannelSearchOverlay(
+                query = query,
+                results = visibleChannels,
+                favouriteKeys = favouriteKeys,
+                recent = recent,
+                onKey = { query += it },
+                onDel = { query = query.dropLast(1) },
+                onClear = { query = "" },
+                onToggleFav = onToggleFav,
+                onSelect = { provider, index, name ->
+                    searchOpen = false
+                    query = ""
+                    onSelectChannel(provider, index, name)
+                },
+                onClose = { searchOpen = false; query = "" },
+                firstKey = searchFocus
+            )
+        } else Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 64.dp, bottom = 40.dp)
         ) {
             // ---------- preview (50%) + sports (25%) + news (25%) ----------
@@ -571,16 +620,6 @@ private fun LiveCinemaScreen(
                 }
             }
 
-            if (searchOpen) {
-                ChannelKeyboard(
-                    query = query,
-                    firstKey = searchFocus,
-                    onKey = { query += it },
-                    onDel = { query = query.dropLast(1) },
-                    onClear = { query = "" }
-                )
-            }
-
             if (!searching && filter247 == null && favourites.isNotEmpty()) {
                 SectionTitle("Favourites")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -594,7 +633,7 @@ private fun LiveCinemaScreen(
                 SectionTitle("Recently played")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
-                        ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), isFav(f.provider, f.index),
+                        ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), "${f.provider}:${f.index}" in favouriteKeys,
                             onSelect = { onPickFav(f) }, onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) })
                     }
                 }
@@ -616,7 +655,7 @@ private fun LiveCinemaScreen(
             }
             LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(visibleChannels, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
-                    ChannelTile(provider, index, ch, isFav(provider, index),
+                    ChannelTile(provider, index, ch, "${provider}:${index}" in favouriteKeys,
                         onSelect = { onSelectChannel(provider, index, ch.name) },
                         onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) })
                 }
@@ -676,53 +715,192 @@ private fun ChannelSearchBar(query: String, open: Boolean, onClick: () -> Unit) 
 
 @Composable
 private fun ChannelKeyboard(
-    query: String,
     firstKey: FocusRequester,
     onKey: (String) -> Unit,
     onDel: () -> Unit,
     onClear: () -> Unit
 ) {
     val layout = listOf("ABCDEFG", "HIJKLMN", "OPQRSTU", "VWXYZ")
-    Column(Modifier.padding(start = 20.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            if (query.isBlank()) "Type to filter channels" else "Filtering: $query",
-            color = Color(0xFFB3B3B3), fontSize = 13.sp
-        )
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         layout.forEachIndexed { rowIndex, letters ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 letters.forEach { ch ->
                     ChannelKey(
                         label = ch.toString(),
+                        width = 62.dp,
                         modifier = if (rowIndex == 0 && ch == 'A') Modifier.focusRequester(firstKey) else Modifier
                     ) { onKey(ch.toString()) }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            "1234567890".forEach { ch -> ChannelKey(label = ch.toString(), width = 46.dp) { onKey(ch.toString()) } }
+            "1234567890".forEach { ch -> ChannelKey(label = ch.toString(), width = 41.dp) { onKey(ch.toString()) } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChannelKey("SPACE", width = 220.dp) { onKey(" ") }
-            ChannelKey("DEL", width = 90.dp, onPress = onDel)
-            ChannelKey("CLEAR", width = 96.dp, onPress = onClear)
+            ChannelKey("SPACE", width = 250.dp) { onKey(" ") }
+            ChannelKey("DEL", width = 100.dp, onPress = onDel)
+            ChannelKey("CLEAR", width = 108.dp, onPress = onClear)
         }
     }
 }
 
 @Composable
-private fun ChannelKey(label: String, width: Dp = 52.dp, modifier: Modifier = Modifier, onPress: () -> Unit) {
+private fun ChannelKey(label: String, width: Dp = 62.dp, modifier: Modifier = Modifier, onPress: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier
             .width(width)
-            .height(38.dp)
+            .height(40.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onPress)
-            .background(if (focused) Color.White else Color(0xFF202126), RoundedCornerShape(6.dp))
+            .background(if (focused) BX.Ink else BX.PanelHi, RoundedCornerShape(6.dp))
             .border(if (focused) 2.dp else 0.dp, if (focused) BX.Red else Color.Transparent, RoundedCornerShape(6.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = if (focused) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = if (focused) BX.Black else BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * Full-screen channel search, laid out like the main title search: compact keyboard and
+ * suggestions on the left, a D-pad scrollable results grid on the right.
+ */
+@Composable
+private fun ChannelSearchOverlay(
+    query: String,
+    results: List<Triple<String, Int, LiveChannel>>,
+    favouriteKeys: Set<String>,
+    recent: List<Library.ChannelFav>,
+    onKey: (String) -> Unit,
+    onDel: () -> Unit,
+    onClear: () -> Unit,
+    onToggleFav: (String, Int, String, String?, String?) -> Unit,
+    onSelect: (String, Int, String) -> Unit,
+    onClose: () -> Unit,
+    firstKey: FocusRequester
+) {
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF0B0B0D))
+            .padding(horizontal = 40.dp, vertical = 28.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                Text("‹", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text("Search channels", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.width(24.dp))
+            Box(
+                Modifier.weight(1f).height(50.dp)
+                    .background(Color(0xFF17181B), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    if (query.isBlank()) "Type a channel name…" else query,
+                    color = if (query.isBlank()) Color(0xFF8A8F9A) else Color.White,
+                    fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(20.dp))
+            Text(
+                "${results.size} ${if (results.size == 1) "channel" else "channels"}",
+                color = Color(0xFF8A8F9A), fontSize = 14.sp
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.weight(1f)) {
+            // ---------- left: keyboard + suggestions ----------
+            Column(Modifier.width(470.dp)) {
+                ChannelKeyboard(firstKey, onKey, onDel, onClear)
+                Spacer(Modifier.height(18.dp))
+                if (query.isBlank()) {
+                    SearchPanelTitle("Recent channels")
+                    if (recent.isEmpty()) {
+                        Text(
+                            "Start typing to filter every channel.",
+                            color = Color(0xFF8A8F9A), fontSize = 14.sp
+                        )
+                    } else {
+                        recent.take(6).forEach { f ->
+                            ChannelSuggestionRow(f.name, f.group) { onSelect(f.provider, f.index, f.name) }
+                        }
+                    }
+                } else {
+                    SearchPanelTitle("Suggestions")
+                    if (results.isEmpty()) {
+                        Text("No matches.", color = Color(0xFF8A8F9A), fontSize = 14.sp)
+                    } else {
+                        results.take(6).forEach { (p, i, ch) ->
+                            ChannelSuggestionRow(ch.name, ch.group) { onSelect(p, i, ch.name) }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(24.dp))
+
+            // ---------- right: results grid ----------
+            if (results.isEmpty()) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (query.isBlank()) "No channels loaded yet."
+                        else "No channels match “${query.trim()}”",
+                        color = Color(0xFF8A8F9A), fontSize = 16.sp
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(160.dp),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    gridItems(results, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
+                        ChannelTile(
+                            provider, index, ch, "$provider:$index" in favouriteKeys,
+                            onSelect = { onSelect(provider, index, ch.name) },
+                            onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPanelTitle(text: String) {
+    Text(
+        text, color = Color(0xFF8A8F9A), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun ChannelSuggestionRow(name: String, group: String?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name, color = if (focused) Color.Black else Color.White, fontSize = 15.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!group.isNullOrBlank()) {
+            Text(
+                group,
+                color = if (focused) Color.Black.copy(alpha = 0.7f) else Color(0xFF8A8F9A),
+                fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp)
+            )
+        }
     }
 }
 
@@ -1007,7 +1185,7 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>?, onOpenMat
     var filter by remember { mutableStateOf(SportsFilter.TOP) }
     var league by remember { mutableStateOf("Top 5") }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(5_000) } }
 
     val allMatches = matches ?: emptyList()
     val loading = matches == null
@@ -1168,10 +1346,15 @@ private fun LivePill(text: String) {
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveAlpha"
     )
     Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(BX.Red.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        // Alpha is applied in the draw phase, so the pulse doesn't recompose the panel every frame.
+        Modifier
+            .graphicsLayer { this.alpha = 0.6f + 0.4f * alpha }
+            .clip(RoundedCornerShape(10.dp))
+            .background(BX.Red.copy(alpha = 0.16f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red.copy(alpha = alpha)))
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red))
         Spacer(Modifier.width(5.dp))
         Text(text, color = BX.Red, fontSize = 9.sp, fontWeight = FontWeight.Black)
     }
@@ -1281,7 +1464,14 @@ private fun StatusText(m: Match, start: Long?, now: Long, live: Boolean) {
                 initialValue = 0.35f, targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "dotAlpha"
             )
-            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red.copy(alpha = alpha)))
+            // Draw-phase alpha: the blink doesn't recompose the fixture card every frame.
+            Box(
+                Modifier
+                    .graphicsLayer { this.alpha = 0.5f + 0.5f * alpha }
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(BX.Red)
+            )
             Spacer(Modifier.width(4.dp))
             Text(matchClock(m), color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Black)
         }

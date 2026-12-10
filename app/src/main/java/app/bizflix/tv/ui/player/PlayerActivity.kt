@@ -283,10 +283,11 @@ class PlayerActivity : ComponentActivity() {
 
         trackSelector = DefaultTrackSelector(this)
         val loadControl = DefaultLoadControl.Builder()
-            // Large read-ahead for VOD: fill up to 5 minutes, but never more than ~180 MB, so a
-            // 1080p stream can't exhaust the TV's memory. Live channels still start quickly.
+            // Large read-ahead for VOD, but the byte cap must be a hard cap: this TV only has
+            // ~1 GB of RAM, and a time-prioritised 180 MB target caused GC thrash and stalls.
             .setBufferDurationsMs(60_000, 300_000, 2_500, 5_000)
-            .setTargetBufferBytes(180 * 1024 * 1024)
+            .setTargetBufferBytes(96 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val exo = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
