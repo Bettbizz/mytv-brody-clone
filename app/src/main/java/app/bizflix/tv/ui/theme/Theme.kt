@@ -234,21 +234,12 @@ fun FocusBox(
 
 @Composable
 fun SkeletonBox(modifier: Modifier = Modifier.size(160.dp, 240.dp)) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val shimmer by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shimmer"
-    )
+    // Static placeholder: the old shimmer animated a full-screen alpha every frame, adding
+    // noticeable CPU while details/search were loading on the TV.
     Box(
         modifier
             .clip(RoundedCornerShape(8.dp))
             .background(BX.PanelHi)
-            .graphicsLayer { alpha = shimmer }
     )
 }
 

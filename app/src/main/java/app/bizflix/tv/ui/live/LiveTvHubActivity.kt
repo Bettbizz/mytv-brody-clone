@@ -69,6 +69,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -129,7 +130,17 @@ class LiveTvHubActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Library.init(this)
 
-        val exo = ExoPlayer.Builder(this).build()
+        val exo = ExoPlayer.Builder(this)
+            // The preview is a small muted live tile: a short, small buffer is plenty and
+            // leaves memory for the rest of the UI on a 1 GB TV.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)
+                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            )
+            .build()
         val startMuted = runCatching { Library.Settings.previewMuted }.getOrDefault(true)
         exo.volume = if (startMuted) 0f else 1f
         player = exo
@@ -584,8 +595,15 @@ private fun LiveCinemaScreen(
                         query = query,
                         open = searchOpen,
                         onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) query = ""
+                            if (searchOpen) {
+                                searchOpen = false
+                                query = ""
+                            } else {
+                                // Stop the preview synchronously, before the search overlay
+                                // composes; decoding during composition was adding seconds.
+                                onSearchOpenChange(true)
+                                searchOpen = true
+                            }
                         }
                     )
                 }
@@ -654,7 +672,7 @@ private fun LiveCinemaScreen(
                 )
             }
             LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(visibleChannels, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
+                items(visibleChannels) { (provider, index, ch) ->
                     ChannelTile(provider, index, ch, "${provider}:${index}" in favouriteKeys,
                         onSelect = { onSelectChannel(provider, index, ch.name) },
                         onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) })
@@ -856,7 +874,7 @@ private fun ChannelSearchOverlay(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    gridItems(results, key = { "${it.first}_${it.second}" }) { (provider, index, ch) ->
+                    gridItems(results) { (provider, index, ch) ->
                         ChannelTile(
                             provider, index, ch, "$provider:$index" in favouriteKeys,
                             onSelect = { onSelect(provider, index, ch.name) },

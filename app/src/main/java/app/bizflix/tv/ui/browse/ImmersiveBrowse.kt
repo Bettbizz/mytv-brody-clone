@@ -143,19 +143,15 @@ fun ImmersiveBrowseScreen(
         val billboardTop = topPad
         val rowsTop = if (compact) maxHeight * 0.60f else maxHeight * 0.56f
 
-        // ---------- backdrop, slowly zooming (Ken Burns) ----------
+        // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
+        // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
+        // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now.
         Crossfade(targetState = focusedHero?.backdropUrl, label = "backdrop") { url ->
             if (url != null) {
-                val zoom = kenBurnsScale()
                 AsyncImage(
                     model = url,
                     contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                        },
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
             } else {
@@ -256,18 +252,6 @@ fun ImmersiveBrowseScreen(
             onExit = onExit
         )
     }
-}
-
-@Composable
-private fun kenBurnsScale(): Float {
-    val transition = rememberInfiniteTransition(label = "kenburns")
-    val zoom by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.09f,
-        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "zoom"
-    )
-    return zoom
 }
 
 // ---------------------------------------------------------------------------- sidebar
