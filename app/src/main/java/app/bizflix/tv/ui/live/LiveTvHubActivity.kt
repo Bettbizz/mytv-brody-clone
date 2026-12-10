@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -842,7 +843,14 @@ private fun ChannelSearchOverlay(
             .padding(horizontal = 40.dp, vertical = 28.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(44.dp)
+                    // Remote users close search with Back; keeping this out of the focus order
+                    // means the first D-pad press/types land on the keyboard, not on "close".
+                    .focusProperties { canFocus = false }
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("‹", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(12.dp))
