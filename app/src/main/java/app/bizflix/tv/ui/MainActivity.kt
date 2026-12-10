@@ -59,6 +59,36 @@ class MainActivity : ComponentActivity() {
         Library.init(this)
         LiveTvRepository.init(this)
 
+        // Resume where the user left off. If a live channel was playing full-screen, reopen
+        // that channel straight away; if they were in the Live TV hub, reopen the hub.
+        val launchScreen = Library.lastScreen
+        if (savedInstanceState == null) {
+            when (launchScreen) {
+                "live_player" -> {
+                    val channel = Library.lastWatchedChannel
+                    if (channel != null) {
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            startActivity(
+                                Intent(this, PlayerActivity::class.java).apply {
+                                    putExtra("tmdb_id", -1)
+                                    putExtra("name", Library.lastWatchedChannelName ?: "Live TV")
+                                    putExtra("is_series", false)
+                                    putExtra("queryOverride", channel)
+                                }
+                            )
+                        }, 450)
+                    } else {
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            startActivity(Intent(this, LiveTvHubActivity::class.java))
+                        }, 450)
+                    }
+                }
+                "live_hub" -> Handler(Looper.getMainLooper()).postDelayed({
+                    startActivity(Intent(this, LiveTvHubActivity::class.java))
+                }, 450)
+            }
+        }
+
         // Check for updates once the UI has settled.
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching { UpdateChecker.checkForUpdates(this) }
@@ -85,6 +115,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Home is on screen again (fresh launch, or the user backed out of a section). Live TV
+        // and its player set their own marker when they resume.
+        Library.lastScreen = "home"
     }
 
     private fun openDetails(title: Title) {

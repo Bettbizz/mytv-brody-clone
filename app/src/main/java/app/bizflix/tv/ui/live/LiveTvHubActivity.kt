@@ -194,6 +194,11 @@ class LiveTvHubActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onResume() {
+        super.onResume()
+        Library.lastScreen = "live_hub"
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> {
@@ -251,6 +256,9 @@ class LiveTvHubActivity : ComponentActivity() {
         if (!auto) {
             failedKeys.remove("$provider:$index")
             autoSkipBudget = 12
+            // Remember what the viewer actually chose, so a cold start resumes it.
+            Library.lastWatchedChannel = "$provider:$index"
+            Library.lastWatchedChannelName = name
         }
         currentProvider.value = provider
         currentIndex.value = index
@@ -341,6 +349,7 @@ class LiveTvHubActivity : ComponentActivity() {
         val s = currentStream.value
         player?.pause()
         Library.lastWatchedChannel = "$provider:$index"
+        Library.lastWatchedChannelName = currentName.value
         Library.recordRecentChannel(provider, index, currentName.value, null,
             allChannels.value.firstOrNull { it.first == provider && it.second == index }?.third?.group)
         startActivity(

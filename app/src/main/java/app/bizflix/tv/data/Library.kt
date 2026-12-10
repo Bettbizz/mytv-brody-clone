@@ -177,6 +177,20 @@ object Library {
         get() = prefs.getString("last_watched_channel", null)
         set(v) { prefs.edit().putString("last_watched_channel", v).apply(); version++ }
 
+    /** Name of the last live channel, so a cold start can reopen the player with a proper title. */
+    var lastWatchedChannelName: String?
+        get() = prefs.getString("last_watched_channel_name", null)
+        set(v) { prefs.edit().putString("last_watched_channel_name", v).apply() }
+
+    /**
+     * The screen the user was last on: "home", "live_hub" (Live TV hub) or "live_player"
+     * (full-screen live channel). On a cold start we reopen Live TV — and the channel itself
+     * when they had one playing — instead of dumping them on Home.
+     */
+    var lastScreen: String
+        get() = prefs.getString("last_screen", "home") ?: "home"
+        set(v) { prefs.edit().putString("last_screen", v).apply() }
+
     /** Recently played live channels (most recent first). */
     var recentChannels: MutableList<ChannelFav>
         get() = readChannelList("recent_channels")

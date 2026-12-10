@@ -315,6 +315,18 @@ class PlayerActivity : ComponentActivity() {
         start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Remember whether the app should come back to a live channel or to Home.
+        if (isLiveSession) {
+            Library.lastScreen = "live_player"
+            queryOverride?.let { Library.lastWatchedChannel = it }
+            if (name.isNotBlank()) Library.lastWatchedChannelName = name
+        } else {
+            Library.lastScreen = "home"
+        }
+    }
+
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
@@ -933,7 +945,7 @@ class PlayerActivity : ComponentActivity() {
             name = "${f.title} · ${halves.first().label}"
             titleText.value = name
             ensureReplayQueue()
-            val ok = runCatching { attemptPlay(replayStream(halves.first()), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            val ok = attemptReplay(replayStream(halves.first()))
             switching.value = false
             if (ok) {
                 phase.value = Phase.PLAYING
@@ -954,6 +966,25 @@ class PlayerActivity : ComponentActivity() {
         isDirect = true,
         mimeType = "video/mp4"
     )
+
+    /**
+     * Start a replay MP4. Footballia files are large and their index is often at the end, so a
+     * cold open can take longer than the standard attempt window. If it is still buffering (no
+     * real playback error) keep the resolving screen up and let it finish, instead of flashing
+     * "could not play" that the video then contradicts a second later.
+     */
+    private suspend fun attemptReplay(stream: StreamUrl): Boolean {
+        if (runCatching { attemptPlay(stream, REPLAY_ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)) return true
+        if (lastError.isNotEmpty()) return false
+        var waited = 0L
+        while (waited < REPLAY_GRACE_MS) {
+            if (lastError.isNotEmpty()) return false
+            if (player?.playbackState == Player.STATE_READY) return true
+            delay(500)
+            waited += 500
+        }
+        return false
+    }
 
     /** Load the league's fixture list once so we can offer/advance to the next match. */
     private fun ensureReplayQueue() {
@@ -986,7 +1017,7 @@ class PlayerActivity : ComponentActivity() {
         switching.value = true
         job?.cancel()
         job = lifecycleScope.launch {
-            val ok = runCatching { attemptPlay(replayStream(h), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            val ok = attemptReplay(replayStream(h))
             switching.value = false
             if (ok) {
                 phase.value = Phase.PLAYING
@@ -1020,7 +1051,7 @@ class PlayerActivity : ComponentActivity() {
         if (phase.value == Phase.PLAYING) switching.value = true else phase.value = Phase.RESOLVING
         job?.cancel()
         job = lifecycleScope.launch {
-            val ok = runCatching { attemptPlay(replayStream(half), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            val ok = attemptReplay(replayStream(half))
             switching.value = false
             if (ok) {
                 phase.value = Phase.PLAYING
@@ -1071,6 +1102,7 @@ class PlayerActivity : ComponentActivity() {
             episodeText.value = ""
             queryOverride = key
             Library.lastWatchedChannel = key
+            Library.lastWatchedChannelName = channelName
             switching.value = false
             start()
             return
@@ -1098,6 +1130,7 @@ class PlayerActivity : ComponentActivity() {
             episodeText.value = ""
             queryOverride = key
             Library.lastWatchedChannel = key
+            Library.lastWatchedChannelName = channelName
             phase.value = Phase.PLAYING
             overlay.value = true
             interaction.value = System.currentTimeMillis()
@@ -2228,6 +2261,9 @@ class PlayerActivity : ComponentActivity() {
         /** Source that most recently played in this app session (any title). */
         private var lastSessionSource: String? = null
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
+        /** Replay MP4s are big; give them longer before deciding, then a grace period. */
+        private const val REPLAY_ATTEMPT_TIMEOUT_MS = 20_000L
+        private const val REPLAY_GRACE_MS = 15_000L
         private const val PROBE_BUDGET_MS = 5_000L
         private const val SNIFF_TIMEOUT_MS = 12_000L
         private const val SNIFF_BUDGET_MS = 20_000L
