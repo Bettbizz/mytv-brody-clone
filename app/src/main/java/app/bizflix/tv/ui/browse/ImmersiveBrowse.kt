@@ -292,10 +292,18 @@ private fun Sidebar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
     ) {
+        var bFocused by remember { mutableStateOf(false) }
         Box(
             Modifier
                 .size(if (compact) 44.dp else 52.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .background(if (bFocused) BX.Ink.copy(alpha = 0.16f) else Color.Transparent)
+                .border(
+                    width = if (bFocused) 2.dp else 0.dp,
+                    color = if (bFocused) BX.Ink else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .onFocusChanged { bFocused = it.isFocused }
                 .clickable(onClick = onSettings),
             contentAlignment = Alignment.Center
         ) {
