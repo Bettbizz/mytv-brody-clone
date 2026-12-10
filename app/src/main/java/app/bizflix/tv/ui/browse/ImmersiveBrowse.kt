@@ -137,7 +137,8 @@ fun ImmersiveBrowseScreen(
     BoxWithConstraints(modifier.fillMaxSize().background(BX.Bg)) {
         val compact = maxHeight < 620.dp
         val rail = if (compact) 74.dp else 90.dp
-        val edge = rail + if (compact) 20.dp else 32.dp
+        val rowEdge = if (compact) 20.dp else 32.dp
+        val edge = rail + rowEdge
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
         val rowsTop = if (compact) maxHeight * 0.60f else maxHeight * 0.56f
@@ -203,7 +204,7 @@ fun ImmersiveBrowseScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = rowsTop)
+                .padding(top = rowsTop, start = rail)
                 .clipToBounds(),
             contentPadding = PaddingValues(top = 8.dp, bottom = maxHeight),
             verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp)
@@ -211,7 +212,7 @@ fun ImmersiveBrowseScreen(
             itemsIndexed(visibleRows, key = { _, row -> row.id }) { rowIndex, row ->
                 BrowseRow(
                     row = row,
-                    edge = edge,
+                    edge = rowEdge,
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
                     onFocusHero = { h ->
@@ -287,7 +288,7 @@ private fun Sidebar(
         Modifier
             .width(rail)
             .fillMaxHeight()
-            .background(BX.Black.copy(alpha = 0.42f))
+            .background(BX.Black.copy(alpha = 0.92f))
             .padding(top = topPad, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
@@ -533,8 +534,8 @@ private fun TileView(
         Modifier
             .zIndex(if (focused) 5f else 0f)
             .graphicsLayer {
-                scaleX = if (focused) 1.05f else 1f
-                scaleY = if (focused) 1.05f else 1f
+                scaleX = if (focused) 1.03f else 1f
+                scaleY = if (focused) 1.03f else 1f
             }
             .width(width)
             .height(height)

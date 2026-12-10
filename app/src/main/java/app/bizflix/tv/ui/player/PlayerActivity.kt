@@ -79,6 +79,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -91,6 +94,7 @@ import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.IntroDb
 import app.bizflix.tv.sources.SportsGoApi
+import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceRegistry
@@ -272,8 +276,15 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
         trackSelector = DefaultTrackSelector(this)
+        val loadControl = DefaultLoadControl.Builder()
+            // Large read-ahead for VOD: fill up to 5 minutes, but never more than ~180 MB, so a
+            // 1080p stream can't exhaust the TV's memory. Live channels still start quickly.
+            .setBufferDurationsMs(60_000, 300_000, 2_500, 5_000)
+            .setTargetBufferBytes(180 * 1024 * 1024)
+            .build()
         val exo = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
@@ -690,6 +701,11 @@ class PlayerActivity : ComponentActivity() {
 
         p.stop()
         p.clearMediaItems()
+        // Movies/series and replays go through the persistent disk cache; live is uncached.
+        val useCache = !isLiveSession || isReplaySession
+        p.setMediaSourceFactory(
+            DefaultMediaSourceFactory(if (useCache) cachedFactory() else httpFactory)
+        )
         p.setMediaItem(item)
         p.prepare()
         p.playWhenReady = true
@@ -709,6 +725,19 @@ class PlayerActivity : ComponentActivity() {
             else "${stream.sourceName}: no picture after ${timeoutMs / 1000}s"
         )
         return false
+    }
+
+    private fun cachedFactory(): CacheDataSource.Factory {
+        val cache = MediaCache.get(this)
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(httpFactory)
+            .setCacheWriteDataSinkFactory(
+                CacheDataSink.Factory()
+                    .setCache(cache)
+                    .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     private suspend fun sniff(embed: StreamUrl, timeoutMs: Long): StreamUrl? {

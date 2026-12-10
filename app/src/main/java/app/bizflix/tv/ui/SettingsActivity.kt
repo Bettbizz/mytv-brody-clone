@@ -37,15 +37,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Settings: update check, playback defaults, live TV options, and data clearing. */
 class SettingsActivity : ComponentActivity() {
 
     private var version by mutableStateOf("")
     private var checkMsg by mutableStateOf("")
+    private var cacheLabel by mutableStateOf("…")
+
+    private fun refreshCacheLabel() {
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) { MediaCache.sizeBytes(this@SettingsActivity) }
+            cacheLabel = MediaCache.formatSize(bytes)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +66,7 @@ class SettingsActivity : ComponentActivity() {
         version = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName ?: ""
         }.getOrDefault("")
+        refreshCacheLabel()
 
         setContent {
             BackHandler { finish() }
@@ -60,6 +74,7 @@ class SettingsActivity : ComponentActivity() {
                 SettingsScreen(
                     version = version,
                     checkMsg = checkMsg,
+                    cacheLabel = cacheLabel,
                     onBack = { finish() },
                     onCheckUpdates = {
                         checkMsg = "Checking for updates…"
@@ -75,7 +90,13 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onClearHistory = { Library.searchHistory = mutableListOf() },
                     onClearContinue = { Library.continueWatching = mutableListOf() },
-                    onClearMyList = { Library.myList = mutableListOf() }
+                    onClearMyList = { Library.myList = mutableListOf() },
+                    onClearCache = {
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { MediaCache.clear(this@SettingsActivity) }
+                            refreshCacheLabel()
+                        }
+                    }
                 )
             }
         }
@@ -86,6 +107,7 @@ class SettingsActivity : ComponentActivity() {
 private fun SettingsScreen(
     version: String,
     checkMsg: String,
+    cacheLabel: String,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit,
     onToggleTicker: () -> Unit,
@@ -94,7 +116,8 @@ private fun SettingsScreen(
     onCycleQuality: () -> Unit,
     onClearHistory: () -> Unit,
     onClearContinue: () -> Unit,
-    onClearMyList: () -> Unit
+    onClearMyList: () -> Unit,
+    onClearCache: () -> Unit
 ) {
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
@@ -124,6 +147,7 @@ private fun SettingsScreen(
             ActionRow("Clear search history", "Removes recent searches", onClearHistory)
             ActionRow("Clear Continue Watching", "Empties the resume row", onClearContinue)
             ActionRow("Clear My List", "Removes every saved title", onClearMyList)
+            ActionRow("Clear playback cache", "Currently $cacheLabel · stored on this TV", onClearCache)
 
             Spacer(Modifier.height(20.dp))
         }
