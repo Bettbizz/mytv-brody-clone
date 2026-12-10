@@ -547,9 +547,9 @@ class PlayerActivity : ComponentActivity() {
         // remembered across ALL episodes (keyed by series id).
         val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
         val session = lastSessionSource
-        // FlixQuest-style ordering: remembered title source, session source, fast/healthy
-        // providers, embeds, then anything currently in a failure cool-down.
-        val sources = SourceRegistry.ordered(isSeries, remembered, session)
+        // Live zaps only need the playlist source; title-source health ordering doesn't apply.
+        val sources = if (isLiveSession) all.filter { it.name == "LiveTV" }
+                      else SourceRegistry.ordered(isSeries, remembered, session)
 
         log("Looking for “$name”")
 
@@ -645,8 +645,10 @@ class PlayerActivity : ComponentActivity() {
                 source.resolve(tmdbId, isSeries, season, episode, queryOverride)
             }
         }.getOrNull().orEmpty()
-        if (out.isEmpty()) SourceHealth.failure(source.name)
-        else SourceHealth.success(source.name, System.currentTimeMillis() - started)
+        if (!isLiveSession) {
+            if (out.isEmpty()) SourceHealth.failure(source.name)
+            else SourceHealth.success(source.name, System.currentTimeMillis() - started)
+        }
         return out
     }
 
@@ -757,10 +759,10 @@ class PlayerActivity : ComponentActivity() {
         }
         if (ok) {
             sourceLabel.value = stream.sourceName
-            SourceHealth.success(stream.sourceName.substringBefore(':'))
+            if (!isLiveSession) SourceHealth.success(stream.sourceName.substringBefore(':'))
             return true
         }
-        if (lastError.isNotEmpty()) SourceHealth.failure(stream.sourceName.substringBefore(':'))
+        if (!isLiveSession && lastError.isNotEmpty()) SourceHealth.failure(stream.sourceName.substringBefore(':'))
         log(
             if (lastError.isNotEmpty()) "${stream.sourceName}: failed (${lastError})"
             else "${stream.sourceName}: no picture after ${timeoutMs / 1000}s"
