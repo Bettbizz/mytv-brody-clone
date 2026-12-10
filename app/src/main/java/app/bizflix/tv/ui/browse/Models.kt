@@ -2,9 +2,11 @@ package app.bizflix.tv.ui.browse
 
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
-import kotlin.collections.buildList
 
 enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL }
+
+/** Sections switched by the left sidebar. */
+enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
 
 /** What the billboard shows while a tile has focus. */
 data class Hero(
@@ -21,7 +23,9 @@ data class Hero(
     val badge: String? = null,
     val onPlay: (() -> Unit)? = null,
     val onInfo: (() -> Unit)? = null,
-    val saved: Library.Saved? = null
+    val saved: Library.Saved? = null,
+    val year: Int? = null,
+    val genres: List<String> = emptyList()
 )
 
 data class Tile(
@@ -35,8 +39,6 @@ data class Tile(
     val onClick: () -> Unit
 )
 
-enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
-
 data class RowSpec(
     val id: String,
     val title: String,
@@ -48,7 +50,8 @@ data class RowSpec(
 class Actions(
     val openDetails: (Title) -> Unit,
     val play: (title: Title, season: Int, episode: Int) -> Unit,
-    val playLive: (provider: String, index: Int, name: String) -> Unit
+    val playLive: (provider: String, index: Int, name: String) -> Unit,
+    val search: () -> Unit = {}
 )
 
 private fun typeLabel(t: Title) = if (t.isTv) "Series" else "Movie"
@@ -69,6 +72,8 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
         backdropUrl = app.bizflix.tv.tmdb.TmdbApi.image(backdropPath ?: posterPath, "w1280"),
         tmdbId = id,
         isTv = isTv,
+        year = year,
+        genres = genreNames.take(2),
         onPlay = { actions.play(title, season, episode) },
         onInfo = { actions.openDetails(title) },
         saved = Library.savedFrom(title)

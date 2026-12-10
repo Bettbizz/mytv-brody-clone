@@ -40,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,11 +74,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import app.bizflix.tv.data.Library
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
+import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -124,7 +125,6 @@ class PlayerActivity : ComponentActivity() {
     // ---- UI state (written by player/resolver, read by Compose)
     private val phase = mutableStateOf(Phase.RESOLVING)
     private val status = mutableStateOf("Starting…")
-    private val steps = mutableStateListOf<String>()
     private val errorText = mutableStateOf("")
     private val titleText = mutableStateOf("")
     private val episodeText = mutableStateOf("")
@@ -147,6 +147,11 @@ class PlayerActivity : ComponentActivity() {
     private var episode = 1
     private var onlySource: String? = null
     private var queryOverride: String? = null
+    private var posterPath: String? = null
+    private var backdropPath: String? = null
+    private var overview: String? = null
+    private var year = 0
+    private var vote = 0.0
 
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
@@ -165,6 +170,12 @@ class PlayerActivity : ComponentActivity() {
         queryOverride = intent.getStringExtra("queryOverride")
             ?: intent.getStringExtra("query_override")
             ?: intent.getStringExtra("q")
+        posterPath = intent.getStringExtra("poster")
+        backdropPath = intent.getStringExtra("backdrop")
+        overview = intent.getStringExtra("overview")
+        year = intent.getIntExtra("year", 0)
+        vote = intent.getDoubleExtra("vote", 0.0)
+        Library.init(this)
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
         trackSelector = DefaultTrackSelector(this)
@@ -214,7 +225,6 @@ class PlayerActivity : ComponentActivity() {
         job?.cancel()
         sniffer.stop()
         phase.value = Phase.RESOLVING
-        steps.clear()
         errorText.value = ""
         overlay.value = false
         panel.value = null
@@ -233,6 +243,7 @@ class PlayerActivity : ComponentActivity() {
                 phase.value = Phase.PLAYING
                 overlay.value = true
                 interaction.value = System.currentTimeMillis()
+                if (tmdbId > 0) Library.markWatched(buildTitle(), season, episode)
             } else {
                 if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
                 phase.value = Phase.ERROR
@@ -243,8 +254,19 @@ class PlayerActivity : ComponentActivity() {
     private fun log(msg: String) {
         Log.i(TAG, msg)
         status.value = msg
-        steps.add(msg)
     }
+
+    private fun buildTitle(): Title = Title(
+        id = tmdbId,
+        name = name,
+        posterPath = posterPath,
+        backdropPath = backdropPath,
+        overview = overview,
+        releaseDate = if (!isSeries && year > 0) "$year-01-01" else null,
+        firstAirDate = if (isSeries && year > 0) "$year-01-01" else null,
+        voteAverage = vote.takeIf { it > 0.0 },
+        mediaType = if (isSeries) "tv" else "movie"
+    )
 
     private suspend fun resolveAndPlay(): Boolean {
         LiveTvRepository.ensureInit(this)
@@ -559,20 +581,6 @@ class PlayerActivity : ComponentActivity() {
                 } else {
                     Text(status.value, color = BX.Ink2, fontSize = 18.sp)
                 }
-                Spacer(Modifier.height(20.dp))
-                val shown = steps.takeLast(7)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    shown.forEachIndexed { i, line ->
-                        val latest = i == shown.lastIndex && !isError
-                        Text(
-                            line,
-                            color = if (latest) BX.Ink else BX.Muted,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
                 if (isError) {
                     Spacer(Modifier.height(28.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -706,11 +714,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     if (isSeries) CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
                     Spacer(Modifier.weight(1f))
-                    val info = buildList {
-                        if (sourceLabel.value.isNotEmpty()) add(sourceLabel.value)
-                        if (videoHeight.value > 0) add("${videoHeight.value}p")
-                    }.joinToString("  •  ")
-                    if (info.isNotEmpty()) Text(info, color = BX.Muted, fontSize = 14.sp)
+                    if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
                     CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
                     CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }
                 }
