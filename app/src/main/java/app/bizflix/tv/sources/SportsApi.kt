@@ -158,7 +158,7 @@ object SportsApi {
             }
         } catch (e: Exception) {
             Log.w(TAG, "parseScoreboard failed: ${e.message}")
-            emptyList()
+            return emptyList()
         }
     }
 
@@ -220,21 +220,22 @@ object SportsApi {
         emptyList()
     }
 
-    private fun get(url: String): String? = try {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) Bizflix/1.0")
-            .get()
-            .build()
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                Log.w(TAG, "GET ${url.take(60)} -> ${resp.code}")
-                return null
+    private fun get(url: String): String? {
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) Bizflix/1.0")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "GET ${url.take(60)} -> ${resp.code}")
+                    return null
+                }
+                return resp.body?.string()
             }
-            resp.body?.string()
+        } catch (e: Exception) {
+            Log.w(TAG, "GET failed ${url.take(60)}: ${e.message}")
+            return null
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "GET failed ${url.take(60)}: ${e.message}")
-        null
     }
-}
