@@ -126,8 +126,12 @@ object LiveTvRepository {
         return url to headers
     }
 
+    // Compiled once per attribute name. These run for every channel in every playlist; creating
+    // a fresh Regex per channel made the Live TV hub take ~13s to populate on the TV.
+    private val attrRegexes = ConcurrentHashMap<String, Regex>()
+
     private fun extractAttr(extinf: String, attr: String): String? {
-        val regex = Regex("$attr=\"([^\"]*)\"")
+        val regex = attrRegexes.getOrPut(attr) { Regex("$attr=\"([^\"]*)\"") }
         return regex.find(extinf)?.groupValues?.get(1)
     }
 

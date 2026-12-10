@@ -907,11 +907,18 @@ private fun ChannelSearchOverlay(
             Spacer(Modifier.width(24.dp))
 
             // ---------- right: results grid ----------
-            if (results.isEmpty()) {
+            if (query.isBlank()) {
+                // Don't compose thousands of tiles until the viewer actually searches.
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text(
-                        if (query.isBlank()) "No channels loaded yet."
-                        else "No channels match “${query.trim()}”",
+                        "Type a channel name to search ${results.size} channels.",
+                        color = Color(0xFF8A8F9A), fontSize = 16.sp
+                    )
+                }
+            } else if (results.isEmpty()) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        "No channels match “${query.trim()}”",
                         color = Color(0xFF8A8F9A), fontSize = 16.sp
                     )
                 }
