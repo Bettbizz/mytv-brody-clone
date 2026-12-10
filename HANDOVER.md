@@ -1,80 +1,87 @@
-# Bizflix handover — Live TV hub FIXED & verified (2026-12-10 15:35 Nairobi)
+# Bizflix handover — current state (2026-12-10 16:05 Nairobi)
 
-**Status:** ✅ All three Live TV hub cards render and work on the TV. In-player episode selector also works.
-This document is self-contained (embedded code + evidence) for any AI/Claude to pick up without PC access.
-
-- Repo: `Bettbizz/mytv-brody-clone` · package `app.bizflix.tv` · branch `master` · CI on push to master.
-- App label "Bizflix" · targetSdk 34 · minSdk 26 · Jetpack Compose + ExoPlayer + OkHttp + Gson.
-
----
-
-## What was fixed (Claude's fix, commit `7332f98`, merged to master, released as v65)
-
-**Bug:** The Live TV hub row rendered but its 3 tiles drew as BLANK boxes. They had `imageUrl = null`
-and the tile renderer only draws a title for focused-expanded posters / channel tiles — so a plain
-LANDSCAPE tile with no image was invisible. The row title "Live TV" also exactly matched the sidebar
-label, so the UI dump couldn't distinguish the row from the sidebar entry.
-
-**Fix (3 files):**
-1. `Models.kt` — added `TileKind.HUB` to the enum.
-2. `ImmersiveBrowse.kt` (`TileView`) — HUB tiles now draw an **always-visible dark-red gradient card**
-   (icon + bold name + one-line description); added the HUB case to `tileSize()` (280×150).
-3. `MainActivity.kt` — hub tiles use `kind = TileKind.HUB`; row title renamed **"Live & Sports"**.
-
-## Verification on the TV (v65, 192.168.3.9:5555) — ALL PASSED
-
-1. **Diagnostics (commit `0df643d` log lines, still in build):**
-   - `liveRows set to 1 row(s), first=live_hub, tiles=3` ✅ hub built
-   - `liveRows final size=33, ids=[live_hub, live_AYNA_2, live_DANGAL_TV, ...]` ✅ hub first in list
-2. **UI dump in Live TV section now shows:**
-   - Row title "Live & Sports"
-   - Card 1: **Live Channels** / "Every channel, sorted by genre"
-   - Card 2: **Sports Board** / "Scores, news and updates"
-   - Card 3: **Live Sports** / "Live & upcoming matches"
-   - Provider rows (AYNA_2, DANGAL_TV, …) below the hub row
-3. **Each card opens its screen (verified via `mResumedActivity`):**
-   - Live Channels → `app.bizflix.tv/.ui.live.LiveChannelsActivity` — shows genre-grouped channels
-     (French, Afghan, … channels visible)
-   - Sports Board → `app.bizflix.tv/.ui.live.SportsActivity` — live headlines from Google News RSS
-     (espn.com, sports.yahoo.com, cbssports.com, triblive.com …)
-   - Live Sports → `app.bizflix.tv/.ui.live.SportsActivity` — real ESPN scores:
-     World Football "Spain 1-0 Argentina FINAL", NHL "New Jersey Devils 7-1 Detroit Red Wings FINAL",
-     Dallas Stars vs Toronto Maple Leafs, Los Angeles Kings vs San Jose Sharks …
-4. Screenshots saved: `05-live-hub-fixed.png`, `06-live-channels.png`, `07-sports-board.png`, `08-live-sports.png`
-   (in `%LOCALAPPDATA%\Temp\opencode\bizflix-shots\`).
+**Self-contained:** all context below, no PC or repo access needed. Repo: `Bettbizz/mytv-brody-clone`,
+branch `master`, package `app.bizflix.tv`, Android TV (Jetpack Compose + Media3 ExoPlayer + OkHttp + Gson).
+Builds ONLY via GitHub Actions on push to master; CI publishes `bizflix-debug.apk` as release `vNN`.
+Latest green build: **v68** (commit `3da0d81`). TV reachable at `192.168.3.9:5555` via adb.
 
 ---
 
-## Current feature state on master
-- **In-player episode selector** (v63): Episodes panel + Next episode button, episode list flows from
-  DetailsActivity via `episodeList` extra (`TmdbApi.Episode : Serializable`). Works.
-- **Live TV hub** (v65): 3 cards (Live Channels / Sports Board / Live Sports) above provider rows. Works.
-- **SportsApi.kt**: ESPN scoreboards (parallel fetch across PL/La Liga/NFL/NBA/NHL/MLB/UFC/Tennis) +
-  Google News RSS headlines. Both defensive (empty list on failure).
+## What works (verified on TV)
+- **In-player episode selector** (v63): Episodes panel + Next episode button.
+- **Live TV hub — Option 1 "Cinema Window"** (v68): a new full-screen Live TV page with:
+  - A huge live **preview window** at the top (single ExoPlayer, **muted by default** with a
+    "🔇 Muted / 🔊 Sound on" toggle button bottom-right).
+  - **Category chips** (All, News, Sports, Movies, Kids, Music, Bangla, Hindi).
+  - A horizontal **channel tile row**; focusing a tile re-tunes the preview after ~600 ms.
+    Clicking a tile opens it full screen via `PlayerActivity` (`queryOverride="PROVIDER:index"`).
+  - A **"Live sports now"** strip of ESPN match pills on the page (live + upcoming).
+  - **Favourite star** per tile (stored locally in `Library.favouriteChannels`).
+  - Sidebar "Live TV" opens this page (`LiveTvHubActivity`).
+- **In-player live switcher** (`PlayerActivity`): when a live channel plays, LEFT opens a side panel
+  with **Channels / Live sports / Favourites** tabs; UP/DOWN and CH+/CH- zap channels without leaving
+  the player; selecting a match plays a sports channel or opens the Live Sports list.
+- **Home UI fixes** (v68):
+  - Continue Watching no longer shows blank/skeleton tiles for entries missing artwork
+    (filtered out; a missing image now draws a labelled card, not a shimmer).
+  - Continue Watching row only appears when there is something to resume.
+  - DOWN from the billboard "Play" button now goes to the first row's first tile (was jumping to the
+    sidebar "Series" item) via `Modifier.focusProperties { down = firstTileRequester }`.
 
 ## Key files
-- `app/src/main/java/app/bizflix/tv/sources/SportsApi.kt` (NEW)
-- `app/src/main/java/app/bizflix/tv/ui/live/LiveChannelsActivity.kt` (NEW)
-- `app/src/main/java/app/bizflix/tv/ui/live/SportsActivity.kt` (NEW)
-- `app/src/main/java/app/bizflix/tv/ui/browse/Models.kt` (`TileKind.HUB`, `Actions` +3 hooks)
-- `app/src/main/java/app/bizflix/tv/ui/browse/ImmersiveBrowse.kt` (HUB card render + tileSize)
-- `app/src/main/java/app/bizflix/tv/ui/MainActivity.kt` (`buildLiveHubRow`, LIVE effect, diagnostics)
-- `app/src/main/AndroidManifest.xml` (+2 activities)
-- `app/src/main/java/app/bizflix/tv/ui/player/PlayerActivity.kt` (episode selector)
-- `app/src/main/java/app/bizflix/tv/tmdb/TmdbApi.kt` (`Episode : Serializable`)
+- `ui/live/LiveTvHubActivity.kt` (NEW) — Cinema Window page (preview, chips, tiles, match pills, favourites).
+- `ui/live/LiveChannelsActivity.kt` (NEW) — all channels grouped by genre.
+- `ui/live/SportsActivity.kt` (NEW) — Sports Board (Google News RSS) + Live Sports (ESPN).
+- `sources/SportsApi.kt` (NEW) — ESPN scoreboards (parallel) + Google News RSS, both defensive.
+- `ui/player/PlayerActivity.kt` — episode selector + live switcher panel + zap.
+- `ui/browse/ImmersiveBrowse.kt` — HUB tile render, focus down fix, missing-art fallback card.
+- `ui/browse/Models.kt` — `TileKind.HUB`, `Actions` hooks (`openLiveHub`, `openLiveChannels`, …).
+- `ui/MainActivity.kt` — hub actions, Continue Watching artwork filter, live-row builder.
+- `data/Library.kt` — `ChannelFav`, `favouriteChannels`, `lastWatchedChannel`.
+- `AndroidManifest.xml` — the 3 live activities.
 
-## Commands (TV adb)
+## Live TV sources — research findings (IMPORTANT)
+The user wants **premium/international channels** (ESPN, CNN, BBC, Sky, TNT…), NOT Indian/Bangla.
+Current Live TV = 35 bundled M3U playlists in `app/src/main/assets/livetv/` (mostly India/Bangla/Sun).
+I pulled and reverse-engineered the apps the user has installed on the TV:
+
+| App | Package | Where its live sources live | Extractable? |
+|-----|---------|------------------------------|--------------|
+| YouCine | `com.world.youcinetv` | Fully obfuscated native `.so` (`libjgcwy*`), no plain URLs in DEX | **No** |
+| Moviebox | `com.community.mbox.tv` | Live tab is an H5 page → `https://moviebox.ng/live/list`; data from their web backend | Only via runtime traffic |
+| Playfy TV | `com.playfy.tv` | Firebase **Remote Config** + backend; DEX has no playlist URLs | Only via runtime traffic |
+| Flixquest | `dev.beamlak.flixquest_v2` | Flutter (`libapp.so`); API base inside compiled Dart | Hard |
+| Sporty TV | `com.sporty.android.tv` | Not yet mined (44 MB APK pulled) | Unknown |
+| Brody's TV | `tv.brodys.free` | Already replicated for movies/series (MovixSource etc.) | Done |
+
+**Conclusion:** these apps do not bundle their live channel lists in the APK — the lists are fetched
+from their servers at runtime (Remote Config / H5 / obfuscated API). To replicate them exactly you need
+to capture the runtime traffic (MITM proxy on the TV, or `adb logcat` while the app plays) and copy the
+API host + JSON schema.
+
+**Practical recommendation (ready to build):** replace the Indian/Bangla M3Us with curated **free
+international** playlists that are publicly reachable — e.g. iptv-org category playlists
+(`https://iptv-org.github.io/iptv/categories/news.m3u`, `/sports.m3u`, `/movies.m3u`, plus country
+lists like `us.m3u`, `uk.m3u`). These include CNN, BBC World, Sky News, Bloomberg, CNBC, Al Jazeera,
+France 24, DW, NHK, etc. Drop them into `assets/livetv/` (the loader auto-discovers every `*.m3u`) and
+delete the Indian/Bangla files. This is the next source task unless the user prefers runtime capture.
+
+## Known gaps / next steps
+1. **Sources:** do the iptv-org swap above (or capture Moviebox/Playfy runtime traffic if exact parity
+   is required). SportsApi (ESPN) already works for Live Sports on the page.
+2. **Home focus polish:** row-to-row UP/DOWN and title visibility are improved but worth a visual pass.
+3. **External-app launcher row** (YouCine/Moviebox/Playfy deep links) — deferred; not started.
+4. **Trailer autoplay** — Ken Burns only (TMDB exposes YouTube keys only).
+
+## adb / verify commands
 ```
-adb -s 192.168.3.9:5555 install -r <apk>
+adb -s 192.168.3.9:5555 install -r bizflix-debug-vNN.apk
 adb -s 192.168.3.9:5555 shell am start -n app.bizflix.tv/.ui.MainActivity
-adb -s 192.168.3.9:5555 shell input tap 67 709        # open Live TV sidebar item
-adb -s 192.168.3.9:5555 shell uiautomator dump /sdcard/ui.xml
-adb -s 192.168.3.9:5555 shell cat /sdcard/ui.xml      # grep 'Live Channels' / 'Sports Board'
-adb -s 192.168.3.9:5555 shell logcat -d | grep Bizflix
+adb -s 192.168.3.9:5555 shell input tap 67 709        # sidebar Live TV -> Cinema Window
+adb -s 192.168.3.9:5555 shell uiautomator dump /sdcard/ui.xml && adb -s 192.168.3.9:5555 shell cat /sdcard/ui.xml
+adb -s 192.168.3.9:5555 shell logcat -d | grep -E "Bizflix|LiveTvRepo"
 ```
-Release APK URL pattern: `https://github.com/Bettbizz/mytv-brody-clone/releases/download/vNN/bizflix-debug.apk`
+Release APK URL: `https://github.com/Bettbizz/mytv-brody-clone/releases/download/vNN/bizflix-debug.apk`
 
-## Next steps (when wanted)
-- External apps row (YouCine, Moviebox, …) — deferred: old `app/bizzflix` tree has no launcher hooks for them.
-- Live TV source finding (some M3U streams may need headers/cookies; several providers already load).
-- Trailer autoplay (Ken Burns zoom only) — TMDB only exposes YouTube keys.
+## Pulled APKs (reference, on the build PC only)
+`%LOCALAPPDATA%\Temp\opencode\tvapps\` — youcine.apk, moviebox.apk, flixquest.apk, playfy.apk, sporty.apk.

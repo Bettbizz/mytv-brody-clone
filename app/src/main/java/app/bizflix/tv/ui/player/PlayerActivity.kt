@@ -187,7 +187,7 @@ class PlayerActivity : ComponentActivity() {
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
     private var job: Job? = null
-    private var episodeList: List<TmdbApi.Episode>? = null
+    private val episodeList = mutableStateOf<List<TmdbApi.Episode>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,7 +208,18 @@ class PlayerActivity : ComponentActivity() {
         year = intent.getIntExtra("year", 0)
         vote = intent.getDoubleExtra("vote", 0.0)
         @Suppress("UNCHECKED_CAST")
-        episodeList = intent.getSerializableExtra("episodeList") as? List<TmdbApi.Episode>
+        episodeList.value = intent.getSerializableExtra("episodeList") as? List<TmdbApi.Episode>
+        // If the episode list wasn't supplied (e.g. played from Continue Watching), fetch it here so
+        // the in-player Episodes panel always has something to show for a series.
+        if (isSeries && tmdbId > 0 && episodeList.value.isNullOrEmpty()) {
+            lifecycleScope.launch {
+                val eps = withContext(Dispatchers.IO) {
+                    runCatching { app.bizflix.tv.tmdb.TmdbApi().seasonEpisodes(tmdbId, season) }
+                        .getOrDefault(emptyList())
+                }
+                if (eps.isNotEmpty()) episodeList.value = eps
+            }
+        }
         Library.init(this)
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
 
@@ -627,7 +638,7 @@ class PlayerActivity : ComponentActivity() {
     /** Move to the next episode (next in the list, else S+1E1). */
     private fun nextEpisode() {
         if (!isSeries) return
-        val list = episodeList
+        val list = episodeList.value
         val next = list?.firstOrNull { it.number > episode }
         if (next != null) {
             chooseEpisode(next)
@@ -1047,7 +1058,7 @@ class PlayerActivity : ComponentActivity() {
             ) {
                 when (kind) {
                     Panel.EPISODES -> {
-                        val eps = episodeList ?: emptyList()
+                        val eps = episodeList.value ?: emptyList()
                         Text("Episodes", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
                         if (eps.isEmpty()) {
