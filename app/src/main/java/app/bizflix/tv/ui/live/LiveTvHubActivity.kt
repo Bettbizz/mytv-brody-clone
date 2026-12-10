@@ -116,9 +116,10 @@ class LiveTvHubActivity : ComponentActivity() {
         Library.init(this)
 
         val exo = ExoPlayer.Builder(this).build()
-        exo.volume = 0f
+        val startMuted = runCatching { Library.Settings.previewMuted }.getOrDefault(true)
+        exo.volume = if (startMuted) 0f else 1f
         player = exo
-        muted.value = true
+        muted.value = startMuted
         exo.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering.value = state == androidx.media3.common.Player.STATE_BUFFERING

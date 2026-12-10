@@ -307,6 +307,10 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         player = exo
+        runCatching {
+            val qh = when (Library.Settings.quality) { "1080p" -> 1080; "720p" -> 720; "480p" -> 480; else -> 0 }
+            if (qh > 0) chooseQuality(qh)
+        }
 
         setContent {
             BackHandler {
@@ -722,6 +726,11 @@ class PlayerActivity : ComponentActivity() {
         audioTracks.value = audio
         textTracks.value = text
         subsOn.value = anyTextSelected
+        // Honour the "subtitles on by default" setting when the stream has text tracks.
+        if (!anyTextSelected && text.isNotEmpty() && runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)) {
+            chooseSubs(text.first())
+            subsOn.value = true
+        }
         if (heights.isNotEmpty() && qualityChoice.value == 0) {
             qualityOptions.value = heights.distinct().sortedDescending()
                 .map { h ->

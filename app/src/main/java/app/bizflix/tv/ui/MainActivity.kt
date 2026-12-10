@@ -72,7 +72,8 @@ class MainActivity : ComponentActivity() {
             openLiveHub = { startActivity(Intent(this, LiveTvHubActivity::class.java)) },
             openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
             openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
-            openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) }
+            openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) },
+            openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) }
         )
 
         setContent {

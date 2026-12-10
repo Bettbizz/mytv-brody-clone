@@ -252,6 +252,7 @@ fun ImmersiveBrowseScreen(
             onSection = onSection,
             onSearch = actions.search,
             onLiveHub = actions.openLiveHub,
+            onSettings = actions.openSettings,
             onExit = onExit
         )
     }
@@ -280,6 +281,7 @@ private fun Sidebar(
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
     onLiveHub: () -> Unit,
+    onSettings: () -> Unit,
     onExit: () -> Unit
 ) {
     Column(
@@ -291,12 +293,20 @@ private fun Sidebar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
     ) {
-        Text(
-            text = "B",
-            color = BX.Red,
-            fontSize = if (compact) 30.sp else 36.sp,
-            fontWeight = FontWeight.Black
-        )
+        Box(
+            Modifier
+                .size(if (compact) 44.dp else 52.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onSettings),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "B",
+                color = BX.Red,
+                fontSize = if (compact) 30.sp else 36.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
         Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
 
         NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)

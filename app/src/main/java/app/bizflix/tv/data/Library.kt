@@ -78,6 +78,10 @@ object Library {
         var scoresTicker: Boolean
             get() = p().getBoolean("scores_ticker", false)
             set(v) { p().edit().putBoolean("scores_ticker", v).apply(); Library.version++ }
+        /** Start the Live TV preview muted (recommended). */
+        var previewMuted: Boolean
+            get() = p().getBoolean("preview_muted", true)
+            set(v) { p().edit().putBoolean("preview_muted", v).apply(); Library.version++ }
     }
 
     // ------------------------------------------------------------------ lists
