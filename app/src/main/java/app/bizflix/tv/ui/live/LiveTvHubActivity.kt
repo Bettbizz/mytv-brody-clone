@@ -321,7 +321,7 @@ class LiveTvHubActivity : ComponentActivity() {
 
 // ---------------------------------------------------------------------------- UI
 
-private val hubCategories = listOf("All", "News", "Sports", "Movies", "Kids", "Music", "Bangla", "Hindi")
+private val hubCategories = listOf("All", "News", "Sports", "Movies", "Documentary", "UK", "US")
 
 @Composable
 private fun LiveCinemaScreen(
