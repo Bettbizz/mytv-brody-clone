@@ -1090,16 +1090,24 @@ class PlayerActivity : ComponentActivity() {
                                         mod
                                             .fillMaxWidth()
                                             .heightIn(min = 52.dp)
-                                            .background(if (selected) BX.PanelHi else Color.Transparent, RoundedCornerShape(8.dp))
-                                            .border(1.dp, if (selected) BX.Red else Color.Transparent, RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (focused) Color.White.copy(alpha = 0.14f)
+                                                else if (selected) BX.PanelHi else Color.Transparent,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .border(
+                                                width = if (focused) 3.dp else 0.dp,
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
                                             .onFocusChanged { focused = it.isFocused }
                                             .clickable { chooseEpisode(ep); panel.value = null }
                                             .padding(horizontal = 14.dp, vertical = 8.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
-                                            "${ep.number}. ${ep.name}",
-                                            color = BX.Ink,
+                                            "${if (selected) "▶ " else ""}${ep.number}. ${ep.name}",
+                                            color = if (selected) BX.Red else BX.Ink,
                                             fontSize = 16.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                             maxLines = 1,

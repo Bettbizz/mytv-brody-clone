@@ -16,6 +16,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -154,6 +156,7 @@ class LiveTvHubActivity : ComponentActivity() {
                     },
                     isFav = { provider, index -> Library.isFavChannel(provider, index) },
                     favourites = Library.favouriteChannels,
+                    recent = Library.recentChannels,
                     onOpenFav = { f ->
                         Library.lastWatchedChannel = "${f.provider}:${f.index}"
                         openFullScreen(f.provider, f.index, f.name, f.logo)
@@ -176,8 +179,17 @@ class LiveTvHubActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Zap with CH+/CH- or UP/DOWN when a tile is focused; handled by focus changes below,
-        // but keep volume/sound keys simple: DPAD_CENTER is handled by Compose clickable.
+        // Like a phone video app: the preview starts muted and unmutes the moment a volume key
+        // is pressed (volume up/down keeps working through the system).
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN && muted.value) {
+                    muted.value = false
+                    player?.volume = 1f
+                }
+            }
+            else -> {}
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -288,6 +300,8 @@ class LiveTvHubActivity : ComponentActivity() {
 
     private fun openFullScreen(provider: String, index: Int, name: String, logo: String?) {
         player?.pause()
+        val group = allChannels.value.firstOrNull { it.first == provider && it.second == index }?.third?.group
+        Library.recordRecentChannel(provider, index, name, logo, group)
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
                 putExtra("tmdb_id", -1)
@@ -323,6 +337,23 @@ class LiveTvHubActivity : ComponentActivity() {
 
 private val hubCategories = listOf("All", "News", "Sports", "Movies", "Documentary", "UK", "US")
 
+/** UK sports channels (Sky, TNT, Eurosport) float to the top of the Sports/UK lists. */
+private fun ukSportsRank(name: String): Int = when {
+    name.contains("Sky Sports", true) -> 0
+    name.contains("TNT Sports", true) || name.contains("BT Sport", true) -> 1
+    name.contains("Eurosport", true) -> 2
+    name.contains("Premier Sports", true) || name.contains("Viaplay", true) -> 3
+    else -> 9
+}
+
+private fun sortForCategory(
+    list: List<Triple<String, Int, LiveChannel>>,
+    category: String
+): List<Triple<String, Int, LiveChannel>> =
+    if (category == "Sports" || category == "UK")
+        list.sortedWith(compareBy({ ukSportsRank(it.third.name) }, { it.third.name.lowercase() }))
+    else list
+
 @Composable
 private fun LiveCinemaScreen(
     allChannels: List<Triple<String, Int, LiveChannel>>,
@@ -341,6 +372,7 @@ private fun LiveCinemaScreen(
     onToggleFav: (String, Int, String, String?, String?) -> Unit,
     isFav: (String, Int) -> Boolean,
     favourites: List<Library.ChannelFav>,
+    recent: List<Library.ChannelFav>,
     onOpenFav: (Library.ChannelFav) -> Unit,
     onOpenMatch: (Match) -> Unit,
     onBack: () -> Unit
@@ -348,19 +380,27 @@ private fun LiveCinemaScreen(
     val scope = rememberCoroutineScope()
     var visibleChannels by remember(allChannels, category) {
         mutableStateOf(
-            if (category == "All") allChannels
-            else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) }
+            sortForCategory(
+                if (category == "All") allChannels
+                else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) },
+                category
+            )
         )
     }
     LaunchedEffect(category, allChannels) {
-        visibleChannels = if (category == "All") allChannels
+        val base = if (category == "All") allChannels
         else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(category, true) }
+        visibleChannels = sortForCategory(base, category)
     }
     // Merge favourites row (from Library) for the Favourites chip.
-    val favChannels = favourites
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
-        Column(Modifier.fillMaxSize().padding(start = 64.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 64.dp, bottom = 40.dp)
+        ) {
             // ---------- preview window ----------
             Box(
                 Modifier
@@ -416,14 +456,88 @@ private fun LiveCinemaScreen(
             ) {
                 hubCategories.forEach { c ->
                     val selected = c == category
+                    var chipFocused by remember { mutableStateOf(false) }
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) Color.White else Color(0xFF17181B))
+                            .background(
+                                when {
+                                    chipFocused -> Color.White
+                                    selected -> Color(0xFF3A3A3A)
+                                    else -> Color(0xFF17181B)
+                                }
+                            )
+                            .border(
+                                width = if (selected && !chipFocused) 2.dp else 0.dp,
+                                color = if (selected && !chipFocused) BX.Red else Color.Transparent,
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .onFocusChanged { chipFocused = it.isFocused }
                             .clickable { onSelectCategory(c) }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        Text(c, color = if (selected) Color.Black else Color(0xFFB3B3B3), fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                        Text(
+                            c,
+                            color = if (chipFocused) Color.Black else if (selected) Color.White else Color(0xFFB3B3B3),
+                            fontSize = 14.sp,
+                            fontWeight = if (selected || chipFocused) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // ---------- favourites ----------
+            if (favourites.isNotEmpty()) {
+                Text(
+                    "Favourites",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp)
+                )
+                LazyRow(
+                    Modifier.padding(top = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(favourites, key = { "fav_${it.provider}_${it.index}" }) { f ->
+                        ChannelTile(
+                            provider = f.provider,
+                            index = f.index,
+                            channel = LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null),
+                            fav = true,
+                            onFocused = {},
+                            onOpen = { onOpenFav(f) },
+                            onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) }
+                        )
+                    }
+                }
+            }
+
+            // ---------- recently played ----------
+            if (recent.isNotEmpty()) {
+                Text(
+                    "Recently played",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp)
+                )
+                LazyRow(
+                    Modifier.padding(top = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
+                        ChannelTile(
+                            provider = f.provider,
+                            index = f.index,
+                            channel = LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null),
+                            fav = isFav(f.provider, f.index),
+                            onFocused = {},
+                            onOpen = { onOpenFav(f) },
+                            onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) }
+                        )
                     }
                 }
             }
@@ -516,7 +630,6 @@ private fun ChannelTile(
                 .focusRequester(requester)
                 .onFocusChanged { st ->
                     focused = st.isFocused
-                    if (st.isFocused) onFocused()
                 }
                 .clickable(onClick = onOpen)
                 .border(

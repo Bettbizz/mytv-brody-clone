@@ -147,6 +147,18 @@ object Library {
         get() = prefs.getString("last_watched_channel", null)
         set(v) { prefs.edit().putString("last_watched_channel", v).apply(); version++ }
 
+    /** Recently played live channels (most recent first). */
+    var recentChannels: MutableList<ChannelFav>
+        get() = readChannelList("recent_channels")
+        set(v) = writeChannelList("recent_channels", v.take(20))
+
+    fun recordRecentChannel(provider: String, index: Int, name: String, logo: String?, group: String?) {
+        val list = recentChannels.toMutableList()
+        list.removeAll { it.provider == provider && it.index == index }
+        list.add(0, ChannelFav(provider, index, name, logo, group, System.currentTimeMillis()))
+        recentChannels = list
+    }
+
     /** Recently added to My List (for the "New" row). */
     var recentlyAdded: MutableList<Saved>
         get() = readList("recently_added")

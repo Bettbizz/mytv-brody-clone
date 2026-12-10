@@ -52,10 +52,15 @@ object SportsApi {
 
     private val gson = Gson()
 
-    /** league slug on espn -> display league name. Tried in parallel. */
+    /** league slug on espn -> display league name, ordered by priority (top = most wanted). */
     private val scoreboards = listOf(
         "soccer/eng.1" to "Premier League",
         "soccer/esp.1" to "La Liga",
+        "soccer/uefa.champions" to "Champions League",
+        "soccer/ken.1" to "Kenyan Premier League",
+        "soccer/caf.champions" to "CAF Champions League",
+        "soccer/caf.nations" to "Africa Cup of Nations",
+        "soccer/nga.1" to "Nigeria NPFL",
         "soccer/ita.1" to "Serie A",
         "soccer/ger.1" to "Bundesliga",
         "soccer/fra.1" to "Ligue 1",
@@ -69,7 +74,10 @@ object SportsApi {
         "tennis/atp" to "Tennis"
     )
 
-    /** Live + upcoming matches across the major leagues. */
+    private val leaguePriority: Map<String, Int> =
+        scoreboards.mapIndexed { i, (_, name) -> name to i }.toMap()
+
+    /** Live + upcoming matches, ordered: preferred leagues first, then LIVE, then upcoming. */
     suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
         val all = coroutineScope {
             val jobs = scoreboards.map { (slug, league) ->
@@ -86,6 +94,7 @@ object SportsApi {
         all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
             .sortedWith(
                 compareBy(
+                    { leaguePriority[it.league] ?: 99 },
                     { if (it.isLive) 0 else 1 },
                     { it.startTime ?: "" }
                 )

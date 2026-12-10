@@ -191,7 +191,7 @@ fun ImmersiveBrowseScreen(
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
                     onFocusHero = { pendingHero = it },
-                    onRowFocused = { scope.launch { listState.animateScrollToItem(rowIndex) } }
+                    onRowFocused = { }
                 )
             }
             if (visibleRows.isEmpty()) {
