@@ -67,7 +67,7 @@ object BX {
 
 // ---------------------------------------------------------------------------- icons
 
-enum class Ic { Play, Pause, Info, Search, Back, Back10, Fwd10, Next, Episodes, Subs, Quality, Plus, Check, Close }
+enum class Ic { Play, Pause, Info, Search, Back, Back10, Fwd10, Next, Episodes, Subs, Quality, Plus, Check, Close, Home, Series, Movies, Live }
 
 /** Hand-drawn icons so the app needs no icon library. */
 @Composable
@@ -153,6 +153,31 @@ private fun DrawScope.drawIcon(ic: Ic, color: Color) {
         Ic.Check -> {
             line(5f, 12.5f, 10f, 17.5f)
             line(10f, 17.5f, 19f, 7f)
+        }
+        Ic.Home -> {
+            val path = Path().apply {
+                moveTo(4f * u, 11f * u); lineTo(12f * u, 4f * u); lineTo(20f * u, 11f * u)
+                lineTo(20f * u, 20f * u); lineTo(4f * u, 20f * u); close()
+            }
+            drawPath(path, color, style = Stroke(w, join = StrokeJoin.Round))
+        }
+        Ic.Series -> {
+            box(3f, 5f, 21f, 16f)
+            line(9f, 20f, 15f, 20f)
+            line(12f, 16f, 12f, 20f)
+        }
+        Ic.Movies -> {
+            box(4f, 9f, 20f, 20f)
+            line(4f, 9f, 6f, 4f)
+            line(6f, 4f, 20f, 7f)
+            line(10f, 8.5f, 8.5f, 4.5f)
+            line(15f, 8f, 13.5f, 5.5f)
+        }
+        Ic.Live -> {
+            drawCircle(color, radius = 2f * u, center = p(12f, 12f))
+            line(7.5f, 7.5f, 6f, 6f); line(16.5f, 7.5f, 18f, 6f)
+            line(7.5f, 16.5f, 6f, 18f); line(16.5f, 16.5f, 18f, 18f)
+            circle(12f, 12f, 6.5f)
         }
         Ic.Close -> {
             line(6f, 6f, 18f, 18f)

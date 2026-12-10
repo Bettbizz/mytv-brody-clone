@@ -85,8 +85,8 @@ class TmdbApi {
     ) {
         val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" }
         val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
-        val genreNames: List<String> = emptyList() // populated from genreIds if needed
-        val matchPercent: Int? = null // populated from /search/multi if needed
+        val genreNames: List<String> get() = genreIds.orEmpty().mapNotNull { GENRES[it] }
+        val matchPercent: Int? get() = voteAverage?.takeIf { it > 0.0 }?.let { (it * 10).toInt() }
         val isTv: Boolean = mediaType == "tv"
     }
 
@@ -94,6 +94,14 @@ class TmdbApi {
 
     /** Build full TMDB image URL for a given width (w342, w500, w780, w1280, original). */
     companion object {
+        val GENRES = mapOf(
+            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
+            99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
+            27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance",
+            878 to "Sci-Fi", 10770 to "TV Movie", 53 to "Thriller", 10752 to "War", 37 to "Western",
+            10759 to "Action & Adventure", 10762 to "Kids", 10763 to "News", 10764 to "Reality",
+            10765 to "Sci-Fi & Fantasy", 10766 to "Soap", 10767 to "Talk", 10768 to "War & Politics"
+        )
         fun image(path: String?, width: String): String? = path?.let { "https://image.tmdb.org/t/p/$width$it" }
     }
 
@@ -119,7 +127,7 @@ class TmdbApi {
         val matchPercent: Int? = null // populated from /search/multi if needed
     }
 
-    private fun fetchList(endpoint: String): List<Title> {
+    private fun fetchList(endpoint: String, forceType: String? = null): List<Title> {
         val url = "https://api.themoviedb.org/3$endpoint&language=en-US&page=1"
         val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
         val results = (json["results"] as? List<Map<String, Any>>) ?: return emptyList()
@@ -135,7 +143,7 @@ class TmdbApi {
                     firstAirDate = map["first_air_date"] as? String,
                     voteAverage = (map["vote_average"] as? Number)?.toDouble(),
                     genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
-                    mediaType = map["media_type"] as? String
+                    mediaType = forceType ?: (map["media_type"] as? String)
                 )
             } catch (e: Exception) { null }
         }
@@ -145,6 +153,56 @@ class TmdbApi {
     fun topRated(): List<Title> = fetchList("/movie/top_rated?api_key=$apiKey")
     fun popularMovies(): List<Title> = fetchList("/movie/popular?api_key=$apiKey")
     fun discoverByGenre(genreId: Int): List<Title> = fetchList("/discover/movie?api_key=$apiKey&with_genres=$genreId")
+
+    fun popularSeries(): List<Title> = fetchList("/tv/popular?api_key=$apiKey", "tv")
+    fun topRatedSeries(): List<Title> = fetchList("/tv/top_rated?api_key=$apiKey", "tv")
+    fun airingSeries(): List<Title> = fetchList("/tv/on_the_air?api_key=$apiKey", "tv")
+    fun nowPlaying(): List<Title> = fetchList("/movie/now_playing?api_key=$apiKey", "movie")
+    fun upcoming(): List<Title> = fetchList("/movie/upcoming?api_key=$apiKey", "movie")
+    fun moviesByGenre(genreId: Int): List<Title> = fetchList("/discover/movie?api_key=$apiKey&with_genres=$genreId", "movie")
+    fun seriesByGenre(genreId: Int): List<Title> = fetchList("/discover/tv?api_key=$apiKey&with_genres=$genreId", "tv")
+    fun similar(id: Int, isTv: Boolean): List<Title> =
+        fetchList("/${if (isTv) "tv" else "movie"}/$id/recommendations?api_key=$apiKey", if (isTv) "tv" else "movie")
+
+    /** Extra facts for the details page. */
+    data class Extra(
+        val runtimeMinutes: Int?,
+        val genres: List<String>,
+        val seasons: List<SeasonInfo>,
+        val tagline: String?
+    )
+    data class SeasonInfo(val number: Int, val episodeCount: Int, val name: String)
+    data class Episode(
+        val number: Int, val name: String, val overview: String?, val stillPath: String?, val runtime: Int?
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    fun extra(id: Int, isTv: Boolean): Extra? = try {
+        val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$id?api_key=$apiKey&language=en-US"
+        val m = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val runtime = (m["runtime"] as? Number)?.toInt()
+            ?: ((m["episode_run_time"] as? List<*>)?.firstOrNull() as? Number)?.toInt()
+        val genres = (m["genres"] as? List<Map<String, Any>>)?.mapNotNull { it["name"] as? String }.orEmpty()
+        val seasons = (m["seasons"] as? List<Map<String, Any>>).orEmpty().mapNotNull { sm ->
+            val n = (sm["season_number"] as? Number)?.toInt() ?: return@mapNotNull null
+            if (n == 0) return@mapNotNull null
+            SeasonInfo(n, (sm["episode_count"] as? Number)?.toInt() ?: 0, (sm["name"] as? String) ?: "Season $n")
+        }
+        Extra(runtime, genres, seasons, (m["tagline"] as? String)?.takeIf { it.isNotBlank() })
+    } catch (e: Exception) { null }
+
+    @Suppress("UNCHECKED_CAST")
+    fun seasonEpisodes(tvId: Int, season: Int): List<Episode> = try {
+        val url = "https://api.themoviedb.org/3/tv/$tvId/season/$season?api_key=$apiKey&language=en-US"
+        val m = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        (m["episodes"] as? List<Map<String, Any>>).orEmpty().mapNotNull { em ->
+            val n = (em["episode_number"] as? Number)?.toInt() ?: return@mapNotNull null
+            Episode(
+                n, (em["name"] as? String) ?: "Episode $n", em["overview"] as? String,
+                em["still_path"] as? String, (em["runtime"] as? Number)?.toInt()
+            )
+        }
+    } catch (e: Exception) { emptyList() }
 
     fun getTitleDetail(id: Int, isTv: Boolean): TitleDetail? {
         val endpoint = if (isTv) "/tv/$id" else "/movie/$id"

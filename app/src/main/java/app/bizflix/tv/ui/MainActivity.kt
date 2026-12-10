@@ -17,28 +17,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.bizflix.tv.R
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.tmdb.Title
@@ -47,15 +29,21 @@ import app.bizflix.tv.ui.browse.Actions
 import app.bizflix.tv.ui.browse.Hero
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
 import app.bizflix.tv.ui.browse.RowSpec
+import app.bizflix.tv.ui.browse.Section
 import app.bizflix.tv.ui.browse.Tile
 import app.bizflix.tv.ui.browse.TileKind
 import app.bizflix.tv.ui.browse.toTile
+import app.bizflix.tv.ui.details.DetailsActivity
 import app.bizflix.tv.ui.player.PlayerActivity
+import app.bizflix.tv.ui.search.SearchActivity
 import app.bizflix.tv.ui.theme.BX
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** New Bizflix home screen: immersive billboard + rows. */
+/** Bizflix home screen: left rail + immersive billboard + section rows. */
 class MainActivity : ComponentActivity() {
 
     private val tmdb = TmdbApi()
@@ -73,33 +61,35 @@ class MainActivity : ComponentActivity() {
         }, 4000)
 
         val actions = Actions(
-            openDetails = { title -> playTitle(title, 1, 1) },
+            openDetails = { title -> openDetails(title) },
             play = { title, season, episode -> playTitle(title, season, episode) },
-            playLive = { provider, index, name -> playLive(provider, index, name) }
+            playLive = { provider, index, name -> playLive(provider, index, name) },
+            search = { startActivity(Intent(this, SearchActivity::class.java)) }
         )
 
         setContent {
             MaterialTheme {
-                var splashDone by remember { mutableStateOf(false) }
-                Box(Modifier.fillMaxSize().background(BX.Black)) {
-                    // Home loads underneath the splash so it is ready when the logo fades.
-                    BizflixHome(
-                        tmdb = tmdb,
-                        actions = actions,
-                        onExit = { finish() }
-                    )
-                    if (!splashDone) BizflixSplash { splashDone = true }
-                }
+                BizflixApp(
+                    tmdb = tmdb,
+                    actions = actions,
+                    onExit = { finish() }
+                )
             }
         }
+    }
+
+    private fun openDetails(title: Title) {
+        startActivity(
+            Intent(this, DetailsActivity::class.java).apply {
+                putTitle(this, title)
+            }
+        )
     }
 
     private fun playTitle(title: Title, season: Int, episode: Int) {
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
-                putExtra("tmdb_id", title.id)
-                putExtra("name", title.name)
-                putExtra("is_series", title.isTv)
+                putTitle(this, title)
                 putExtra("season", season)
                 putExtra("episode", episode)
             }
@@ -118,49 +108,87 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Shared intent extras so the details and player screens can rebuild the title. */
+internal fun putTitle(intent: Intent, title: Title) {
+    intent.putExtra("tmdb_id", title.id)
+    intent.putExtra("name", title.name)
+    intent.putExtra("is_series", title.isTv)
+    intent.putExtra("poster", title.posterPath)
+    intent.putExtra("backdrop", title.backdropPath)
+    intent.putExtra("overview", title.overview)
+    intent.putExtra("year", title.year ?: 0)
+    intent.putExtra("vote", title.voteAverage ?: 0.0)
+}
+
 @Composable
-private fun BizflixHome(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
-    var rows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
+private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
+    var section by remember { mutableStateOf(Section.HOME) }
+    var remoteRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
+    var liveRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var liveLoading by remember { mutableStateOf(false) }
+    var liveStarted by remember { mutableStateOf(false) }
+    val appScope = rememberCoroutineScope()
+
+    // Any library change (mark watched, add to list) rebuilds the local rows.
+    val libVersion = Library.version
+    val localRows = remember(libVersion, actions) { buildLocalRows(actions) }
 
     LaunchedEffect(Unit) {
-        // Phase 1: movies/series rows so the home screen appears immediately.
         val base = withContext(Dispatchers.IO) {
-            runCatching { buildMovieRows(tmdb, actions) }
-                .onFailure { Log.e("Bizflix", "Failed to build movie rows", it) }
+            runCatching { buildTmdbRows(tmdb, actions) }
+                .onFailure { Log.e("Bizflix", "Failed to build TMDB rows", it) }
                 .getOrDefault(emptyList())
         }
-        rows = base
-        if (base.isNotEmpty()) loading = false
-
-        // Phase 2: Live TV rows arrive provider by provider, appended as they parse.
-        val accumulated = base.toMutableList()
-        withContext(Dispatchers.IO) {
-            val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
-            for (provider in providers) {
-                val row = runCatching { buildLiveRow(provider, actions) }.getOrNull() ?: continue
-                if (row.tiles.isEmpty()) continue
-                accumulated += row
-                val snapshot = accumulated.toList()
-                withContext(Dispatchers.Main) {
-                    rows = snapshot
-                    loading = false
-                }
-            }
-        }
-        withContext(Dispatchers.Main) { loading = false }
+        remoteRows = base
+        loading = false
     }
 
-    if (loading) {
+    // Live TV is parsed only when its section is opened, provider by provider. It runs in the
+    // screen scope (not the section-keyed effect) so switching away and back does not cancel it.
+    LaunchedEffect(section) {
+        if (section == Section.LIVE && !liveStarted) {
+            liveStarted = true
+            appScope.launch {
+                liveLoading = true
+                val accumulated = mutableListOf<RowSpec>()
+                val providers = withContext(Dispatchers.IO) {
+                    runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
+                }
+                for (provider in providers) {
+                    val row = withContext(Dispatchers.IO) {
+                        runCatching { buildLiveRow(provider, actions) }.getOrNull()
+                    } ?: continue
+                    if (row.tiles.isEmpty()) continue
+                    accumulated += row
+                    liveRows = accumulated.toList()
+                }
+                liveLoading = false
+            }
+        }
+    }
+
+    val rows = remember(localRows, remoteRows, liveRows) { localRows + remoteRows + liveRows }
+
+    if (loading && rows.isEmpty()) {
         Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = BX.Red)
         }
     } else {
-        ImmersiveBrowseScreen(rows = rows, actions = actions, onExit = onExit)
+        ImmersiveBrowseScreen(
+            section = section,
+            rows = rows,
+            loading = loading || liveLoading,
+            actions = actions,
+            onSection = { section = it },
+            onExit = onExit
+        )
     }
 }
 
-private fun buildMovieRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
+// ---------------------------------------------------------------------------- rows
+
+private fun buildLocalRows(actions: Actions): List<RowSpec> {
     val rows = mutableListOf<RowSpec>()
 
     val resume = Library.continueWatching.map { saved ->
@@ -172,47 +200,73 @@ private fun buildMovieRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> {
             playOnClick = true
         )
     }
-    if (resume.isNotEmpty()) rows += RowSpec("continue", "Continue Watching", resume)
+    if (resume.isNotEmpty()) {
+        rows += RowSpec("continue", "Continue Watching", resume, setOf(Section.HOME, Section.LIST))
+    }
 
     val mine = Library.myList.map { saved ->
         saved.toTitle().toTile(
             kind = TileKind.POSTER,
             actions = actions,
             season = saved.season,
-            episode = saved.episode,
-            playOnClick = true
+            episode = saved.episode
         )
     }
-    if (mine.isNotEmpty()) rows += RowSpec("mylist", "My List", mine)
-
-    val trending = tmdb.trending()
-    if (trending.isNotEmpty()) {
-        rows += RowSpec(
-            "trending",
-            "Trending Now",
-            trending.map { title -> title.toTile(TileKind.LANDSCAPE, actions, playOnClick = true) }
-        )
-    }
-
-    val topRated = tmdb.topRated()
-    if (topRated.isNotEmpty()) {
-        rows += RowSpec(
-            "toprated",
-            "Top Rated",
-            topRated.map { title -> title.toTile(TileKind.POSTER, actions) }
-        )
-    }
-
-    val popular = tmdb.popularMovies()
-    if (popular.isNotEmpty()) {
-        rows += RowSpec(
-            "popular",
-            "Popular Movies",
-            popular.map { title -> title.toTile(TileKind.POSTER, actions) }
-        )
+    if (mine.isNotEmpty()) {
+        rows += RowSpec("mylist", "My List", mine, setOf(Section.HOME, Section.LIST))
     }
 
     return rows
+}
+
+private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> = coroutineScope {
+    suspend fun fetch(block: () -> List<Title>): List<Title> =
+        withContext(Dispatchers.IO) { runCatching(block).getOrDefault(emptyList()) }
+
+    val trending = async { fetch { tmdb.trending() } }
+    val nowPlaying = async { fetch { tmdb.nowPlaying() } }
+    val upcoming = async { fetch { tmdb.upcoming() } }
+    val popularMovies = async { fetch { tmdb.popularMovies() } }
+    val topMovies = async { fetch { tmdb.topRated() } }
+    val popularSeries = async { fetch { tmdb.popularSeries() } }
+    val topSeries = async { fetch { tmdb.topRatedSeries() } }
+    val airingSeries = async { fetch { tmdb.airingSeries() } }
+
+    listOfNotNull(
+        sectionRow("trending", "Trending Now", trending.await(), TileKind.LANDSCAPE,
+            setOf(Section.HOME), actions),
+        sectionRow("new_releases", "New Releases", nowPlaying.await(), TileKind.POSTER,
+            setOf(Section.HOME, Section.MOVIES), actions),
+        sectionRow("popular_series", "Popular Series", popularSeries.await(), TileKind.POSTER,
+            setOf(Section.HOME, Section.SERIES), actions),
+        sectionRow("top_movies", "Top Rated Movies", topMovies.await(), TileKind.POSTER,
+            setOf(Section.HOME, Section.MOVIES), actions),
+        sectionRow("upcoming", "Coming Soon", upcoming.await(), TileKind.POSTER,
+            setOf(Section.MOVIES), actions),
+        sectionRow("popular_movies", "Popular Movies", popularMovies.await(), TileKind.LANDSCAPE,
+            setOf(Section.MOVIES), actions),
+        sectionRow("top_series", "Top Rated Series", topSeries.await(), TileKind.LANDSCAPE,
+            setOf(Section.SERIES), actions),
+        sectionRow("airing", "Currently Airing", airingSeries.await(), TileKind.POSTER,
+            setOf(Section.SERIES), actions)
+    )
+}
+
+private fun sectionRow(
+    id: String,
+    title: String,
+    titles: List<Title>,
+    kind: TileKind,
+    sections: Set<Section>,
+    actions: Actions
+): RowSpec? {
+    if (titles.isEmpty()) return null
+    return RowSpec(
+        id = id,
+        title = title,
+        tiles = titles.map { it.toTile(kind, actions) },
+        sections = sections
+    )
 }
 
 private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
@@ -239,65 +293,5 @@ private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
             onClick = { actions.playLive(provider, index, channel.name) }
         )
     }
-    return RowSpec("live_$provider", provider, tiles)
-}
-
-
-/**
- * Launch animation: the red "b" punches in from small with a glow, the wordmark spreads out
- * under it, then the whole thing fades to reveal the home screen.
- */
-@Composable
-private fun BizflixSplash(onDone: () -> Unit) {
-    val logoScale = remember { Animatable(0.55f) }
-    val logoAlpha = remember { Animatable(0f) }
-    val wordAlpha = remember { Animatable(0f) }
-    val wordSpread = remember { Animatable(0f) }
-    val overall = remember { Animatable(1f) }
-
-    LaunchedEffect(Unit) {
-        coroutineScope {
-            launch { logoAlpha.animateTo(1f, tween(450)) }
-            launch { logoScale.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
-            launch {
-                kotlinx.coroutines.delay(550)
-                wordAlpha.animateTo(1f, tween(500))
-            }
-            launch {
-                kotlinx.coroutines.delay(550)
-                wordSpread.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
-            }
-        }
-        kotlinx.coroutines.delay(500)
-        overall.animateTo(0f, tween(450))
-        onDone()
-    }
-
-    Box(
-        Modifier.fillMaxSize().background(BX.Black).alpha(overall.value),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(
-                painter = painterResource(R.drawable.bizflix_b),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(220.dp)
-                    .graphicsLayer {
-                        scaleX = logoScale.value
-                        scaleY = logoScale.value
-                        alpha = logoAlpha.value
-                    }
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "BIZFLIX",
-                color = BX.Red,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Black,
-                style = TextStyle(letterSpacing = (2f + 14f * wordSpread.value).sp),
-                modifier = Modifier.alpha(wordAlpha.value)
-            )
-        }
-    }
+    return RowSpec("live_$provider", provider, tiles, setOf(Section.LIVE))
 }

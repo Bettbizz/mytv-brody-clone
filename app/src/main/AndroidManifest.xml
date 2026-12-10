@@ -46,5 +46,17 @@
             android:name=".ui.player.PlayerActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.details.DetailsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.search.SearchActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
     </application>
 </manifest>
