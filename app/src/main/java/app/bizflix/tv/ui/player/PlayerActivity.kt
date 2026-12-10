@@ -1085,28 +1085,50 @@ class PlayerActivity : ComponentActivity() {
         val angle by t.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
             label = "resolveAngle"
         )
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             Box(contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(150.dp)) {
-                    val stroke = 9.dp.toPx()
-                    val inset = stroke / 2f
-                    val arcSize = Size(size.width - stroke, size.height - stroke)
-                    val topLeft = Offset(inset, inset)
-                    // faint track
-                    drawArc(
-                        color = Color(0xFF232326), startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                        topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
-                    // revolving red segment
-                    drawArc(
-                        color = BX.Red, startAngle = angle, sweepAngle = 110f, useCenter = false,
-                        topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
+                    val maxW = 12.dp.toPx()
+                    val minW = 1.2.dp.toPx()
+                    val radius = (size.minDimension - maxW) / 2f
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val topLeft = Offset(cx - radius, cy - radius)
+                    val arcSize = Size(radius * 2f, radius * 2f)
+                    val sweep = 165f
+                    val segments = 56
+
+                    // Soft glow behind the arc.
+                    for (i in 0 until segments) {
+                        val f = 1f - i / (segments - 1f)          // thick -> thin
+                        val w = (minW + (maxW - minW) * f) * 2.1f
+                        val a0 = angle + sweep * (i / segments.toFloat())
+                        val seg = sweep / segments + 0.8f
+                        drawArc(
+                            color = BX.Red.copy(alpha = 0.07f),
+                            startAngle = a0, sweepAngle = seg, useCenter = false,
+                            topLeft = topLeft, size = arcSize,
+                            style = Stroke(width = w, cap = StrokeCap.Butt)
+                        )
+                    }
+                    // Crisp tapered arc: thick at the leading end, tapering to a point.
+                    for (i in 0 until segments) {
+                        val f = 1f - i / (segments - 1f)
+                        val w = minW + (maxW - minW) * f
+                        val a0 = angle + sweep * (i / segments.toFloat())
+                        val seg = sweep / segments + 0.8f
+                        drawArc(
+                            color = BX.Red,
+                            startAngle = a0, sweepAngle = seg, useCenter = false,
+                            topLeft = topLeft, size = arcSize,
+                            style = Stroke(width = w, cap = StrokeCap.Butt)
+                        )
+                    }
                 }
-                Text("${(p * 100).toInt()}%", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("${(p * 100).toInt()}%", color = Color(0xFFF2F2F2), fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
