@@ -116,7 +116,7 @@ fun ImmersiveBrowseScreen(
         val edge = rail + if (compact) 20.dp else 32.dp
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-        val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.52f
+        val rowsTop = if (compact) maxHeight * 0.60f else maxHeight * 0.56f
 
         // ---------- backdrop, slowly zooming (Ken Burns) ----------
         Crossfade(targetState = focusedHero?.backdropUrl, label = "backdrop") { url ->
