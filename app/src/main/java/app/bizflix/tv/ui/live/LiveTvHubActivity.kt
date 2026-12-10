@@ -9,6 +9,12 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -811,101 +818,270 @@ private fun SportsSidePanel(modifier: Modifier, matches: List<Match>, onOpenMatc
         }
     }
 
-    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF191A1F), Color(0xFF121317)))).padding(14.dp)) {
-        Text("Live sports", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
+    val accent = if (league == "Top 5") BX.Red else leagueAccent(league)
+    val liveCount = shown.count { it.state == "LIVE" }
+
+    Column(
+        modifier
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B1D24), Color(0xFF101115))))
+            .padding(14.dp)
+    ) {
+        // Header: accent bar + title + live counter
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+            Spacer(Modifier.width(8.dp))
+            Text("Live sports", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.weight(1f))
+            if (liveCount > 0) {
+                LivePill("$liveCount LIVE")
+            } else if (shown.isNotEmpty()) {
+                Text("${shown.size} fixtures", color = Color(0xFF8A8F9A), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+        }
         Spacer(Modifier.height(10.dp))
-        // All filter buttons on ONE row
+        // Status filters + league chips on one scrollable row
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { FilterChip("TOP", filter == SportsFilter.TOP) { filter = SportsFilter.TOP } }
-            item { FilterChip("LIVE", filter == SportsFilter.LIVE) { filter = SportsFilter.LIVE } }
-            item { FilterChip("NEXT", filter == SportsFilter.UPCOMING) { filter = SportsFilter.UPCOMING } }
-            item { FilterChip("FT", filter == SportsFilter.FINISHED) { filter = SportsFilter.FINISHED } }
+            item { FilterChip("TOP", filter == SportsFilter.TOP, accent = BX.Red) { filter = SportsFilter.TOP } }
+            item { FilterChip("LIVE", filter == SportsFilter.LIVE, accent = BX.Red, dot = true) { filter = SportsFilter.LIVE } }
+            item { FilterChip("NEXT", filter == SportsFilter.UPCOMING, accent = Color(0xFF5B9BFF)) { filter = SportsFilter.UPCOMING } }
+            item { FilterChip("FT", filter == SportsFilter.FINISHED, accent = Color(0xFF9AA0AA)) { filter = SportsFilter.FINISHED } }
             item { Spacer(Modifier.width(4.dp)) }
-            items(leagues) { lg -> FilterChip(shortLeague(lg), league == lg) { league = lg } }
+            items(leagues) { lg ->
+                val la = if (lg == "Top 5") BX.Red else leagueAccent(lg)
+                FilterChip(shortLeague(lg), league == lg, accent = la) { league = lg }
+            }
         }
         Spacer(Modifier.height(10.dp))
         if (shown.isEmpty()) {
-            Text(
-                when (filter) {
-                    SportsFilter.TOP -> "No matches in the top leagues right now."
-                    SportsFilter.LIVE -> "No live matches now."
-                    SportsFilter.FINISHED -> "No finished matches."
-                    SportsFilter.UPCOMING -> "No upcoming matches."
-                },
-                color = Color(0xFFB3B3B3), fontSize = 13.sp
-            )
+            Column(
+                Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.width(36.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.6f)))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    when (filter) {
+                        SportsFilter.TOP -> "No matches in these competitions right now."
+                        SportsFilter.LIVE -> "No live matches now."
+                        SportsFilter.FINISHED -> "No finished matches."
+                        SportsFilter.UPCOMING -> "No upcoming matches."
+                    },
+                    color = Color(0xFF8A8F9A), fontSize = 12.sp
+                )
+            }
         } else {
             LazyColumn(
                 state = listState,
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(shown, key = { "${it.home}|${it.away}|${it.startTime}" }) { m ->
                     MatchCard(m, now, onOpenMatch) { focused -> if (focused) userActive = true }
+                }
+                item {
+                    Text(
+                        "OK to watch  ·  chips change competition",
+                        color = Color(0xFF6E737D), fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+                    )
                 }
             }
         }
     }
 }
 
+// Accent colour per competition — enough colour to tell leagues apart, not garish.
+private fun leagueAccent(league: String): Color = when {
+    league.contains("Premier League", true) -> Color(0xFF7C5CD6)
+    league.contains("Champions League", true) -> Color(0xFF3D7BFF)
+    league.contains("La Liga", true) -> Color(0xFFE0603F)
+    league.contains("Serie A", true) -> Color(0xFF35B27A)
+    league.contains("Ligue 1", true) -> Color(0xFFE3B341)
+    league.contains("Europa League", true) -> Color(0xFFF0803C)
+    league.contains("Conference League", true) -> Color(0xFF2FB39B)
+    league.contains("FA Cup", true) || league.contains("Carabao", true) -> Color(0xFFD85C6A)
+    league.contains("World Cup", true) -> Color(0xFFC25A7E)
+    league.contains("European Championship", true) -> Color(0xFF5B8CE6)
+    league.contains("Nations League", true) -> Color(0xFF64A0DA)
+    league.contains("Africa Cup", true) -> Color(0xFF3DB56B)
+    league.contains("Copa America", true) -> Color(0xFF607BE0)
+    league.contains("International", true) -> Color(0xFF8A90A0)
+    league.contains("Kenyan", true) -> Color(0xFF35B39B)
+    league.contains("CAF", true) -> Color(0xFF3DB56B)
+    league.contains("Bundesliga", true) -> Color(0xFFD14B4B)
+    else -> Color(0xFF7A808C)
+}
+
 @Composable
-private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun LivePill(text: String) {
+    val transition = rememberInfiniteTransition(label = "live")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveAlpha"
+    )
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(BX.Red.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red.copy(alpha = alpha)))
+        Spacer(Modifier.width(5.dp))
+        Text(text, color = BX.Red, fontSize = 9.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, accent: Color, dot: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Box(
+    Row(
         Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (focused) Color.White else if (selected) Color(0xFF3A3A3A) else Color(0xFF202126))
-            .border(if (selected && !focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(12.dp))
+            .background(if (focused) Color.White else if (selected) accent.copy(alpha = 0.22f) else Color(0xFF202127))
+            .border(
+                width = if (selected && !focused) 1.5.dp else 0.dp,
+                color = if (selected && !focused) accent else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp)
-    ) { Text(label, color = if (focused) Color.Black else Color.White, fontSize = 11.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium) }
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (dot) {
+            Box(Modifier.size(5.dp).clip(RoundedCornerShape(3.dp)).background(if (focused) Color.Black else accent))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(
+            label,
+            color = if (focused) Color.Black else if (selected) accent else Color(0xFFAEB3BD),
+            fontSize = 11.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
+        )
+    }
 }
 
 @Composable
 private fun MatchCard(m: Match, now: Long, onOpenMatch: (Match) -> Unit, onFocusChange: (Boolean) -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
     val start = parseStart(m.startTime)
+    val accent = leagueAccent(m.league)
+    val live = m.state == "LIVE"
+    val isFinal = m.state == "FINAL"
+    val showScore = live || isFinal
+    val scale by animateFloatAsState(if (focused) 1.02f else 1f, tween(120), label = "cardScale")
+
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color.White.copy(alpha = 0.14f) else Color(0xFF1C1D22))
-            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(accent.copy(alpha = if (focused) 0.30f else 0.14f), Color(0xFF17181E))
+                )
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else accent.copy(alpha = 0.40f),
+                shape = RoundedCornerShape(12.dp)
+            )
             .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
             .clickable { onOpenMatch(m) }
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
-        Text("${m.home}  v  ${m.away}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(m.league, color = Color(0xFF9A9A9A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LeaguePill(m.league, accent)
+            Spacer(Modifier.weight(1f))
+            StatusText(m, start, now, live)
+        }
+        Spacer(Modifier.height(7.dp))
+        TeamRow(m.homeLogo, m.home, if (showScore) m.homeScore else null, showScore, live, accent)
+        Spacer(Modifier.height(5.dp))
+        TeamRow(m.awayLogo, m.away, if (showScore) m.awayScore else null, showScore, live, accent)
+        if (!isFinal) {
+            Spacer(Modifier.height(6.dp))
+            val kickoff = if (live) channelForLeague(m.league) else null
+            val line = when {
+                kickoff != null -> "On $kickoff"
+                start != null -> "${fmtDate(start)} · ${fmtTime(start)}"
+                else -> ""
+            }
+            if (line.isNotBlank()) {
+                Text(line, color = Color(0xFF8A8F9A), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
 
-        val score = if (m.homeScore != null && m.awayScore != null) "${m.homeScore} - ${m.awayScore}" else null
-        when (m.state) {
-            "LIVE" -> {
-                Text(matchClock(m), color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                if (score != null) Text(score, color = BX.Green, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                channelForLeague(m.league)?.let { OnChannel(it) }
-            }
-            "FINAL" -> {
-                Text("FT", color = Color(0xFF8A8A8A), fontSize = 12.sp, fontWeight = FontWeight.Black)
-                if (score != null) Text(score, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
-            }
-            else -> {
-                // Upcoming: date/time, or a kickoff countdown inside 24h.
-                if (start != null) {
-                    val diff = start - now
-                    if (diff in 0..(24L * 3600 * 1000)) {
-                        Text("Kicks off in", color = Color(0xFFB9B9B9), fontSize = 11.sp)
-                        Text(countdown(diff), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
-                    } else {
-                        Text(fmtDate(start), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(fmtTime(start), color = Color(0xFFB9B9B9), fontSize = 12.sp)
-                    }
-                } else {
-                    Text("TBD", color = Color(0xFFB9B9B9), fontSize = 12.sp)
-                }
-                channelForLeague(m.league)?.let { OnChannel(it) }
-            }
+@Composable
+private fun LeaguePill(league: String, accent: Color) {
+    Row(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = 0.16f)).padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(5.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+        Spacer(Modifier.width(4.dp))
+        Text(shortLeague(league), color = accent, fontSize = 9.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun StatusText(m: Match, start: Long?, now: Long, live: Boolean) {
+    when {
+        live -> Row(verticalAlignment = Alignment.CenterVertically) {
+            val transition = rememberInfiniteTransition(label = "dot")
+            val alpha by transition.animateFloat(
+                initialValue = 0.35f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "dotAlpha"
+            )
+            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red.copy(alpha = alpha)))
+            Spacer(Modifier.width(4.dp))
+            Text(matchClock(m), color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Black)
+        }
+        m.state == "FINAL" -> Text("FT", color = Color(0xFF9AA0AA), fontSize = 10.sp, fontWeight = FontWeight.Black)
+        start != null -> {
+            val diff = start - now
+            if (diff in 0..(24L * 3600 * 1000))
+                Text("in ${countdown(diff)}", color = Color(0xFF6FD3A2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            else
+                Text(fmtTime(start), color = Color(0xFFAEB3BD), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        else -> Text("TBD", color = Color(0xFF8A8F9A), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun TeamRow(logo: String?, name: String, score: Int?, showScore: Boolean, live: Boolean, accent: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TeamBadge(logo, name, accent)
+        Spacer(Modifier.width(7.dp))
+        Text(
+            name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+        )
+        if (showScore) {
+            Text(
+                score?.toString() ?: "—",
+                color = if (live) BX.Green else Color.White,
+                fontSize = 16.sp, fontWeight = FontWeight.Black
+            )
+        }
+    }
+}
+
+@Composable
+private fun TeamBadge(logo: String?, name: String, accent: Color) {
+    Box(
+        Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!logo.isNullOrBlank()) {
+            coil.compose.AsyncImage(
+                model = logo, contentDescription = name,
+                modifier = Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit
+            )
+        } else {
+            Text(name.take(2).uppercase(), color = accent, fontSize = 7.sp, fontWeight = FontWeight.Black)
         }
     }
 }

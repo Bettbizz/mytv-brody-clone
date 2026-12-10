@@ -37,7 +37,10 @@ object SportsApi {
         val state: String,
         val clock: String? = null,
         val startTime: String? = null,
-        val link: String? = null
+        val link: String? = null,
+        val homeLogo: String? = null,
+        val awayLogo: String? = null,
+        val leagueLogo: String? = null
     ) {
         val isLive: Boolean get() = state == "LIVE"
     }
@@ -186,7 +189,10 @@ object SportsApi {
                         state = state,
                         clock = clock,
                         startTime = livescoreDateToIso(ev["Esd"] as? String),
-                        link = null
+                        link = null,
+                        homeLogo = t1?.get("Img") as? String,
+                        awayLogo = t2?.get("Img") as? String,
+                        leagueLogo = stage["badgeUrl"] as? String
                     )
                 } catch (_: Exception) {
                     // skip malformed event
@@ -272,12 +278,13 @@ object SportsApi {
                     val comp = comps.firstOrNull() ?: return@mapNotNull null
                     val competitors = comp["competitors"] as? List<Map<String, Any>> ?: emptyList()
 
-                    fun side(homeAway: String): Pair<String, Int?>? {
+                    fun side(homeAway: String): Triple<String, Int?, String?>? {
                         val c = competitors.firstOrNull { it["homeAway"] == homeAway } ?: return null
                         val team = c["team"] as? Map<String, Any>
                         val name = (team?.get("displayName") as? String) ?: (team?.get("shortName") as? String) ?: "TBD"
                         val score = (c["score"] as? String)?.toIntOrNull()
-                        return name to score
+                        val logo = team?.get("logo") as? String
+                        return Triple(name, score, logo)
                     }
 
                     val home = side("home")
@@ -305,7 +312,9 @@ object SportsApi {
                         state = state,
                         clock = clock,
                         startTime = ev["date"] as? String,
-                        link = link
+                        link = link,
+                        homeLogo = home.third,
+                        awayLogo = away.third
                     )
                 } catch (e: Exception) {
                     null
