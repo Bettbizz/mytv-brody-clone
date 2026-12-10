@@ -35,6 +35,27 @@ object SourceRegistry {
 
     val movieSources: List<Source> = directSources + embedSources
     val seriesSources: List<Source> = directSources + embedSources
+
+    /**
+     * Play order for one title. Remembered-for-this-title first, then the source that already
+     * worked this session, then Movix (fastest direct API), healthy direct resolvers, embeds,
+     * and finally sources that have been failing recently (retried after a cool-down).
+     */
+    fun ordered(isSeries: Boolean, remembered: String?, session: String?): List<Source> {
+        val all = if (isSeries) seriesSources else movieSources
+        fun rank(s: Source): Int = when {
+            s.name == remembered -> 0
+            s.name == session -> 1
+            s.name == "Movix" -> 2
+            s is EmbedSource -> 4
+            else -> 3
+        }
+        return all.sortedWith(
+            compareBy<Source> { if (SourceHealth.isCoolingDown(it.name)) 1 else 0 }
+                .thenBy { rank(it) }
+                .thenByDescending { SourceHealth.score(it.name) }
+        )
+    }
 }
 
 /**

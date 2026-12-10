@@ -97,6 +97,7 @@ import app.bizflix.tv.sources.SportsGoApi
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.Source
+import app.bizflix.tv.sources.SourceHealth
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
@@ -228,6 +229,8 @@ class PlayerActivity : ComponentActivity() {
     private var preflightPlayer: ExoPlayer? = null
 
     private var attempt: CompletableDeferred<Boolean>? = null
+    /** How many times an expired live/replay URL may be re-resolved before showing an error. */
+    private var refreshBudget = 2
     private var lastError: String = ""
     private var job: Job? = null
     private val episodeList = mutableStateOf<List<TmdbApi.Episode>?>(null)
@@ -272,6 +275,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         Library.init(this)
+        SourceHealth.init(this)
         tickerOn.value = Library.Settings.scoresTicker
         // Open the disk cache off the main thread so the first play doesn't hitch.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { MediaCache.get(this@PlayerActivity) } }
@@ -365,6 +369,9 @@ class PlayerActivity : ComponentActivity() {
             if (a != null) {
                 a.complete(false)
             } else if (phase.value == Phase.PLAYING) {
+                // Sporty-style recovery: live and replay URLs expire. Re-sign/re-resolve once
+                // or twice before giving up, so a mid-match 403 doesn't end the stream.
+                if (tryRefreshStream()) return
                 errorText.value = "Playback stopped (${error.errorCodeName})."
                 phase.value = Phase.ERROR
             }
@@ -382,6 +389,7 @@ class PlayerActivity : ComponentActivity() {
     // ------------------------------------------------------------------ flow
 
     private fun start() {
+        refreshBudget = 2
         if (isReplaySession) {
             startReplay()
             return
@@ -462,8 +470,7 @@ class PlayerActivity : ComponentActivity() {
         prefetchUrl = null
         val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull() ?: lastSessionSource
         lifecycleScope.launch {
-            val candidates = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
-                .sortedBy { if (it.name == remembered) 0 else if (it.name == "Movix") 1 else 2 }
+            val candidates = SourceRegistry.ordered(true, remembered, lastSessionSource)
             for (src in candidates) {
                 val streams = runCatching {
                     withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
@@ -540,16 +547,9 @@ class PlayerActivity : ComponentActivity() {
         // remembered across ALL episodes (keyed by series id).
         val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
         val session = lastSessionSource
-        // Priority: remembered-for-this-title, then the source used earlier this session,
-        // then Movix (fastest direct HLS), then the rest.
-        val sources = all.sortedBy {
-            when {
-                it.name == remembered -> 0
-                it.name == session -> 1
-                it.name == "Movix" -> 2
-                else -> 3
-            }
-        }
+        // FlixQuest-style ordering: remembered title source, session source, fast/healthy
+        // providers, embeds, then anything currently in a failure cool-down.
+        val sources = SourceRegistry.ordered(isSeries, remembered, session)
 
         log("Looking for “$name”")
 
@@ -638,12 +638,17 @@ class PlayerActivity : ComponentActivity() {
         return won
     }
 
-    private suspend fun resolveSafely(source: Source): List<StreamUrl> =
-        runCatching {
+    private suspend fun resolveSafely(source: Source): List<StreamUrl> {
+        val started = System.currentTimeMillis()
+        val out = runCatching {
             withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
                 source.resolve(tmdbId, isSeries, season, episode, queryOverride)
             }
         }.getOrNull().orEmpty()
+        if (out.isEmpty()) SourceHealth.failure(source.name)
+        else SourceHealth.success(source.name, System.currentTimeMillis() - started)
+        return out
+    }
 
     /**
      * Probes every candidate in parallel and returns the first that really answers like video.
@@ -752,8 +757,10 @@ class PlayerActivity : ComponentActivity() {
         }
         if (ok) {
             sourceLabel.value = stream.sourceName
+            SourceHealth.success(stream.sourceName.substringBefore(':'))
             return true
         }
+        if (lastError.isNotEmpty()) SourceHealth.failure(stream.sourceName.substringBefore(':'))
         log(
             if (lastError.isNotEmpty()) "${stream.sourceName}: failed (${lastError})"
             else "${stream.sourceName}: no picture after ${timeoutMs / 1000}s"
@@ -930,6 +937,7 @@ class PlayerActivity : ComponentActivity() {
      * small corner loader (used for next-half / next-match switches).
      */
     private fun playReplayFixture(f: SportsGoApi.Fixture, seamless: Boolean = false) {
+        refreshBudget = 2
         panel.value = null
         sportsGoFixture.value = f.url
         if (seamless) switching.value = true else phase.value = Phase.RESOLVING
@@ -992,6 +1000,70 @@ class PlayerActivity : ComponentActivity() {
         return false
     }
 
+    /** @return true when a recovery was started; the caller must not show the error screen. */
+    private fun tryRefreshStream(): Boolean {
+        if (refreshBudget <= 0) return false
+        return when {
+            isReplaySession -> { refreshBudget--; refreshReplay(); true }
+            isLiveSession -> { refreshBudget--; refreshLive(); true }
+            else -> false
+        }
+    }
+
+    /** Re-resolve the current replay half and continue at the same position (URLs expire). */
+    private fun refreshReplay() {
+        val fixture = sportsGoFixture.value ?: return
+        val position = player?.currentPosition ?: 0L
+        val half = replayHalfIndex.value
+        switching.value = true
+        lifecycleScope.launch {
+            val halves = withContext(Dispatchers.IO) {
+                runCatching { SportsGoApi.resolveHalves(fixture) }.getOrDefault(emptyList())
+            }
+            val h = halves.getOrNull(half.coerceAtLeast(0)) ?: halves.firstOrNull()
+            if (h == null) {
+                switching.value = false
+                errorText.value = "Replay link expired and could not be refreshed."
+                phase.value = Phase.ERROR
+                return@launch
+            }
+            replayHalves.value = halves
+            val ok = attemptReplay(replayStream(h))
+            switching.value = false
+            if (ok) {
+                runCatching { player?.seekTo(position) }
+                runCatching { player?.play() }
+                phase.value = Phase.PLAYING
+                overlay.value = true
+                interaction.value = System.currentTimeMillis()
+            } else {
+                errorText.value = "Replay link expired and could not be refreshed."
+                phase.value = Phase.ERROR
+            }
+        }
+    }
+
+    /** Re-resolve the current live channel and swap it in (expired token/403). */
+    private fun refreshLive() {
+        val key = queryOverride ?: return
+        val parts = key.split(':')
+        if (parts.size != 2) return
+        val provider = parts[0]
+        val index = parts[1].toIntOrNull() ?: return
+        switching.value = true
+        lifecycleScope.launch {
+            val stream = withContext(Dispatchers.IO) { buildLiveStream(provider, index) }
+            if (stream == null) {
+                switching.value = false
+                switchError.value = "Stream dropped. Pick another channel."
+                return@launch
+            }
+            val ok = preflightLive(stream)
+            switching.value = false
+            if (!ok) switchError.value = "Stream dropped. Pick another channel."
+        }
+    }
+
     /** Load the league's fixture list once so we can offer/advance to the next match. */
     private fun ensureReplayQueue() {
         if (replayFixtures.value.isNotEmpty()) return
@@ -1015,6 +1087,7 @@ class PlayerActivity : ComponentActivity() {
     private fun playReplayHalf(index: Int) {
         val halves = replayHalves.value
         val h = halves.getOrNull(index) ?: return
+        refreshBudget = 2
         replayHalfIndex.value = index
         val base = name.substringBefore(" · ")
         name = "$base · ${h.label}"
@@ -1043,6 +1116,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Used by the in-player Halves panel. */
     private fun playReplay(fixtureUrl: String, title: String, half: SportsGoApi.Half) {
+        refreshBudget = 2
         if (fixtureUrl == sportsGoFixture.value) {
             val idx = replayHalves.value.indexOfFirst { it.label == half.label }
             if (idx >= 0) {
