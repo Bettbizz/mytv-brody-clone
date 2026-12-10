@@ -36,10 +36,20 @@ jobs:
 
       - name: Install dependencies
         run: ./gradlew dependencies --stacktrace
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_STOREPASS: ${{ secrets.KEYSTORE_STOREPASS }}
+          KEYSTORE_KEYPASS: ${{ secrets.KEYSTORE_KEYPASS }}
 
       - name: Build APK
         shell: bash
         run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace --info --console=plain 2>&1 | tee build.log
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_STOREPASS: ${{ secrets.KEYSTORE_STOREPASS }}
+          KEYSTORE_KEYPASS: ${{ secrets.KEYSTORE_KEYPASS }}
 
       # TEMPORARY-DIAGNOSTICS-START
       - name: Report build errors (temporary)
