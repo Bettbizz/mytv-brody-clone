@@ -70,20 +70,16 @@ class RewatchActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             BackHandler { finish() }
-            MaterialTheme { RewatchScreen(onBack = { finish() }, onPlay = { fixture, slug, half -> play(fixture, slug, half) }) }
+            MaterialTheme { RewatchScreen(onBack = { finish() }, onPlay = { fixture, slug -> play(fixture, slug) }) }
         }
     }
 
-    private fun play(fixture: SportsGoApi.Fixture, leagueSlug: String, half: SportsGoApi.Half) {
+    private fun play(fixture: SportsGoApi.Fixture, leagueSlug: String) {
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
                 putExtra("tmdb_id", -1)
-                putExtra("name", "${fixture.title} · ${half.label}")
+                putExtra("name", fixture.title)
                 putExtra("is_series", false)
-                putExtra("directUrl", half.mp4)
-                putExtra("mime", "video/mp4")
-                putExtra("ua", SportsGoApi.UA)
-                putExtra("referer", SportsGoApi.PLAY_REFERER)
                 putExtra("sportsgo_slug", leagueSlug)
                 putExtra("sportsgo_fixture", fixture.url)
             }
@@ -92,15 +88,11 @@ class RewatchActivity : ComponentActivity() {
 }
 
 @Composable
-private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, String, SportsGoApi.Half) -> Unit) {
+private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, String) -> Unit) {
     var leagueIndex by remember { mutableStateOf(0) }
     var fixtures by remember { mutableStateOf<List<SportsGoApi.Fixture>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var selected by remember { mutableStateOf<SportsGoApi.Fixture?>(null) }
-    var halves by remember { mutableStateOf<List<SportsGoApi.Half>>(emptyList()) }
-    var resolving by remember { mutableStateOf(false) }
     val leagueFirst = remember { FocusRequester() }
-    val halfFirst = remember { FocusRequester() }
     val league = SportsGoApi.leagues[leagueIndex]
 
     LaunchedEffect(leagueIndex) {
@@ -109,20 +101,6 @@ private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, Stri
         loading = false
     }
     LaunchedEffect(Unit) { delay(90); runCatching { leagueFirst.requestFocus() } }
-
-    LaunchedEffect(selected) {
-        val f = selected ?: return@LaunchedEffect
-        resolving = true
-        halves = withContext(Dispatchers.IO) { SportsGoApi.resolveHalves(f.url) }
-        resolving = false
-    }
-    LaunchedEffect(halves, resolving) {
-        if (!resolving && halves.isNotEmpty()) {
-            delay(70)
-            runCatching { halfFirst.requestFocus() }
-        }
-    }
-    BackHandler(enabled = selected != null) { selected = null; halves = emptyList() }
 
     Box(Modifier.fillMaxSize().background(BX.Bg)) {
         Column(Modifier.fillMaxSize()) {
@@ -169,43 +147,11 @@ private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, Stri
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(fixtures, key = { it.url }) { f ->
-                                    FixtureCard(f) { selected = f }
+                                    FixtureCard(f) { onPlay(f, league.slug) }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-
-        selected?.let { f ->
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier.width(520.dp).clip(RoundedCornerShape(16.dp))
-                        .background(BX.Panel).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(16.dp))
-                        .padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(f.title, color = BX.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    f.date?.let { Text(it, color = BX.Muted, fontSize = 13.sp) }
-                    Spacer(Modifier.height(20.dp))
-                    if (resolving) {
-                        RedSpinner()
-                        Spacer(Modifier.height(8.dp))
-                        Text("Preparing replay…", color = BX.Muted, fontSize = 13.sp)
-                    } else if (halves.isEmpty()) {
-                        Text("No replay link found for this match.", color = BX.Muted, fontSize = 14.sp)
-                    } else {
-                        halves.forEachIndexed { idx, half ->
-                            HalfButton(
-                                half.label,
-                                modifier = if (idx == 0) Modifier.focusRequester(halfFirst) else Modifier
-                            ) { onPlay(f, league.slug, half) }
-                            Spacer(Modifier.height(10.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Close", color = BX.Muted, fontSize = 13.sp, modifier = Modifier.clickable { selected = null; halves = emptyList() })
                 }
             }
         }

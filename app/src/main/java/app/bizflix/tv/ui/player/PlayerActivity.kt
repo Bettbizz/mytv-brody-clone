@@ -217,6 +217,7 @@ class PlayerActivity : ComponentActivity() {
     private val sportsGoFixture = mutableStateOf<String?>(null)
     private val replayFixtures = mutableStateOf<List<SportsGoApi.Fixture>>(emptyList())
     private val replayHalves = mutableStateOf<List<SportsGoApi.Half>>(emptyList())
+    private val replayHalfIndex = mutableStateOf(-1)
     private val replayLoading = mutableStateOf(false)
 
     private var attempt: CompletableDeferred<Boolean>? = null
@@ -293,6 +294,12 @@ class PlayerActivity : ComponentActivity() {
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
+                    if (isReplaySession) {
+                        val nextIdx = replayHalfIndex.value + 1
+                        if (nextIdx < replayHalves.value.size) playReplayHalf(nextIdx)
+                        else playNextReplayMatch()
+                        return
+                    }
                     if (isSeries) nextEpisode()
                     return
                 }
@@ -351,6 +358,10 @@ class PlayerActivity : ComponentActivity() {
     // ------------------------------------------------------------------ flow
 
     private fun start() {
+        if (isReplaySession) {
+            startReplay()
+            return
+        }
         job?.cancel()
         sniffer.stop()
         skipSegments.value = null
@@ -879,42 +890,130 @@ class PlayerActivity : ComponentActivity() {
     private val isReplaySession: Boolean
         get() = sportsGoFixture.value != null
 
-    private fun playReplayFixture(f: SportsGoApi.Fixture) {
+    /** Entry point when the player is opened directly on a past match (from Rewatch). */
+    private fun startReplay() {
+        val url = sportsGoFixture.value ?: run {
+            errorText.value = "No replay selected."
+            phase.value = Phase.ERROR
+            return
+        }
+        playReplayFixture(SportsGoApi.Fixture(name, null, url, null, null), seamless = false)
+    }
+
+    /**
+     * Resolve a match's halves and play the first. `seamless` keeps the current video up with the
+     * small corner loader (used for next-half / next-match switches).
+     */
+    private fun playReplayFixture(f: SportsGoApi.Fixture, seamless: Boolean = false) {
         panel.value = null
-        lifecycleScope.launch {
+        sportsGoFixture.value = f.url
+        if (seamless) switching.value = true else phase.value = Phase.RESOLVING
+        job?.cancel()
+        job = lifecycleScope.launch {
             replayLoading.value = true
             val halves = withContext(Dispatchers.IO) {
                 runCatching { SportsGoApi.resolveHalves(f.url) }.getOrDefault(emptyList())
             }
             replayLoading.value = false
             if (halves.isEmpty()) {
-                errorText.value = "No replay link found for ${f.title}."
+                switching.value = false
+                if (errorText.value.isEmpty()) errorText.value = "No replay link found for “${f.title}”."
                 phase.value = Phase.ERROR
                 return@launch
             }
-            playReplay(f.url, f.title, halves.first())
+            replayHalves.value = halves
+            replayHalfIndex.value = 0
+            name = "${f.title} · ${halves.first().label}"
+            titleText.value = name
+            ensureReplayQueue()
+            val ok = runCatching { attemptPlay(replayStream(halves.first()), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            switching.value = false
+            if (ok) {
+                phase.value = Phase.PLAYING
+                overlay.value = true
+                interaction.value = System.currentTimeMillis()
+            } else {
+                if (errorText.value.isEmpty()) errorText.value = "Could not play this replay."
+                phase.value = Phase.ERROR
+            }
         }
     }
 
+    private fun replayStream(half: SportsGoApi.Half): StreamUrl = StreamUrl(
+        url = half.mp4,
+        sourceName = name,
+        referer = SportsGoApi.PLAY_REFERER,
+        userAgent = SportsGoApi.UA,
+        isDirect = true,
+        mimeType = "video/mp4"
+    )
+
+    /** Load the league's fixture list once so we can offer/advance to the next match. */
+    private fun ensureReplayQueue() {
+        if (replayFixtures.value.isNotEmpty()) return
+        val slug = sportsGoSlug ?: return
+        lifecycleScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching { SportsGoApi.fetchFixtures(slug) }.getOrDefault(emptyList())
+            }
+            if (list.isNotEmpty()) replayFixtures.value = list
+        }
+    }
+
+    private fun nextReplayFixture(): SportsGoApi.Fixture? {
+        val q = replayFixtures.value
+        if (q.isEmpty()) return null
+        val cur = q.indexOfFirst { it.url == sportsGoFixture.value }
+        if (cur < 0) return q.firstOrNull()
+        return q.getOrNull((cur + 1) % q.size)
+    }
+
+    private fun playReplayHalf(index: Int) {
+        val halves = replayHalves.value
+        val h = halves.getOrNull(index) ?: return
+        replayHalfIndex.value = index
+        val base = name.substringBefore(" · ")
+        name = "$base · ${h.label}"
+        titleText.value = name
+        panel.value = null
+        switching.value = true
+        job?.cancel()
+        job = lifecycleScope.launch {
+            val ok = runCatching { attemptPlay(replayStream(h), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            switching.value = false
+            if (ok) {
+                phase.value = Phase.PLAYING
+                overlay.value = true
+                interaction.value = System.currentTimeMillis()
+            } else {
+                if (errorText.value.isEmpty()) errorText.value = "Could not play this half."
+                phase.value = Phase.ERROR
+            }
+        }
+    }
+
+    private fun playNextReplayMatch() {
+        val next = nextReplayFixture() ?: return
+        playReplayFixture(next, seamless = true)
+    }
+
+    /** Used by the in-player Halves panel. */
     private fun playReplay(fixtureUrl: String, title: String, half: SportsGoApi.Half) {
+        if (fixtureUrl == sportsGoFixture.value) {
+            val idx = replayHalves.value.indexOfFirst { it.label == half.label }
+            if (idx >= 0) {
+                playReplayHalf(idx)
+                return
+            }
+        }
         sportsGoFixture.value = fixtureUrl
         name = "$title · ${half.label}"
         titleText.value = name
-        episodeText.value = ""
-        sourceLabel.value = ""
         panel.value = null
-        val stream = StreamUrl(
-            url = half.mp4,
-            sourceName = name,
-            referer = SportsGoApi.PLAY_REFERER,
-            userAgent = SportsGoApi.UA,
-            isDirect = true,
-            mimeType = "video/mp4"
-        )
         if (phase.value == Phase.PLAYING) switching.value = true else phase.value = Phase.RESOLVING
         job?.cancel()
         job = lifecycleScope.launch {
-            val ok = runCatching { attemptPlay(stream, ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
+            val ok = runCatching { attemptPlay(replayStream(half), ATTEMPT_TIMEOUT_MS) }.getOrDefault(false)
             switching.value = false
             if (ok) {
                 phase.value = Phase.PLAYING
@@ -1361,7 +1460,8 @@ class PlayerActivity : ComponentActivity() {
                 ) { player?.seekTo(introSeg.endMs) }
             }
 
-            val nearEnd = !live && !replay && duration > 180_000 && position > duration - 120_000
+            val nearEnd = !live && (!replay || (replayHalfIndex.value >= replayHalves.value.size - 1)) &&
+                duration > 180_000 && position > duration - 120_000
             if (nearEnd) {
                 val remainingSec = ((duration - position) / 1000).coerceAtLeast(0)
                 Row(
@@ -1402,6 +1502,47 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun UpNextCard(remainingSec: Long) {
+        if (isReplaySession) {
+            val nf = nextReplayFixture() ?: return
+            var rf by remember { mutableStateOf(false) }
+            Box(
+                Modifier
+                    .width(360.dp).height(200.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1B1D24), Color(0xFF101115))))
+                    .border(
+                        if (rf) 3.dp else 1.dp,
+                        if (rf) Color.White else BX.Red.copy(alpha = 0.5f),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .onFocusChanged { rf = it.isFocused }
+                    .clickable { playNextReplayMatch() }
+            ) {
+                Row(
+                    Modifier.align(Alignment.Center).padding(bottom = 42.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ReplayCrest(nf.homeLogo)
+                    Text("VS", color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                    ReplayCrest(nf.awayLogo)
+                }
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+                )
+                Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+                    Text("Next match in ${clockShort(remainingSec)}", color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                    Text(nf.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(34.dp).clip(RoundedCornerShape(17.dp))
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) { DrawIcon(Ic.Play, 18.dp, Color.White) }
+            }
+            return
+        }
         val next = if (isSeries) episodeList.value?.firstOrNull { it.number > episode } else null
         val suggested = suggestion.value
         val showSeries = isSeries && next != null
@@ -1446,6 +1587,23 @@ class PlayerActivity : ComponentActivity() {
                     .background(Color.Black.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center
             ) { DrawIcon(Ic.Play, 18.dp, Color.White) }
+        }
+    }
+
+    @Composable
+    private fun ReplayCrest(url: String?) {
+        Box(
+            Modifier.size(54.dp).clip(CircleShape).background(Color(0xFF1A1B20)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!url.isNullOrBlank()) {
+                coil.compose.AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
         }
     }
 
@@ -1510,6 +1668,10 @@ class PlayerActivity : ComponentActivity() {
                         CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
                         CtrlButton(Ic.Episodes, "Episodes") { panel.value = Panel.EPISODES }
                     } else if (isReplaySession) {
+                        val canNextHalf = replayHalfIndex.value in 0 until (replayHalves.value.size - 1)
+                        CtrlButton(Ic.Next, if (canNextHalf) "Next half" else "Next match") {
+                            if (canNextHalf) playReplayHalf(replayHalfIndex.value + 1) else playNextReplayMatch()
+                        }
                         CtrlButton(Ic.Episodes, "Matches") { panel.value = Panel.REPLAY_MATCH }
                         CtrlButton(Ic.Play, "Halves") { panel.value = Panel.REPLAY_HALF }
                     }
@@ -1658,7 +1820,7 @@ class PlayerActivity : ComponentActivity() {
                                     val selected = f.url == sportsGoFixture.value
                                     val mod = if (f === fixtures.first()) Modifier.focusRequester(first) else Modifier
                                     OptionRow((if (selected) "▶ " else "") + f.title, selected, mod) {
-                                        playReplayFixture(f)
+                                        playReplayFixture(f, seamless = phase.value == Phase.PLAYING)
                                     }
                                 }
                             }
