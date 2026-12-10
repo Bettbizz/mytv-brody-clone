@@ -60,7 +60,7 @@ import kotlinx.coroutines.withContext
  */
 class LiveChannelsActivity : ComponentActivity() {
 
-    private val grouped = mutableStateOf<List<Pair<String, List<Pair<String, Int, LiveChannel>>>>?>(null)
+    private val grouped = mutableStateOf<List<Pair<String, List<Triple<String, Int, LiveChannel>>>>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,7 +93,7 @@ class LiveChannelsActivity : ComponentActivity() {
         }
     }
 
-    private fun loadGrouped(): List<Pair<String, List<Pair<String, Int, LiveChannel>>>> {
+    private fun loadGrouped(): List<Pair<String, List<Triple<String, Int, LiveChannel>>>> {
         val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
         val channels = providers.flatMap { p ->
             runCatching { LiveTvRepository.getChannels(p) }
@@ -102,14 +102,14 @@ class LiveChannelsActivity : ComponentActivity() {
         }
         return channels
             .groupBy { (_, _, ch) -> ch.group?.takeIf { g -> g.isNotBlank() } ?: "General" }
-            .map { (genre, list) -> genre to list.map { (p, i, ch) -> Triple(p, i, ch) } }
+            .map { (genre, list) -> genre to list }
             .sortedBy { it.first }
     }
 }
 
 @Composable
 private fun LiveChannelsScreen(
-    grouped: List<Pair<String, List<Pair<String, Int, LiveChannel>>>>?,
+    grouped: List<Pair<String, List<Triple<String, Int, LiveChannel>>>>?,
     onLoad: () -> Unit,
     onBack: () -> Unit,
     onPlay: (provider: String, index: Int, LiveChannel) -> Unit
@@ -141,7 +141,7 @@ private fun LiveChannelsScreen(
 }
 
 @Composable
-private fun GenreRow(genre: String, channels: List<Pair<String, Int, LiveChannel>>, onPlay: (String, Int, LiveChannel) -> Unit) {
+private fun GenreRow(genre: String, channels: List<Triple<String, Int, LiveChannel>>, onPlay: (String, Int, LiveChannel) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(genre, color = BX.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

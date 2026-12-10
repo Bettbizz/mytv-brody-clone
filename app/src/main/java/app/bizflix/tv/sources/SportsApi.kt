@@ -103,61 +103,63 @@ object SportsApi {
     // ------------------------------------------------------------------ ESPN
 
     @Suppress("UNCHECKED_CAST")
-    private fun parseScoreboard(body: String, league: String, sport: String): List<Match> = try {
-        val root = gson.fromJson(body, Map::class.java)
-        val events = root["events"] as? List<Map<String, Any>> ?: return emptyList()
-        events.mapNotNull { ev ->
-            try {
-                val status = ev["status"] as? Map<String, Any>
-                val type = status?.get("type") as? Map<String, Any>
-                val stateCode = (type?.get("state") as? String) ?: "pre"
-                val desc = (type?.get("description") as? String) ?: stateCode
-                val comps = ev["competitions"] as? List<Map<String, Any>> ?: return@mapNotNull null
-                val comp = comps.firstOrNull() ?: return@mapNotNull null
-                val competitors = comp["competitors"] as? List<Map<String, Any>> ?: emptyList()
+    private fun parseScoreboard(body: String, league: String, sport: String): List<Match> {
+        try {
+            val root = gson.fromJson(body, Map::class.java)
+            val events = root["events"] as? List<Map<String, Any>> ?: return emptyList()
+            return events.mapNotNull { ev ->
+                try {
+                    val status = ev["status"] as? Map<String, Any>
+                    val type = status?.get("type") as? Map<String, Any>
+                    val stateCode = (type?.get("state") as? String) ?: "pre"
+                    val desc = (type?.get("description") as? String) ?: stateCode
+                    val comps = ev["competitions"] as? List<Map<String, Any>> ?: return@mapNotNull null
+                    val comp = comps.firstOrNull() ?: return@mapNotNull null
+                    val competitors = comp["competitors"] as? List<Map<String, Any>> ?: emptyList()
 
-                fun side(homeAway: String): Pair<String, Int?>? {
-                    val c = competitors.firstOrNull { it["homeAway"] == homeAway } ?: return null
-                    val team = c["team"] as? Map<String, Any>
-                    val name = (team?.get("displayName") as? String) ?: (team?.get("shortName") as? String) ?: "TBD"
-                    val score = (c["score"] as? String)?.toIntOrNull()
-                    return name to score
+                    fun side(homeAway: String): Pair<String, Int?>? {
+                        val c = competitors.firstOrNull { it["homeAway"] == homeAway } ?: return null
+                        val team = c["team"] as? Map<String, Any>
+                        val name = (team?.get("displayName") as? String) ?: (team?.get("shortName") as? String) ?: "TBD"
+                        val score = (c["score"] as? String)?.toIntOrNull()
+                        return name to score
+                    }
+
+                    val home = side("home")
+                    val away = side("away")
+                    if (home == null || away == null) return@mapNotNull null
+
+                    val state = when (stateCode) {
+                        "in" -> "LIVE"
+                        "pre" -> "SCHEDULED"
+                        "post" -> "FINAL"
+                        else -> desc.uppercase()
+                    }
+                    val clock = (comp["details"] as? String)?.takeIf { it.isNotBlank() }
+                        ?: (type?.get("shortDetail") as? String)?.takeIf { it.isNotBlank() }
+                    val links = comp["links"] as? List<Map<String, Any>>
+                    val link = links?.firstOrNull()?.get("href") as? String
+
+                    Match(
+                        league = league,
+                        sport = sport,
+                        home = home.first,
+                        away = away.first,
+                        homeScore = home.second,
+                        awayScore = away.second,
+                        state = state,
+                        clock = clock,
+                        startTime = ev["date"] as? String,
+                        link = link
+                    )
+                } catch (e: Exception) {
+                    null
                 }
-
-                val home = side("home")
-                val away = side("away")
-                if (home == null || away == null) return@mapNotNull null
-
-                val state = when (stateCode) {
-                    "in" -> "LIVE"
-                    "pre" -> "SCHEDULED"
-                    "post" -> "FINAL"
-                    else -> desc.uppercase()
-                }
-                val clock = (comp["details"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: (type?.get("shortDetail") as? String)?.takeIf { it.isNotBlank() }
-                val links = comp["links"] as? List<Map<String, Any>>
-                val link = links?.firstOrNull()?.get("href") as? String
-
-                Match(
-                    league = league,
-                    sport = sport,
-                    home = home.first,
-                    away = away.first,
-                    homeScore = home.second,
-                    awayScore = away.second,
-                    state = state,
-                    clock = clock,
-                    startTime = ev["date"] as? String,
-                    link = link
-                )
-            } catch (e: Exception) {
-                null
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "parseScoreboard failed: ${e.message}")
+            emptyList()
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "parseScoreboard failed: ${e.message}")
-        emptyList()
     }
 
     // ------------------------------------------------------------------ RSS

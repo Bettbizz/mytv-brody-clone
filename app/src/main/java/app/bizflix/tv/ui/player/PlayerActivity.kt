@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -610,11 +611,6 @@ class PlayerActivity : ComponentActivity() {
 
     private fun chooseEpisode(picked: TmdbApi.Episode) {
         episode = picked.number
-        start()
-    }
-
-    private fun nextEpisode() {
-        episode += 1
         start()
     }
 
