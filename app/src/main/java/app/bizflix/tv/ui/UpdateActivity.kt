@@ -1,6 +1,7 @@
 package app.bizflix.tv.ui
 
 import android.content.Intent
+import android.app.PendingIntent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -114,10 +115,12 @@ class UpdateActivity : ComponentActivity() {
         val request = Request.Builder().url(url).header("User-Agent", "Bizflix").build()
         val target = File(cacheDir, "bizflix-update.apk")
         if (target.exists()) target.delete()
+        var expected = -1L
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body ?: return null
             val total = body.contentLength()
+            expected = total
             totalMb.value = if (total > 0) total / 1024.0 / 1024.0 else 0.0
             body.byteStream().use { input ->
                 target.outputStream().use { out ->
@@ -139,20 +142,51 @@ class UpdateActivity : ComponentActivity() {
             }
         }
         progress.value = 100
+        // Validate it is a real, complete APK (ZIP magic "PK" + expected size).
+        val len = target.length()
+        if (len < 500_000) return null
+        if (expected > 0 && len != expected) return null
+        val magic = ByteArray(2)
+        java.io.FileInputStream(target).use { it.read(magic) }
+        if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) return null
         target
     } catch (e: Exception) {
         null
     }
 
     private fun install(file: File) {
-        val uri: Uri = FileProvider.getUriForFile(this, "app.bizflix.tv.fileprovider", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        runCatching { startActivity(intent) }.onFailure {
-            errorText.value = "Could not open the installer (${it.message ?: "unknown"})."
-            phase.value = UpdatePhase.ERROR
+        try {
+            val pi = packageManager.packageInstaller
+            val params = android.content.pm.PackageInstaller.SessionParams(
+                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            )
+            params.setAppPackageName("app.bizflix.tv")
+            val sessionId = pi.createSession(params)
+            val session = pi.openSession(sessionId)
+            session.openWrite("base.apk", 0, file.length()).use { out ->
+                file.inputStream().use { it.copyTo(out) }
+                session.fsync(out)
+            }
+            val resultIntent = Intent(this, InstallResultReceiver::class.java).setPackage(packageName)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pending = PendingIntent.getBroadcast(this, sessionId, resultIntent, flags)
+            session.commit(pending.intentSender)
+            session.close()
+        } catch (e: Exception) {
+            // Fallback to the system installer if a session can't be created.
+            runCatching {
+                val uri: Uri = FileProvider.getUriForFile(this, "app.bizflix.tv.fileprovider", file)
+                startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }.onFailure {
+                errorText.value = "Install failed: ${it.message ?: "unknown"}"
+                phase.value = UpdatePhase.ERROR
+            }
         }
     }
 }
