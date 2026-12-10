@@ -17,13 +17,14 @@ val releaseStoreFile: File? = try {
         println("Release keystore secrets not found, using debug signing")
         null
     } else {
-        val file = File(rootProject.buildDir, "bizflix-release.keystore")
+        val file = File(project.buildDir, "bizflix-release.keystore")
+        file.parentFile.mkdirs()
         file.writeBytes(Base64.getDecoder().decode(b64))
         // Store props for signingConfig
         project.ext.set("releaseKeyAlias", alias)
         project.ext.set("releaseStorePass", storePass)
         project.ext.set("releaseKeyPass", keyPass)
-        println("Release keystore configured successfully")
+        println("Release keystore configured successfully at ${file.absolutePath}")
         file
     }
 } catch (e: Exception) {
