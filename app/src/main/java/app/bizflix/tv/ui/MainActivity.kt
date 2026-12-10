@@ -20,6 +20,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.bizflix.tv.R
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.tmdb.Title
@@ -61,11 +80,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                BizflixHome(
-                    tmdb = tmdb,
-                    actions = actions,
-                    onExit = { finish() }
-                )
+                var splashDone by remember { mutableStateOf(false) }
+                Box(Modifier.fillMaxSize().background(BX.Black)) {
+                    // Home loads underneath the splash so it is ready when the logo fades.
+                    BizflixHome(
+                        tmdb = tmdb,
+                        actions = actions,
+                        onExit = { finish() }
+                    )
+                    if (!splashDone) BizflixSplash { splashDone = true }
+                }
             }
         }
     }
@@ -216,4 +240,64 @@ private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
         )
     }
     return RowSpec("live_$provider", provider, tiles)
+}
+
+
+/**
+ * Launch animation: the red "b" punches in from small with a glow, the wordmark spreads out
+ * under it, then the whole thing fades to reveal the home screen.
+ */
+@Composable
+private fun BizflixSplash(onDone: () -> Unit) {
+    val logoScale = remember { Animatable(0.55f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val wordAlpha = remember { Animatable(0f) }
+    val wordSpread = remember { Animatable(0f) }
+    val overall = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch { logoAlpha.animateTo(1f, tween(450)) }
+            launch { logoScale.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
+            launch {
+                kotlinx.coroutines.delay(550)
+                wordAlpha.animateTo(1f, tween(500))
+            }
+            launch {
+                kotlinx.coroutines.delay(550)
+                wordSpread.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+            }
+        }
+        kotlinx.coroutines.delay(500)
+        overall.animateTo(0f, tween(450))
+        onDone()
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(BX.Black).alpha(overall.value),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(R.drawable.bizflix_b),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(220.dp)
+                    .graphicsLayer {
+                        scaleX = logoScale.value
+                        scaleY = logoScale.value
+                        alpha = logoAlpha.value
+                    }
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "BIZFLIX",
+                color = BX.Red,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Black,
+                style = TextStyle(letterSpacing = (2f + 14f * wordSpread.value).sp),
+                modifier = Modifier.alpha(wordAlpha.value)
+            )
+        }
+    }
 }

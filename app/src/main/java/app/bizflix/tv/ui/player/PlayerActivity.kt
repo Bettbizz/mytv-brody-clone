@@ -2,39 +2,73 @@ package app.bizflix.tv.ui.player
 
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Card
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.Alignment.Companion.CenterVertically
-import androidx.compose.ui.Alignment.Companion.TopStart
-import androidx.compose.ui.Alignment.Companion.BottomCenter
-import androidx.compose.ui.Alignment.Companion.Center
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -42,248 +76,229 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.bizflix.tv.resolve.DirectResolver
-import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sniff.SnifferWebView
+import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
+import app.bizflix.tv.ui.theme.BX
+import app.bizflix.tv.ui.theme.DrawIcon
+import app.bizflix.tv.ui.theme.Ic
+import app.bizflix.tv.ui.theme.PillButton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 /**
- * Watch screen: resolve the title through every configured source, in order.
+ * Watch screen, Netflix style.
  *
- *  1. Direct sources (Vidly) return a playlist URL. Each candidate is tried in turn; a
- *     playback error or a timeout moves on to the next one.
- *  2. Embed sources return a player page; the hidden WebView runs the page's own player and
- *     reports the playlist it requests.
+ *  - While a source is being found the user sees a status screen: what is being tried, what each
+ *    source answered, and a retry button if nothing plays.
+ *  - Once playing, a controller overlay (red progress bar, play/pause, +/-10s, next episode,
+ *    audio & subtitles, quality) appears on any remote key and hides itself after a few seconds.
  *
- * Every candidate is awaited until ExoPlayer reaches STATE_READY, so a broken host does not
- * strand the user on a black screen.
+ * Resolution order: direct streams are played the moment a source returns them; embed pages are
+ * sniffed afterwards, one at a time.
  */
 class PlayerActivity : ComponentActivity() {
 
-    private val TAG = "MyTVPlayer"
+    private val TAG = "BizflixPlayer"
+
+    private enum class Phase { RESOLVING, PLAYING, ERROR }
+    private enum class Panel { QUALITY, AUDIO_SUBS }
+
+    private class TrackOpt(val label: String, val group: TrackGroup, val index: Int, val selected: Boolean)
 
     private var player: ExoPlayer? = null
+    private lateinit var trackSelector: DefaultTrackSelector
     private val httpFactory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(20_000)
     private val sniffer = SnifferWebView(this)
 
-    /** Written by the player listener and resolver coroutine, read by Compose. */
-    private val status = mutableStateOf("")
+    // ---- UI state (written by player/resolver, read by Compose)
+    private val phase = mutableStateOf(Phase.RESOLVING)
+    private val status = mutableStateOf("Starting…")
+    private val steps = mutableStateListOf<String>()
+    private val errorText = mutableStateOf("")
+    private val titleText = mutableStateOf("")
+    private val episodeText = mutableStateOf("")
+    private val sourceLabel = mutableStateOf("")
+    private val overlay = mutableStateOf(false)
+    private val panel = mutableStateOf<Panel?>(null)
+    private val interaction = mutableStateOf(0L)
+    private val qualityOptions = mutableStateOf<List<Pair<String, Int>>>(emptyList())
+    private val qualityChoice = mutableStateOf(0) // 0 = Auto, otherwise max height
+    private val videoHeight = mutableStateOf(0)
+    private val audioTracks = mutableStateOf<List<TrackOpt>>(emptyList())
+    private val textTracks = mutableStateOf<List<TrackOpt>>(emptyList())
+    private val subsOn = mutableStateOf(false)
 
-    /** Completed with true on STATE_READY, false on a playback error. */
+    // ---- request
+    private var tmdbId = -1
+    private var name = "Title"
+    private var isSeries = false
+    private var season = 1
+    private var episode = 1
+    private var onlySource: String? = null
+    private var queryOverride: String? = null
+
     private var attempt: CompletableDeferred<Boolean>? = null
-
-    // Episode picker state
-    private var showEpisodePicker = mutableStateOf(false)
-    private var selectedSeason = mutableStateOf(1)
-    private var selectedEpisode = mutableStateOf(1)
-    private var availableSeasons = mutableStateOf<List<Int>>(listOf(1))
-    private var episodesPerSeason = mutableStateOf<Map<Int, List<Int>>>(mapOf(1 to listOf(1)))
-
-    // Quality selector state
-    private var showQualityMenu = mutableStateOf(false)
-    private var availableQualities = mutableStateOf<List<String>>(listOf("Auto"))
-    private var selectedQuality = mutableStateOf("Auto")
+    private var lastError: String = ""
+    private var job: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val tmdbId = intent.getIntExtra("tmdb_id", -1)
-        val name = intent.getStringExtra("name") ?: "Title"
-        val isSeries = intent.getBooleanExtra("is_series", false)
-        val season = intent.getIntExtra("season", 1)
-        val episode = intent.getIntExtra("episode", 1)
-        val onlySource = intent.getStringExtra("source")
-        // Try both possible key names
-        val queryOverride = intent.getStringExtra("queryOverride") ?: intent.getStringExtra("query_override") ?: intent.getStringExtra("q")
-        // Log all extras
-        val extras = intent.extras
-        if (extras != null) {
-            val keys = extras.keySet().joinToString(", ")
-            Log.i(TAG, "onCreate extras keys: $keys")
-            for (key in extras.keySet()) {
-                val value = extras.get(key)
-                Log.i(TAG, "  extra[$key] = $value (${value?.javaClass?.simpleName})")
-            }
-        } else {
-            Log.i(TAG, "onCreate: no extras")
-        }
-        Log.i(TAG, "onCreate: tmdbId=$tmdbId, name=$name, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        player = ExoPlayer.Builder(this)
+        tmdbId = intent.getIntExtra("tmdb_id", -1)
+        name = intent.getStringExtra("name") ?: "Title"
+        isSeries = intent.getBooleanExtra("is_series", false)
+        season = intent.getIntExtra("season", 1)
+        episode = intent.getIntExtra("episode", 1)
+        onlySource = intent.getStringExtra("source")
+        queryOverride = intent.getStringExtra("queryOverride")
+            ?: intent.getStringExtra("query_override")
+            ?: intent.getStringExtra("q")
+        Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
+
+        trackSelector = DefaultTrackSelector(this)
+        val exo = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
-        player?.trackSelectionParameters = TrackSelectionParameters.Builder()
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage("en")
             .build()
-        player?.addListener(object : Player.Listener {
+        exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    attempt?.complete(true)
-                }
+                if (playbackState == Player.STATE_READY) attempt?.complete(true)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "playback error ${error.errorCodeName}", error)
-                status.value = "Playback error: ${error.errorCodeName}"
-                attempt?.complete(false)
+                lastError = error.errorCodeName
+                val a = attempt
+                if (a != null) {
+                    a.complete(false)
+                } else if (phase.value == Phase.PLAYING) {
+                    errorText.value = "Playback stopped (${error.errorCodeName})."
+                    phase.value = Phase.ERROR
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                readTracks(tracks)
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                videoHeight.value = videoSize.height
             }
         })
+        player = exo
 
         setContent {
-            MaterialTheme {
-                val message by status
-                val showEpPicker by showEpisodePicker
-                val showQualMenu by showQualityMenu
-                val selSeason by selectedSeason
-                val selEpisode by selectedEpisode
-                val seasons by availableSeasons
-                val epsBySeason by episodesPerSeason
-                val qualities by availableQualities
-                val selQuality by selectedQuality
+            BizflixPlayerUi()
+        }
+        start()
+    }
 
-                Column(Modifier.fillMaxSize().background(Color.Black)) {
-                    // Video area with custom controls overlay
-                    Box(Modifier.weight(1f)) {
-                        AndroidView(factory = {
-                            PlayerView(it).apply {
-                                player = this@PlayerActivity.player
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                useController = true
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                            }
-                        }, modifier = Modifier.fillMaxSize())
+    // ------------------------------------------------------------------ flow
 
-                        // Episode picker overlay
-                        if (showEpPicker) {
-                            EpisodePickerDialog(
-                                seasons = seasons,
-                                episodesBySeason = epsBySeason,
-                                selectedSeason = selSeason,
-                                selectedEpisode = selEpisode,
-                                onSeasonChange = { selectedSeason.value = it },
-                                onEpisodeChange = { selectedEpisode.value = it },
-                                onConfirm = {
-                                    showEpisodePicker.value = false
-                                    // Re-resolve with new season/episode
-                                },
-                                onDismiss = { showEpisodePicker.value = false }
-                            )
-                        }
-
-                        // Quality selector overlay
-                        if (showQualMenu) {
-                            QualitySelectorDialog(
-                                qualities = qualities,
-                                selectedQuality = selQuality,
-                                onQualityChange = { q ->
-                                    selectedQuality.value = q
-                                    applyQualitySelection(q)
-                                },
-                                onDismiss = { showQualityMenu.value = false }
-                            )
-                        }
-                    }
-
-                    // Bottom control bar with episode/quality buttons
-                    if (message.isNotEmpty()) {
-                        Text(
-                            message,
-                            color = Color.White,
-                            modifier = Modifier.padding(20.dp),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-
-                    // Control bar
-                    PlayerControlBar(
-                        isSeries = intent.getBooleanExtra("is_series", false),
-                        onEpisodePickerClick = { showEpisodePicker.value = true },
-                        onQualityClick = { showQualityMenu.value = true }
-                    )
-                }
+    private fun start() {
+        job?.cancel()
+        sniffer.stop()
+        phase.value = Phase.RESOLVING
+        steps.clear()
+        errorText.value = ""
+        overlay.value = false
+        panel.value = null
+        titleText.value = name
+        episodeText.value = if (isSeries) "S$season:E$episode" else ""
+        sourceLabel.value = ""
+        job = lifecycleScope.launch {
+            val ok = try {
+                resolveAndPlay()
+            } catch (e: Exception) {
+                Log.e(TAG, "resolve crashed", e)
+                errorText.value = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+                false
+            }
+            if (ok) {
+                phase.value = Phase.PLAYING
+                overlay.value = true
+                interaction.value = System.currentTimeMillis()
+            } else {
+                if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
+                phase.value = Phase.ERROR
             }
         }
     }
 
-    private suspend fun resolveAndPlay(
-        tmdbId: Int,
-        name: String,
-        isSeries: Boolean,
-        season: Int,
-        episode: Int,
-        onlySource: String?,
-        queryOverride: String?
-    ) {
+    private fun log(msg: String) {
+        Log.i(TAG, msg)
+        status.value = msg
+        steps.add(msg)
+    }
+
+    private suspend fun resolveAndPlay(): Boolean {
         LiveTvRepository.ensureInit(this)
-        Log.i(TAG, "resolveAndPlay start: tmdbId=$tmdbId, isSeries=$isSeries, season=$season, episode=$episode, onlySource=$onlySource, queryOverride=$queryOverride")
         val sources = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
             .filter { onlySource == null || it.name.equals(onlySource, ignoreCase = true) }
-        Log.i(TAG, "sources after filter: ${sources.map { it.name }}")
+        if (sources.isEmpty()) {
+            errorText.value = "No sources are configured for this title."
+            return false
+        }
+        log("Looking for “$name”")
 
-        status.value = "Finding sources for $name..."
-        val resolved = withContext(Dispatchers.IO) {
-            try {
-                val results = mutableListOf<StreamUrl>()
-                for (source in sources) {
-                    Log.i(TAG, "Resolving with ${source.name}...")
-                    val streams = runCatching {
-                        withTimeoutOrNull(15_000) { source.resolve(tmdbId, isSeries, season, episode, queryOverride) }
-                    }.getOrDefault(emptyList()) ?: emptyList()
-                    Log.i(TAG, "${source.name} returned ${streams.size} streams")
-                    streams.onEach { Log.i(TAG, "${source.name} -> ${it.url}") }
-                    results.addAll(streams)
-                }
-                results
-            } catch (e: Exception) {
-                Log.e(TAG, "resolveAndPlay exception", e)
-                status.value = "Resolution error: ${e.message}"
-                emptyList()
+        val embeds = mutableListOf<StreamUrl>()
+        for ((i, source) in sources.withIndex()) {
+            log("Asking ${source.name} (${i + 1}/${sources.size})")
+            val streams: List<StreamUrl>? = withContext(Dispatchers.IO) {
+                runCatching {
+                    withTimeoutOrNull(15_000) { source.resolve(tmdbId, isSeries, season, episode, queryOverride) }
+                }.getOrNull()
+            }
+            if (streams == null) log("${source.name}: no answer (timed out or failed)")
+            else if (streams.isEmpty()) log("${source.name}: nothing found")
+            else log("${source.name}: ${streams.size} stream(s) found")
+            if (streams.isNullOrEmpty()) continue
+            val direct = streams.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
+            embeds += streams.filter { !(it.isDirect || DirectResolver.isDirectUrl(it.url)) }
+            for ((d, stream) in direct.withIndex()) {
+                log("Opening ${stream.sourceName} stream ${d + 1}/${direct.size}")
+                if (attemptPlay(stream, ATTEMPT_TIMEOUT_MS)) return true
             }
         }
-        Log.i(TAG, "resolved ${resolved.size} streams")
 
-        // 1. Direct / already-playable URLs, best first.
-        val direct = resolved.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
-        for ((index, stream) in direct.withIndex()) {
-            status.value = "Opening ${stream.sourceName} (${index + 1}/${direct.size})..."
-            if (attemptPlay(stream, ATTEMPT_TIMEOUT_MS)) return
-        }
-
-        // 2. Sniff embed pages, one source at a time.
-        val embeds = resolved.filter { !it.isDirect }
-        if (embeds.isEmpty()) {
-            status.value = "No playable stream found for $name"
-            return
-        }
         val deadline = System.currentTimeMillis() + 45_000
-        for ((index, embed) in embeds.withIndex()) {
+        for ((i, embed) in embeds.withIndex()) {
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 1_000) break
-            status.value = "Trying ${embed.sourceName} (${index + 1}/${embeds.size})...."
+            log("Scanning ${embed.sourceName} page for a stream (${i + 1}/${embeds.size})")
             val caught = sniff(embed, minOf(SNIFF_TIMEOUT_MS, remaining))
-            if (caught != null) {
-                status.value = "Opening ${caught.sourceName}..."
-                if (attemptPlay(caught, ATTEMPT_TIMEOUT_MS)) return
+            if (caught == null) {
+                log("${embed.sourceName}: no stream found on the page")
+            } else {
+                log("Found a stream on ${caught.sourceName}, starting…")
+                if (attemptPlay(caught, ATTEMPT_TIMEOUT_MS)) return true
             }
             sniffer.stop()
         }
-        status.value = "No playable stream found for $name"
+        errorText.value = "None of ${sources.size} source(s) had a stream that would play for “$name”."
+        return false
     }
 
-    /**
-     * Prepare [stream] and wait until it is actually playable. Returns true once the player
-     * reaches STATE_READY; false on error or when the attempt times out.
-     */
     private suspend fun attemptPlay(stream: StreamUrl, timeoutMs: Long): Boolean {
-        val player = this.player ?: return false
+        val p = player ?: return false
         val waiter = CompletableDeferred<Boolean>()
         attempt = waiter
+        lastError = ""
 
         val headers = buildMap {
             put("User-Agent", stream.userAgent ?: SnifferWebView.USER_AGENT)
@@ -291,7 +306,6 @@ class PlayerActivity : ComponentActivity() {
             stream.origin?.let { put("Origin", it) }
             stream.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
         }
-        Log.i(TAG, "Setting headers for playback: $headers")
         httpFactory.setDefaultRequestProperties(headers)
 
         val lower = stream.url.lowercase()
@@ -304,239 +318,538 @@ class PlayerActivity : ComponentActivity() {
             .setUri(stream.url)
             .apply { mime?.let { setMimeType(it) } }
             .build()
+        Log.i(TAG, "attempt ${stream.sourceName}: ${stream.url} mime=$mime")
 
-        Log.i(TAG, "attempt ${stream.sourceName}: ${stream.url} (mime=$mime, referer=${stream.referer})")
-        status.value = "Opening ${stream.sourceName}..."
-        player.stop()
-        player.clearMediaItems()
-        player.setMediaItem(item)
-        player.prepare()
-        player.playWhenReady = true
-
-        // The WebView only matters while sniffing; free it before real playback.
+        p.stop()
+        p.clearMediaItems()
+        p.setMediaItem(item)
+        p.prepare()
+        p.playWhenReady = true
         if (sniffer.isAttached()) sniffer.stop()
 
         val ok = withTimeoutOrNull(timeoutMs) { waiter.await() } ?: false
         attempt = null
         if (ok) {
-            status.value = "Playing via ${stream.sourceName}"
+            sourceLabel.value = stream.sourceName
             return true
         }
-        Log.w(TAG, "no playback from ${stream.sourceName}, trying next")
+        log(
+            if (lastError.isNotEmpty()) "${stream.sourceName}: failed (${lastError})"
+            else "${stream.sourceName}: no picture after ${timeoutMs / 1000}s"
+        )
         return false
     }
 
-    /** Load an embed page in the hidden WebView and wait for the first playlist request. */
     private suspend fun sniff(embed: StreamUrl, timeoutMs: Long): StreamUrl? {
         val first = CompletableDeferred<StreamUrl?>()
-        sniffer.onFound { found ->
-            if (!first.isCompleted) first.complete(found)
-        }
+        sniffer.onFound { found -> if (!first.isCompleted) first.complete(found) }
         sniffer.attachTo(window.decorView as ViewGroup)
         sniffer.load(embed.url, wrapReferrer = embed.referer)
         return withTimeoutOrNull(timeoutMs) { first.await() }
     }
 
+    // ------------------------------------------------------------------ tracks
+
+    private fun trackLabel(f: Format, n: Int): String {
+        f.label?.let { if (it.isNotBlank()) return it }
+        val lang = f.language
+        if (lang != null && lang != "und") {
+            val d = Locale(lang).displayLanguage
+            if (d.isNotBlank()) return d
+        }
+        return "Track $n"
+    }
+
+    private fun readTracks(tracks: Tracks) {
+        val heights = mutableListOf<Int>()
+        val audio = mutableListOf<TrackOpt>()
+        val text = mutableListOf<TrackOpt>()
+        var anyTextSelected = false
+        for (g in tracks.groups) {
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                when (g.type) {
+                    C.TRACK_TYPE_VIDEO -> if (f.height > 0) heights += f.height
+                    C.TRACK_TYPE_AUDIO -> if (g.isTrackSupported(i))
+                        audio += TrackOpt(trackLabel(f, audio.size + 1), g.mediaTrackGroup, i, g.isTrackSelected(i))
+                    C.TRACK_TYPE_TEXT -> {
+                        if (g.isTrackSelected(i)) anyTextSelected = true
+                        if (g.isTrackSupported(i))
+                            text += TrackOpt(trackLabel(f, text.size + 1), g.mediaTrackGroup, i, g.isTrackSelected(i))
+                    }
+                }
+            }
+        }
+        audioTracks.value = audio
+        textTracks.value = text
+        subsOn.value = anyTextSelected
+        if (heights.isNotEmpty() && qualityChoice.value == 0) {
+            qualityOptions.value = heights.distinct().sortedDescending()
+                .map { h ->
+                    val label = when {
+                        h >= 2000 -> "4K"
+                        h >= 1000 -> "1080p"
+                        h >= 700 -> "720p"
+                        h >= 460 -> "480p"
+                        else -> "${h}p"
+                    }
+                    label to h
+                }
+                .distinctBy { it.first }
+        }
+    }
+
+    private fun chooseQuality(maxHeight: Int) {
+        val p = player ?: return
+        qualityChoice.value = maxHeight
+        val b = p.trackSelectionParameters.buildUpon()
+        if (maxHeight == 0) b.clearVideoSizeConstraints() else b.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+        p.trackSelectionParameters = b.build()
+    }
+
+    private fun chooseAudio(opt: TrackOpt) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(opt.group, opt.index))
+            .build()
+    }
+
+    private fun chooseSubs(opt: TrackOpt?) {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon()
+        if (opt == null) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            b.setOverrideForType(TrackSelectionOverride(opt.group, opt.index))
+        }
+        p.trackSelectionParameters = b.build()
+    }
+
+    private fun nextEpisode() {
+        episode += 1
+        start()
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        interaction.value = System.currentTimeMillis()
+
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (down) {
+                when {
+                    panel.value != null -> panel.value = null
+                    overlay.value && phase.value == Phase.PLAYING -> overlay.value = false
+                    else -> finish()
+                }
+            }
+            return true
+        }
+        val p = player
+        if (phase.value != Phase.PLAYING || p == null) return super.dispatchKeyEvent(event)
+
+        val mediaKey = when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> true
+            else -> false
+        }
+        if (mediaKey) {
+            if (down) {
+                when (code) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> p.play()
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> p.pause()
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> seekBy(-10_000)
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekBy(10_000)
+                    else -> if (p.isPlaying) p.pause() else p.play()
+                }
+                overlay.value = true
+            }
+            return true
+        }
+
+        // With the overlay or a panel open, Compose owns the D-pad.
+        if (overlay.value || panel.value != null) return super.dispatchKeyEvent(event)
+
+        val handled = when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (down) { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) { seekBy(-10_000); overlay.value = true }; true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) { seekBy(10_000); overlay.value = true }; true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) overlay.value = true; true }
+            else -> false
+        }
+        return handled || super.dispatchKeyEvent(event)
+    }
+
+    private fun seekBy(deltaMs: Long) {
+        val p = player ?: return
+        val dur = p.duration
+        var target = p.currentPosition + deltaMs
+        if (dur > 0) target = target.coerceAtMost(dur - 1_000)
+        p.seekTo(target.coerceAtLeast(0))
+    }
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        job?.cancel()
         sniffer.stop()
         player?.release()
         player = null
     }
 
-    private fun applyQualitySelection(quality: String) {
-        player?.let { player ->
-            val trackSelector = player.trackSelector as? DefaultTrackSelector
-            trackSelector?.let { selector ->
-                val parameters = selector.buildUponParameters()
-                when (quality) {
-                    "Auto" -> selector.setParameters(parameters.setRendererDisabled(0, false))
-                    "4K" -> selector.setParameters(parameters)
-                    "1080p" -> selector.setParameters(parameters)
-                    "720p" -> selector.setParameters(parameters)
-                    "480p" -> selector.setParameters(parameters)
-                }
+    // ------------------------------------------------------------------ UI
+
+    @Composable
+    private fun BizflixPlayerUi() {
+        val ph by phase
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(
+                factory = {
+                    PlayerView(it).apply {
+                        player = this@PlayerActivity.player
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        useController = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            when (ph) {
+                Phase.RESOLVING, Phase.ERROR -> StatusScreen(ph == Phase.ERROR)
+                Phase.PLAYING -> PlayingLayer()
             }
         }
     }
 
-    // Episode Picker Dialog
     @Composable
-    fun EpisodePickerDialog(
-        seasons: List<Int>,
-        episodesBySeason: Map<Int, List<Int>>,
-        selectedSeason: Int,
-        selectedEpisode: Int,
-        onSeasonChange: (Int) -> Unit,
-        onEpisodeChange: (Int) -> Unit,
-        onConfirm: () -> Unit,
-        onDismiss: () -> Unit
-    ) {
-        val episodes = episodesBySeason[selectedSeason] ?: listOf(1)
-
+    private fun StatusScreen(isError: Boolean) {
+        val retry = remember { FocusRequester() }
+        LaunchedEffect(isError) { if (isError) runCatching { retry.requestFocus() } }
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
-                .clickable { onDismiss() }
+            Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 80.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.8f)
-                    .height(400.dp)
-                    .align(Alignment.Center),
-                shape = RoundedCornerShape(16.dp),
-                colors = androidx.compose.material3.CardDefaults.cardColors(
-                    containerColor = Color(0xFF181818)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "BIZFLIX", color = BX.Red, fontSize = 22.sp, fontWeight = FontWeight.Black
                 )
-            ) {
-                Column(Modifier.padding(24.dp)) {
-                    Text("Select Episode", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Spacer(Modifier.height(16.dp))
-
-                    // Season selector
-                    Text("Season", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = true,
-                        onDismissRequest = {}
-                    ) {
-                        seasons.forEach { season ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(text = "Season $season", color = Color.White) },
-                                onClick = { onSeasonChange(season) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Episode selector
-                    Text("Episode", fontSize = 16.sp, color = Color.White.copy(alpha = 0.7f))
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = true,
-                        onDismissRequest = {}
-                    ) {
-                        (episodesBySeason[selectedSeason] ?: listOf(1)).forEach { ep ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(text = "Episode $ep", color = Color.White) },
-                                onClick = { onEpisodeChange(ep) }
-                            )
-                        }
-                    }
-
+                Spacer(Modifier.height(28.dp))
+                if (!isError) {
+                    RedSpinner(64.dp)
                     Spacer(Modifier.height(24.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
+                }
+                Text(
+                    titleText.value + if (episodeText.value.isNotEmpty()) "  ·  ${episodeText.value}" else "",
+                    color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                if (isError) {
+                    Text(errorText.value, color = BX.Ink2, fontSize = 18.sp)
+                } else {
+                    Text(status.value, color = BX.Ink2, fontSize = 18.sp)
+                }
+                Spacer(Modifier.height(20.dp))
+                val shown = steps.takeLast(7)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    shown.forEachIndexed { i, line ->
+                        val latest = i == shown.lastIndex && !isError
                         Text(
-                            text = "Cancel",
-                            color = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onDismiss() }
-                                .padding(16.dp)
-                        )
-                        Text(
-                            text = "Play",
-                            color = Color.Red,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onConfirm() }
-                                .padding(16.dp)
+                            line,
+                            color = if (latest) BX.Ink else BX.Muted,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-            }
-        }
-    }
-
-    // Quality Selector Dialog
-    @Composable
-    fun QualitySelectorDialog(
-        qualities: List<String>,
-        selectedQuality: String,
-        onQualityChange: (String) -> Unit,
-        onDismiss: () -> Unit
-    ) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
-                .clickable { onDismiss() }
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.5f)
-                    .align(Alignment.Center),
-                shape = RoundedCornerShape(16.dp),
-                colors = androidx.compose.material3.CardDefaults.cardColors(
-                    containerColor = Color(0xFF181818)
-                )
-            ) {
-                Column(Modifier.padding(24.dp)) {
-                    Text("Video Quality", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Spacer(Modifier.height(16.dp))
-
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = true,
-                        onDismissRequest = {}
-                    ) {
-                        listOf("Auto", "4K", "1080p", "720p", "480p").forEach { q ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(text = q, color = Color.White) },
-                                onClick = { onQualityChange(q) }
-                            )
+                if (isError) {
+                    Spacer(Modifier.height(28.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PillButton(
+                            text = "Try again",
+                            icon = Ic.Play,
+                            modifier = Modifier.focusRequester(retry),
+                            onClick = { start() }
+                        )
+                        if (isSeries) {
+                            PillButton(text = "Skip episode", icon = Ic.Next, filled = false, onClick = { nextEpisode() })
                         }
+                        PillButton(text = "Back", icon = Ic.Back, filled = false, onClick = { finish() })
                     }
-
-                    Spacer(Modifier.height(24.dp))
-
-                    Text(
-                        text = "Done",
-                        color = Color.Red,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onDismiss() }
-                            .padding(16.dp)
-                    )
                 }
             }
         }
     }
 
-    // Player Control Bar
     @Composable
-    fun PlayerControlBar(
-        isSeries: Boolean,
-        onEpisodePickerClick: () -> Unit,
-        onQualityClick: () -> Unit
-    ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            colors = androidx.compose.material3.CardDefaults.cardColors(
-                containerColor = Color(0xFF181818)
-            ),
-            shape = RoundedCornerShape(12.dp)
-        ) {
+    private fun RedSpinner(size: Dp) {
+        val t = rememberInfiniteTransition(label = "spin")
+        val angle by t.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "angle"
+        )
+        Canvas(Modifier.size(size)) {
+            val w = this.size.minDimension / 10f
+            drawArc(
+                color = BX.Red,
+                startAngle = angle,
+                sweepAngle = 270f,
+                useCenter = false,
+                style = Stroke(width = w, cap = StrokeCap.Round)
+            )
+        }
+    }
+
+    @Composable
+    private fun PlayingLayer() {
+        var position by remember { mutableStateOf(0L) }
+        var duration by remember { mutableStateOf(0L) }
+        var playing by remember { mutableStateOf(true) }
+        var buffering by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                val p = player
+                if (p != null) {
+                    position = p.currentPosition
+                    duration = p.duration.let { if (it == C.TIME_UNSET) 0L else it }
+                    playing = p.isPlaying
+                    buffering = p.playbackState == Player.STATE_BUFFERING
+                }
+                delay(400)
+            }
+        }
+        val visible by overlay
+        val currentPanel by panel
+        val touched by interaction
+        LaunchedEffect(touched, visible, currentPanel, playing) {
+            if (visible && currentPanel == null && playing) {
+                delay(5_000)
+                overlay.value = false
+            }
+        }
+
+        Box(Modifier.fillMaxSize()) {
+            if (buffering) {
+                Box(Modifier.align(Alignment.Center)) { RedSpinner(56.dp) }
+            }
+            AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
+                Controls(position, duration, playing)
+            }
+            currentPanel?.let { SidePanel(it) }
+        }
+    }
+
+    @Composable
+    private fun Controls(position: Long, duration: Long, playing: Boolean) {
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        val live = duration <= 0L
+        Box(Modifier.fillMaxSize()) {
+            // top
+            Box(
+                Modifier.fillMaxWidth().height(130.dp).align(Alignment.TopStart)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+            )
             Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 28.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isSeries) {
-                    IconButton(onClick = { showEpisodePicker.value = true }) {
-                        Text("Episodes", color = Color.White)
+                DrawIcon(Ic.Back, 28.dp, BX.Ink)
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    titleText.value + if (episodeText.value.isNotEmpty()) "   ${episodeText.value}" else "",
+                    color = BX.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            // bottom
+            Box(
+                Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomStart)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+            )
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 48.dp, vertical = 32.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (live) {
+                        Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            Text("LIVE", color = BX.Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        ProgressBar(position, duration, Modifier.weight(1f))
+                        Spacer(Modifier.width(16.dp))
+                        Text(fmt(duration - position), color = BX.Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
-                IconButton(onClick = { showQualityMenu.value = true }) {
-                    Text("Quality", color = Color.White)
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CtrlButton(if (playing) Ic.Pause else Ic.Play, if (playing) "Pause" else "Play", Modifier.focusRequester(first)) {
+                        player?.let { if (it.isPlaying) it.pause() else it.play() }
+                    }
+                    if (!live) {
+                        CtrlButton(Ic.Back10, "-10s") { seekBy(-10_000) }
+                        CtrlButton(Ic.Fwd10, "+10s") { seekBy(10_000) }
+                    }
+                    if (isSeries) CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
+                    Spacer(Modifier.weight(1f))
+                    val info = buildList {
+                        if (sourceLabel.value.isNotEmpty()) add(sourceLabel.value)
+                        if (videoHeight.value > 0) add("${videoHeight.value}p")
+                    }.joinToString("  •  ")
+                    if (info.isNotEmpty()) Text(info, color = BX.Muted, fontSize = 14.sp)
+                    CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
+                    CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun ProgressBar(position: Long, duration: Long, modifier: Modifier) {
+        val frac = (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        Box(modifier.height(18.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp)))
+            Box(Modifier.fillMaxWidth(frac).height(5.dp).background(BX.Red, RoundedCornerShape(3.dp)))
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(frac.coerceAtLeast(0.0001f)))
+                Box(Modifier.size(16.dp).background(BX.Red, CircleShape))
+                Spacer(Modifier.weight((1f - frac).coerceAtLeast(0.0001f)))
+            }
+        }
+    }
+
+    @Composable
+    private fun CtrlButton(icon: Ic, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Row(
+            modifier
+                .height(48.dp)
+                .background(if (focused) BX.Ink else Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DrawIcon(icon, 22.dp, if (focused) BX.Black else BX.Ink)
+            if (focused) {
+                Spacer(Modifier.width(8.dp))
+                Text(label, color = BX.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    @Composable
+    private fun SidePanel(kind: Panel) {
+        val first = remember { FocusRequester() }
+        LaunchedEffect(kind) { runCatching { first.requestFocus() } }
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(380.dp)
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .padding(horizontal = 28.dp, vertical = 40.dp)
+            ) {
+                when (kind) {
+                    Panel.QUALITY -> {
+                        Text("Quality", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(16.dp))
+                        val opts = qualityOptions.value
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                OptionRow("Auto", qualityChoice.value == 0, Modifier.focusRequester(first)) {
+                                    chooseQuality(0); panel.value = null
+                                }
+                            }
+                            items(opts) { (label, h) ->
+                                OptionRow(label, qualityChoice.value == h) { chooseQuality(h); panel.value = null }
+                            }
+                            if (opts.isEmpty()) {
+                                item { Text("This stream offers a single quality.", color = BX.Muted, fontSize = 14.sp) }
+                            }
+                        }
+                    }
+                    Panel.AUDIO_SUBS -> {
+                        val audio = audioTracks.value
+                        val text = textTracks.value
+                        Text("Audio & Subtitles", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(16.dp))
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item { Text("Audio", color = BX.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                            if (audio.isEmpty()) {
+                                item { Text("Default", color = BX.Ink2, fontSize = 16.sp) }
+                            }
+                            items(audio) { t ->
+                                val mod = if (t === audio.first()) Modifier.focusRequester(first) else Modifier
+                                OptionRow(t.label, t.selected, mod) { chooseAudio(t); panel.value = null }
+                            }
+                            item { Spacer(Modifier.height(10.dp)) }
+                            item { Text("Subtitles", color = BX.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                            item {
+                                val mod = if (audio.isEmpty()) Modifier.focusRequester(first) else Modifier
+                                OptionRow("Off", !subsOn.value, mod) { chooseSubs(null); panel.value = null }
+                            }
+                            items(text) { t ->
+                                OptionRow(t.label, subsOn.value && t.selected) { chooseSubs(t); panel.value = null }
+                            }
+                            if (text.isEmpty()) {
+                                item { Text("No subtitles in this stream.", color = BX.Muted, fontSize = 14.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun OptionRow(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Row(
+            modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(if (focused) BX.Ink else Color.Transparent, RoundedCornerShape(8.dp))
+                .border(1.dp, if (focused) BX.Ink else Color.Transparent, RoundedCornerShape(8.dp))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                if (selected) DrawIcon(Ic.Check, 22.dp, if (focused) BX.Red else BX.Ink)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                color = if (focused) BX.Black else BX.Ink,
+                fontSize = 18.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    private fun fmt(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val sec = s % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+        else String.format(Locale.US, "%d:%02d", m, sec)
     }
 
     companion object {
