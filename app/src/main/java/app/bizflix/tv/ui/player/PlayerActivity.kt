@@ -1,11 +1,13 @@
 package app.bizflix.tv.ui.player
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -77,10 +79,13 @@ import androidx.media3.ui.PlayerView
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
+import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
+import app.bizflix.tv.ui.MainActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -88,11 +93,19 @@ import app.bizflix.tv.ui.theme.PillButton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okio.Buffer
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * Watch screen, Netflix style.
@@ -121,6 +134,13 @@ class PlayerActivity : ComponentActivity() {
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(20_000)
     private val sniffer = SnifferWebView(this)
+    private val sourceCache by lazy { getSharedPreferences("bizflix_sources", MODE_PRIVATE) }
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(9, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     // ---- UI state (written by player/resolver, read by Compose)
     private val phase = mutableStateOf(Phase.RESOLVING)
@@ -156,6 +176,7 @@ class PlayerActivity : ComponentActivity() {
     private var attempt: CompletableDeferred<Boolean>? = null
     private var lastError: String = ""
     private var job: Job? = null
+    private var episodeList: List<TmdbApi.Episode>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -214,6 +235,12 @@ class PlayerActivity : ComponentActivity() {
         player = exo
 
         setContent {
+            BackHandler {
+                // Closing the player must never close the app when it was opened straight
+                // from a deep link or the updater, with no screen underneath.
+                if (isTaskRoot) startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
+                finish()
+            }
             BizflixPlayerUi()
         }
         start()
@@ -268,52 +295,179 @@ class PlayerActivity : ComponentActivity() {
         mediaType = if (isSeries) "tv" else "movie"
     )
 
+    /** One answer from a source: either a direct link to try or a stream caught from an embed page. */
+    private data class Resolved(
+        val sourceName: String,
+        val streams: List<StreamUrl>,
+        val sniffed: Boolean
+    )
+
+    /**
+     * Resolution strategy, modelled on what Brody's TV does:
+     *
+     *  - Every source that needs the network is asked at the same time, so one slow site
+     *    (Vidly can take half a minute) never holds up the others.
+     *  - Embed pages are sniffed in the hidden WebView while those requests are still running.
+     *  - A direct link is only handed to the player after a small HTTP probe proves it is a real
+     *    video playlist, so dead links are skipped in a second instead of timing out in ExoPlayer.
+     *  - Whichever answer plays first wins; everything else is cancelled.
+     */
     private suspend fun resolveAndPlay(): Boolean {
         LiveTvRepository.ensureInit(this)
-        val sources = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
+        val all = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
             .filter { onlySource == null || it.name.equals(onlySource, ignoreCase = true) }
-        if (sources.isEmpty()) {
+        if (all.isEmpty()) {
             errorText.value = "No sources are configured for this title."
             return false
         }
+
+        // The source that worked for this episode last time goes first.
+        val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
+        val sources = all.sortedBy { if (it.name == remembered) 0 else 1 }
+
         log("Looking for “$name”")
 
-        val embeds = mutableListOf<StreamUrl>()
-        for ((i, source) in sources.withIndex()) {
-            log("Asking ${source.name} (${i + 1}/${sources.size})")
-            val streams: List<StreamUrl>? = withContext(Dispatchers.IO) {
-                runCatching {
-                    withTimeoutOrNull(15_000) { source.resolve(tmdbId, isSeries, season, episode, queryOverride) }
-                }.getOrNull()
-            }
-            if (streams == null) log("${source.name}: no answer (timed out or failed)")
-            else if (streams.isEmpty()) log("${source.name}: nothing found")
-            else log("${source.name}: ${streams.size} stream(s) found")
-            if (streams.isNullOrEmpty()) continue
-            val direct = streams.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
-            embeds += streams.filter { !(it.isDirect || DirectResolver.isDirectUrl(it.url)) }
-            for ((d, stream) in direct.withIndex()) {
-                log("Opening ${stream.sourceName} stream ${d + 1}/${direct.size}")
-                if (attemptPlay(stream, ATTEMPT_TIMEOUT_MS)) return true
-            }
+        // Template embed pages are free to build, so the sniffer can start straight away.
+        val pages = Channel<StreamUrl>(Channel.UNLIMITED)
+        sources.filterIsInstance<EmbedSource>().forEach { source ->
+            runCatching {
+                source.resolve(tmdbId, isSeries, season, episode, queryOverride).firstOrNull()
+            }.getOrNull()?.let { pages.trySend(it) }
         }
 
-        val deadline = System.currentTimeMillis() + 45_000
-        for ((i, embed) in embeds.withIndex()) {
-            val remaining = deadline - System.currentTimeMillis()
-            if (remaining <= 1_000) break
-            log("Scanning ${embed.sourceName} page for a stream (${i + 1}/${embeds.size})")
-            val caught = sniff(embed, minOf(SNIFF_TIMEOUT_MS, remaining))
-            if (caught == null) {
-                log("${embed.sourceName}: no stream found on the page")
-            } else {
-                log("Found a stream on ${caught.sourceName}, starting…")
-                if (attemptPlay(caught, ATTEMPT_TIMEOUT_MS)) return true
+        val won = try {
+            channelFlow {
+                // Network resolvers, all in flight together.
+                launch(Dispatchers.IO) {
+                    try {
+                        for (source in sources.filter { it !is EmbedSource }) {
+                            val streams = resolveSafely(source)
+                            val direct = streams.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
+                            // Non-direct answers stay available as fallbacks even when this
+                            // source also produced a direct link.
+                            streams.filter { it !in direct }.forEach { pages.send(it) }
+                            if (direct.isEmpty()) {
+                                Log.i(TAG, "${source.name}: no direct link")
+                            } else {
+                                send(Resolved(source.name, direct, sniffed = false))
+                            }
+                        }
+                    } finally {
+                        pages.close()
+                    }
+                }
+
+                // The embed pages are read one at a time, as soon as each one is known.
+                launch {
+                    val deadline = System.currentTimeMillis() + SNIFF_BUDGET_MS
+                    for (page in pages) {
+                        val remaining = deadline - System.currentTimeMillis()
+                        if (remaining <= 1_500) {
+                            Log.i(TAG, "no time left for more embed pages")
+                            break
+                        }
+                        log("Scanning ${page.sourceName} for a stream…")
+                        val caught = sniff(page, minOf(SNIFF_TIMEOUT_MS, remaining))
+                        sniffer.stop()
+                        if (caught != null) {
+                            log("Found a stream on ${page.sourceName}")
+                            send(Resolved(page.sourceName, listOf(caught), sniffed = true))
+                        } else {
+                            log("${page.sourceName}: no stream on the page")
+                        }
+                    }
+                }
+            }.first { resolved ->
+                if (resolved.streams.isEmpty()) return@first false
+
+                val candidate = if (resolved.sniffed) {
+                    resolved.streams.first()
+                } else {
+                    log("${resolved.sourceName}: ${resolved.streams.size} link(s), checking…")
+                    firstPlayable(resolved.streams)
+                }
+                if (candidate == null) {
+                    log("${resolved.sourceName}: its links were not video")
+                    return@first false
+                }
+
+                log("Trying ${candidate.sourceName}…")
+                val ok = attemptPlay(candidate, ATTEMPT_TIMEOUT_MS)
+                if (ok) rememberSource(candidate.sourceName)
+                ok
             }
-            sniffer.stop()
+            true
+        } catch (e: NoSuchElementException) {
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "resolution failed", e)
+            false
         }
-        errorText.value = "None of ${sources.size} source(s) had a stream that would play for “$name”."
-        return false
+
+        sniffer.stop()
+        if (!won) {
+            errorText.value = "None of the sources had a stream that would play for “$name”."
+        }
+        return won
+    }
+
+    private suspend fun resolveSafely(source: Source): List<StreamUrl> =
+        runCatching {
+            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                source.resolve(tmdbId, isSeries, season, episode, queryOverride)
+            }
+        }.getOrNull().orEmpty()
+
+    /**
+     * Probes every candidate in parallel and returns the first that really answers like video.
+     * Playlist URLs must begin with #EXTM3U (or contain an MPD manifest); HTML pages, parking
+     * domains and expired links fail here in a second instead of after an ExoPlayer timeout.
+     */
+    private suspend fun firstPlayable(streams: List<StreamUrl>): StreamUrl? = coroutineScope {
+        streams.map { stream ->
+            async(Dispatchers.IO) { if (probe(stream)) stream else null }
+        }.mapNotNull { it.await() }.firstOrNull()
+    }
+
+    private fun probe(stream: StreamUrl): Boolean = try {
+        val request = Request.Builder()
+            .url(stream.url)
+            .header("User-Agent", stream.userAgent ?: SnifferWebView.USER_AGENT)
+            .apply {
+                stream.referer?.let { header("Referer", it) }
+                stream.origin?.let { header("Origin", it) }
+                stream.cookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+            }
+            .header("Range", "bytes=0-2047")
+            .get()
+            .build()
+        probeClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val body = response.body ?: return false
+            val type = response.header("Content-Type").orEmpty().lowercase()
+            val buffer = Buffer()
+            runCatching { body.source().read(buffer, 2048) }
+            val head = buffer.readUtf8().trimStart('\uFEFF', ' ', '\n', '\r')
+            val playlist = head.startsWith("#EXTM3U")
+            val manifest = head.contains("<MPD")
+            when {
+                playlist || manifest -> true
+                type.contains("html") -> false
+                type.startsWith("video/") || type.contains("octet-stream") -> true
+                stream.isDirect -> false
+                else -> false
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "probe failed for ${stream.url.take(70)}: ${e.javaClass.simpleName}")
+        false
+    }
+
+    private fun cacheKey(): String =
+        "${if (isSeries) "tv" else "m"}_${tmdbId}_${if (isSeries) "${season}x$episode" else "1"}"
+
+    private fun rememberSource(name: String) {
+        runCatching { sourceCache.edit().putString(cacheKey(), name).apply() }
     }
 
     private suspend fun attemptPlay(stream: StreamUrl, timeoutMs: Long): Boolean {
@@ -349,8 +503,11 @@ class PlayerActivity : ComponentActivity() {
         p.playWhenReady = true
         if (sniffer.isAttached()) sniffer.stop()
 
-        val ok = withTimeoutOrNull(timeoutMs) { waiter.await() } ?: false
-        attempt = null
+        val ok = try {
+            withTimeoutOrNull(timeoutMs) { waiter.await() } ?: false
+        } finally {
+            attempt = null
+        }
         if (ok) {
             sourceLabel.value = stream.sourceName
             return true
@@ -448,12 +605,18 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = b.build()
     }
 
-    private fun nextEpisode() {
-        episode += 1
+    private fun chooseEpisode(episode: TmdbApi.Episode) {
+        episode = episode.number
         start()
     }
 
     // ------------------------------------------------------------------ keys
+
+    /** Closing the player returns to the app, even when nothing is beneath it. */
+    private fun leavePlayer() {
+        if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java))
+        finish()
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
@@ -465,7 +628,7 @@ class PlayerActivity : ComponentActivity() {
                 when {
                     panel.value != null -> panel.value = null
                     overlay.value && phase.value == Phase.PLAYING -> overlay.value = false
-                    else -> finish()
+                    else -> leavePlayer()
                 }
             }
             return true
@@ -593,7 +756,7 @@ class PlayerActivity : ComponentActivity() {
                         if (isSeries) {
                             PillButton(text = "Skip episode", icon = Ic.Next, filled = false, onClick = { nextEpisode() })
                         }
-                        PillButton(text = "Back", icon = Ic.Back, filled = false, onClick = { finish() })
+                        PillButton(text = "Back", icon = Ic.Back, filled = false, onClick = { leavePlayer() })
                     }
                 }
             }
@@ -857,7 +1020,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val ATTEMPT_TIMEOUT_MS = 20_000L
-        private const val SNIFF_TIMEOUT_MS = 15_000L
+        private const val ATTEMPT_TIMEOUT_MS = 15_000L
+        private const val SNIFF_TIMEOUT_MS = 28_000L
+        private const val SNIFF_BUDGET_MS = 90_000L
+        private const val RESOLVE_TIMEOUT_MS = 30_000L
     }
 }

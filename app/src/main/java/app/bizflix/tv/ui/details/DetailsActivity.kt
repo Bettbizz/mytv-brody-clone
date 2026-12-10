@@ -3,6 +3,7 @@ package app.bizflix.tv.ui.details
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,16 +71,22 @@ class DetailsActivity : ComponentActivity() {
         val title = titleFromIntent(intent)
 
         setContent {
+            BackHandler {
+                if (isTaskRoot) startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
+                finish()
+            }
             MaterialTheme {
                 DetailsScreen(
                     tmdb = tmdb,
                     title = title,
-                    onPlay = { season, episode ->
+                    onPlay = { s, e ->
+                        val currentEpisodes = episodes
                         startActivity(
                             Intent(this, PlayerActivity::class.java).apply {
                                 putTitle(this, title)
-                                putExtra("season", season)
-                                putExtra("episode", episode)
+                                putExtra("season", s)
+                                putExtra("episode", e)
+                                putExtra("episodeList", currentEpisodes)
                             }
                         )
                     },
@@ -117,7 +124,7 @@ private fun titleFromIntent(intent: Intent): Title {
 private fun DetailsScreen(
     tmdb: TmdbApi,
     title: Title,
-    onPlay: (Int, Int) -> Unit,
+    onPlay: (Int, Int, List<TmdbApi.Episode>) -> Unit,
     onOpen: (Title) -> Unit,
     onBack: () -> Unit
 ) {
@@ -326,7 +333,7 @@ private fun DetailsScreen(
                 }
             } else {
                 items(episodes, key = { it.number }) { ep ->
-                    EpisodeRow(episode = ep, onPlay = { onPlay(season, ep.number) })
+                    EpisodeRow(episode = ep, onPlay = { onPlay(season, ep.number, episodes) })
                 }
             }
         }
