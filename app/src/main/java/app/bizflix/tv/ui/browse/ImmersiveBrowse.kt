@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -115,7 +116,7 @@ fun ImmersiveBrowseScreen(
         val edge = rail + if (compact) 20.dp else 32.dp
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-        val rowsTop = if (compact) maxHeight * 0.60f else maxHeight * 0.56f
+        val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.52f
 
         // ---------- backdrop, slowly zooming (Ken Burns) ----------
         Crossfade(targetState = focusedHero?.backdropUrl, label = "backdrop") { url ->
@@ -165,6 +166,7 @@ fun ImmersiveBrowseScreen(
         Billboard(
             hero = focusedHero,
             compact = compact,
+            firstTileRequester = firstTileRequester,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
@@ -321,18 +323,18 @@ private fun NavItem(
 // ---------------------------------------------------------------------------- billboard
 
 @Composable
-private fun Billboard(hero: Hero?, compact: Boolean, modifier: Modifier = Modifier) {
+private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
         } else {
-            BillboardBody(hero, compact)
+            BillboardBody(hero, compact, firstTileRequester)
         }
     }
 }
 
 @Composable
-private fun BillboardBody(hero: Hero, compact: Boolean) {
+private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null) {
         // Netflix-style info line: match %, year, HD, genres, FILM/SERIES.
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -398,10 +400,13 @@ private fun BillboardBody(hero: Hero, compact: Boolean) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PillButton(text = "Play", icon = Ic.Play, onClick = { hero.onPlay?.invoke() })
+            val req = firstTileRequester
+            val downMod = if (req != null) Modifier.focusProperties { down = req } else Modifier
+            PillButton(text = "Play", icon = Ic.Play, modifier = downMod, onClick = { hero.onPlay?.invoke() })
             PillButton(
                 text = "More Info",
                 icon = Ic.Info,
+                modifier = downMod,
                 filled = false,
                 onClick = { hero.onInfo?.invoke() }
             )
@@ -409,6 +414,7 @@ private fun BillboardBody(hero: Hero, compact: Boolean) {
                 PillButton(
                     text = if (saved.isTv) "Resume S${saved.season}E${saved.episode}" else "Resume",
                     icon = Ic.Play,
+                    modifier = downMod,
                     filled = false,
                     onClick = { hero.onPlay?.invoke() }
                 )
@@ -535,7 +541,26 @@ private fun TileView(
                 contentScale = ContentScale.Crop
             )
         } else {
-            SkeletonBox(Modifier.fillMaxSize())
+            // No artwork: draw a filled card with the title instead of a loading skeleton,
+            // so a missing image never looks like "still loading".
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(listOf(BX.PanelHi, BX.Panel))
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    tile.title,
+                    color = BX.Ink2,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+            }
         }
 
         // Title strip on the expanded landscape card.

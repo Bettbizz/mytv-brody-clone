@@ -209,15 +209,17 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
 private fun buildLocalRows(actions: Actions): List<RowSpec> {
     val rows = mutableListOf<RowSpec>()
 
-    val resume = Library.continueWatching.map { saved ->
-        saved.toTitle().toTile(
-            kind = TileKind.LANDSCAPE,
-            actions = actions,
-            season = saved.season,
-            episode = saved.episode,
-            playOnClick = true
-        )
-    }
+    val resume = Library.continueWatching
+        .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+        .map { saved ->
+            saved.toTitle().toTile(
+                kind = TileKind.LANDSCAPE,
+                actions = actions,
+                season = saved.season,
+                episode = saved.episode,
+                playOnClick = true
+            )
+        }
     if (resume.isNotEmpty()) {
         rows += RowSpec("continue", "Continue Watching", resume, setOf(Section.HOME, Section.LIST))
     }
