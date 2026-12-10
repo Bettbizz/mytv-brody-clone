@@ -903,7 +903,10 @@ private fun OnChannel(ch: String) {
 @Composable
 private fun NewsSidePanel(modifier: Modifier, news: List<Headline>) {
     val ordered = remember(news) {
-        val prio = listOf("premier league", "champions league", "la liga", "kenya", "africa", "afcon", "caf")
+        val prio = listOf(
+            "premier league", "champions league", "la liga", "serie a", "ligue 1", "bundesliga",
+            "europa league", "afcon", "africa cup", "caf", "african football", "kenya", "nigeria", "football"
+        )
         news.sortedByDescending { h -> if (prio.any { h.title.lowercase().contains(it) }) 1 else 0 }
     }
     var index by remember(ordered) { mutableStateOf(0) }

@@ -101,12 +101,22 @@ object SportsApi {
             )
     }
 
-    /** Latest sports headlines, straight from Google News RSS. */
+    /** Sports headlines limited to European and African football, from Google News RSS. */
     suspend fun fetchHeadlines(): List<Headline> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = "https://news.google.com/rss/search?q=sports+scores&hl=en-US&gl=US&ceid=US:en"
-            parseRss(get(url) ?: return@runCatching emptyList<Headline>())
-        }.getOrDefault(emptyList())
+        // European football (top leagues + UEFA) and African football (CAF/AFCON/national).
+        val queries = listOf(
+            "%22Premier+League%22+OR+%22Champions+League%22+OR+%22La+Liga%22+OR+%22Serie+A%22+OR+%22Ligue+1%22+OR+%22Europa+League%22+OR+%22Bundesliga%22",
+            "%22African+football%22+OR+%22Africa+Cup+of+Nations%22+OR+CAF+OR+AFCON+OR+%22Nigerian+football%22+OR+%22Kenyan+football%22"
+        )
+        val all = mutableListOf<Headline>()
+        for (q in queries) {
+            runCatching {
+                val url = "https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en"
+                val body = get(url) ?: return@runCatching emptyList<Headline>()
+                parseRss(body)
+            }.getOrDefault(emptyList()).let { all += it }
+        }
+        all.distinctBy { it.title.lowercase() }.take(20)
     }
 
     // ------------------------------------------------------------------ ESPN
