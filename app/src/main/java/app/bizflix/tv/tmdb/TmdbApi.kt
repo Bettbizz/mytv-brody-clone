@@ -274,6 +274,7 @@ class TmdbApi {
         toYear: Int? = null,
         minRating: Double? = null,
         language: String? = null,
+        country: String? = null,
         sortBy: String = "popularity.desc"
     ): Page {
         val type = if (isTv) "tv" else "movie"
@@ -287,6 +288,7 @@ class TmdbApi {
         // Plain rating sort is dominated by one-vote titles; require a meaningful sample.
         if (sortBy == "vote_average.desc") sb.append("&vote_count.gte=200")
         language?.let { sb.append("&with_original_language=$it") }
+        country?.let { sb.append("&with_origin_country=$it") }
         return fetchPage(sb.toString(), type)
     }
 

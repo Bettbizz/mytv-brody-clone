@@ -110,9 +110,10 @@ private data class DecadeOpt(val label: String, val from: Int, val to: Int)
 private data class RatingOpt(val label: String, val min: Double)
 private data class SortOpt(val label: String, val value: String)
 private data class LangOpt(val label: String, val code: String)
+private data class CountryOpt(val label: String, val code: String)
 
 private enum class FilterKind(val title: String) {
-    GENRE("Genre"), YEAR("Year"), RATING("Rating"), SORT("Sort"), LANGUAGE("Language")
+    GENRE("Genre"), YEAR("Year"), RATING("Rating"), COUNTRY("Country"), LANGUAGE("Language"), SORT("Sort")
 }
 
 private val MOVIE_GENRES = listOf(
@@ -155,6 +156,25 @@ private val LANGUAGES = listOf(
     LangOpt("Danish", "da"), LangOpt("Norwegian", "no")
 )
 
+/**
+ * Origin countries. African markets first (South Africa, Nigeria and Kenya especially), then the
+ * big film/TV countries so the same filter is useful for everything else.
+ */
+private val COUNTRIES = listOf(
+    CountryOpt("South Africa", "ZA"), CountryOpt("Nigeria", "NG"), CountryOpt("Kenya", "KE"),
+    CountryOpt("Ghana", "GH"), CountryOpt("Egypt", "EG"), CountryOpt("Morocco", "MA"),
+    CountryOpt("Tunisia", "TN"), CountryOpt("Algeria", "DZ"), CountryOpt("Ethiopia", "ET"),
+    CountryOpt("Tanzania", "TZ"), CountryOpt("Uganda", "UG"), CountryOpt("Zimbabwe", "ZW"),
+    CountryOpt("Namibia", "NA"), CountryOpt("Botswana", "BW"), CountryOpt("Zambia", "ZM"),
+    CountryOpt("Senegal", "SN"), CountryOpt("Ivory Coast", "CI"), CountryOpt("Cameroon", "CM"),
+    CountryOpt("Mozambique", "MZ"), CountryOpt("Angola", "AO"),
+    CountryOpt("United States", "US"), CountryOpt("United Kingdom", "GB"),
+    CountryOpt("Canada", "CA"), CountryOpt("Australia", "AU"), CountryOpt("France", "FR"),
+    CountryOpt("Germany", "DE"), CountryOpt("Spain", "ES"), CountryOpt("Italy", "IT"),
+    CountryOpt("India", "IN"), CountryOpt("Japan", "JP"), CountryOpt("South Korea", "KR"),
+    CountryOpt("China", "CN"), CountryOpt("Brazil", "BR"), CountryOpt("Mexico", "MX")
+)
+
 private fun sortsFor(isTv: Boolean): List<SortOpt> = if (isTv) listOf(
     SortOpt("Trending", "popularity.desc"),
     SortOpt("Top rated", "vote_average.desc"),
@@ -187,6 +207,7 @@ private fun CatalogScreen(
     var decade by remember { mutableStateOf<DecadeOpt?>(null) }
     var rating by remember { mutableStateOf<RatingOpt?>(null) }
     var sort by remember { mutableStateOf(sorts.first()) }
+    var country by remember { mutableStateOf<CountryOpt?>(null) }
     var language by remember { mutableStateOf<LangOpt?>(null) }
     var picker by remember { mutableStateOf<FilterKind?>(null) }
 
@@ -207,7 +228,7 @@ private fun CatalogScreen(
     val trimmed = query.trim()
     val searching = trimmed.length >= 2
     val listKey = if (searching) "q:$trimmed"
-    else "d:${genre?.id}:${decade?.from}:${rating?.min}:${sort.value}:${language?.code}"
+    else "d:${genre?.id}:${decade?.from}:${rating?.min}:${country?.code}:${language?.code}:${sort.value}"
 
     fun fetch(p: Int): TmdbApi.Page =
         if (searching) tmdb.searchPage(isTv, trimmed, p)
@@ -218,6 +239,7 @@ private fun CatalogScreen(
             fromYear = decade?.from,
             toYear = decade?.to,
             minRating = rating?.min,
+            country = country?.code,
             language = language?.code,
             sortBy = sort.value
         )
@@ -272,10 +294,20 @@ private fun CatalogScreen(
     // Land on the first poster once the first page is in.
     LaunchedEffect(items.size, loading) {
         if (!autoFocused && !loading && items.isNotEmpty()) {
-            autoFocused = true
-            delay(80)
-            runCatching { firstCard.requestFocus() }
+            repeat(6) {
+                delay(120)
+                if (runCatching { firstCard.requestFocus() }.isSuccess) {
+                    autoFocused = true
+                    return@LaunchedEffect
+                }
+            }
         }
+    }
+
+    // Until the grid has content, start on the first filter chip so the D-pad is always live.
+    LaunchedEffect(Unit) {
+        delay(60)
+        runCatching { chipReqs.getValue(FilterKind.GENRE).requestFocus() }
     }
 
     BackHandler {
@@ -357,6 +389,11 @@ private fun CatalogScreen(
                     }
                 }
                 item {
+                    FilterChip("Country: ${country?.label ?: "All"}", chipReqs.getValue(FilterKind.COUNTRY)) {
+                        picker = FilterKind.COUNTRY
+                    }
+                }
+                item {
                     FilterChip("Sort: ${sort.label}", chipReqs.getValue(FilterKind.SORT)) {
                         picker = FilterKind.SORT
                     }
@@ -381,7 +418,7 @@ private fun CatalogScreen(
         // ---------- results ----------
         if (searchMode) {
             Row(Modifier.weight(1f)) {
-                Column(Modifier.width(470.dp).padding(end = 18.dp)) {
+                Column(Modifier.width(470.dp)) {
                     TvKeyboard(
                         firstKey = keyboardFirst,
                         onKey = { query += it },
@@ -395,6 +432,7 @@ private fun CatalogScreen(
                         fontSize = 13.sp
                     )
                 }
+                Spacer(Modifier.width(18.dp))
                 ResultsGrid(
                     items = items,
                     loading = loading,
@@ -458,6 +496,18 @@ private fun CatalogScreen(
                     selected = rating?.label ?: "Any rating"
                 ) { i ->
                     rating = if (i == 0) null else RATINGS[i - 1]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+            FilterKind.COUNTRY -> {
+                val labels = listOf("Any country") + COUNTRIES.map { it.label }
+                FilterSheet(
+                    title = kind.title,
+                    options = labels,
+                    selected = country?.label ?: "Any country"
+                ) { i ->
+                    country = if (i == 0) null else COUNTRIES[i - 1]
                     picker = null
                     restoreChip(kind)
                 }
