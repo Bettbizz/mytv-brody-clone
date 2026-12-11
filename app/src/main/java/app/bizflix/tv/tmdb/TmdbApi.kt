@@ -96,7 +96,7 @@ class TmdbApi {
         logoCache[key]?.let { return it.ifEmpty { null } }
         val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$id/images" +
             "?api_key=$apiKey&include_image_language=en,null"
-        val response = runCatching { getCachedOrFetch(url, LogoResponse::class.java) }.getOrNull()
+        val response = runCatching { getCachedOrFetch<LogoResponse>(url, LogoResponse::class.java) }.getOrNull()
         val best = response?.logos.orEmpty()
             .filter { !it.file_path.isNullOrBlank() }
             .sortedWith(
