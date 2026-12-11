@@ -226,7 +226,8 @@ fun ImmersiveBrowseScreen(
                         // billboard stays until the user actually navigates the rows.
                         if (System.currentTimeMillis() >= settleUntil) pendingHero = h
                     },
-                    onRowFocused = { focusedRowId = row.id }
+                    onRowFocused = { focusedRowId = row.id },
+                    onTitleClick = if (row.id == "mylist") ({ onSection(Section.LIST) }) else null
                 )
             }
             if (visibleRows.isEmpty()) {
@@ -471,7 +472,8 @@ private fun BrowseRow(
     compact: Boolean,
     firstTileRequester: FocusRequester?,
     onFocusHero: (Hero) -> Unit,
-    onRowFocused: () -> Unit
+    onRowFocused: () -> Unit,
+    onTitleClick: (() -> Unit)? = null
 ) {
     Column(
         Modifier.onFocusChanged { if (it.hasFocus) onRowFocused() },
@@ -496,13 +498,47 @@ private fun BrowseRow(
                     )
                 }
         }
-        Text(
-            text = row.title,
-            fontSize = if (compact) 15.sp else 17.sp,
-            fontWeight = FontWeight.Bold,
-            color = BX.Ink,
-            modifier = Modifier.padding(start = edge)
-        )
+        if (onTitleClick == null) {
+            Text(
+                text = row.title,
+                fontSize = if (compact) 15.sp else 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = BX.Ink,
+                modifier = Modifier.padding(start = edge)
+            )
+        } else {
+            // Clickable row header (My List) opens the dedicated screen.
+            var headerFocused by remember { mutableStateOf(false) }
+            Row(
+                Modifier
+                    .padding(start = edge)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (headerFocused) BX.Ink.copy(alpha = 0.12f) else Color.Transparent)
+                    .border(
+                        width = if (headerFocused) 2.dp else 0.dp,
+                        color = if (headerFocused) BX.Ink else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .onFocusChanged { headerFocused = it.isFocused }
+                    .clickable(onClick = onTitleClick)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = row.title,
+                    fontSize = if (compact) 15.sp else 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BX.Ink
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "›",
+                    fontSize = if (compact) 20.sp else 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (headerFocused) BX.Ink else BX.Muted
+                )
+            }
+        }
         LazyRow(
             modifier = Modifier.height(if (compact) 156.dp else 170.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

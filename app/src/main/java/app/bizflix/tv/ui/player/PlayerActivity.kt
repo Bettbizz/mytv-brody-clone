@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -2049,10 +2050,11 @@ class PlayerActivity : ComponentActivity() {
                 .focusable()
                 .onKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    val repeats = ev.nativeKeyEvent.repeatCount
                     val step = when {
-                        ev.repeatCount >= 20 -> 120_000L
-                        ev.repeatCount >= 10 -> 60_000L
-                        ev.repeatCount >= 4 -> 30_000L
+                        repeats >= 20 -> 120_000L
+                        repeats >= 10 -> 60_000L
+                        repeats >= 4 -> 30_000L
                         else -> 10_000L
                     }
                     when (ev.key) {

@@ -210,7 +210,12 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
         }
     }
 
-    val rows = remember(localRows, remoteRows, liveRows) { localRows + remoteRows + liveRows }
+    // My List lives at the very bottom of Home (and keeps its place on the My List screen).
+    val rows = remember(localRows, remoteRows, liveRows) {
+        val continueRow = localRows.filter { it.id == "continue" }
+        val mine = localRows.filter { it.id == "mylist" }
+        continueRow + remoteRows + liveRows + mine
+    }
 
     if (loading && rows.isEmpty()) {
         Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
