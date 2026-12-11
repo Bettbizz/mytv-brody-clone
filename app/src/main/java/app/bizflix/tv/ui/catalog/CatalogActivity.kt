@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,8 +53,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -226,7 +229,6 @@ private fun CatalogScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
-    var autoFocused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val chipReqs = remember { FilterKind.entries.associateWith { FocusRequester() } }
     val firstCard = remember { FocusRequester() }
@@ -299,22 +301,10 @@ private fun CatalogScreen(
         totalPages = first.totalPages
     }
 
-    // Land on the first poster once the first page is in.
-    LaunchedEffect(items.size, loading) {
-        if (!autoFocused && !loading && items.isNotEmpty()) {
-            repeat(6) {
-                delay(120)
-                if (runCatching { firstCard.requestFocus() }.isSuccess) {
-                    autoFocused = true
-                    return@LaunchedEffect
-                }
-            }
-        }
-    }
-
-    // Until the grid has content, start on the first filter chip so the D-pad is always live.
+    // Land focus on the first filter chip; the grid is intentionally not auto-focused so a late
+    // image load can never steal focus while the user is choosing a filter.
     LaunchedEffect(Unit) {
-        delay(60)
+        delay(80)
         runCatching { chipReqs.getValue(FilterKind.GENRE).requestFocus() }
     }
 
@@ -360,7 +350,13 @@ private fun CatalogScreen(
                 query = query,
                 searching = searching,
                 searchMode = searchMode,
-                modifier = Modifier.weight(1f).focusRequester(searchBoxReq),
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (searching) Modifier
+                        else Modifier.focusProperties { down = chipReqs.getValue(FilterKind.GENRE) }
+                    )
+                    .focusRequester(searchBoxReq),
                 onClick = {
                     searchMode = true
                     scope.launch { delay(60); runCatching { keyboardFirst.requestFocus() } }
@@ -441,6 +437,7 @@ private fun CatalogScreen(
                     loadingMore = loadingMore,
                     listKey = listKey,
                     firstCard = firstCard,
+                    upTarget = null,
                     onOpen = onOpen,
                     onLoadMore = { loadMore() },
                     modifier = Modifier.weight(1f)
@@ -454,6 +451,7 @@ private fun CatalogScreen(
                 loadingMore = loadingMore,
                 listKey = listKey,
                 firstCard = firstCard,
+                upTarget = if (searching) null else chipReqs.getValue(FilterKind.GENRE),
                 onOpen = onOpen,
                 onLoadMore = { loadMore() },
                 modifier = Modifier.weight(1f)
@@ -635,12 +633,23 @@ private fun ResultsGrid(
     loadingMore: Boolean,
     listKey: String,
     firstCard: FocusRequester,
+    upTarget: FocusRequester?,
     onOpen: (Title) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier
 ) {
     val state = rememberLazyGridState()
     LaunchedEffect(listKey) { runCatching { state.scrollToItem(0) } }
+
+    // Column count, derived from the laid-out first row. Used to give only the grid's first row
+    // an explicit UP target so navigation to the filter chips is deterministic.
+    val columns by remember {
+        derivedStateOf {
+            val info = state.layoutInfo.visibleItemsInfo
+            val firstY = info.minOfOrNull { it.offset.y } ?: 0
+            info.count { it.offset.y == firstY }.coerceAtLeast(1)
+        }
+    }
 
     LazyVerticalGrid(
         state = state,
@@ -654,9 +663,14 @@ private fun ResultsGrid(
             if (index >= items.size - 8) {
                 LaunchedEffect(index, items.size) { onLoadMore() }
             }
+            var cardMod: Modifier = Modifier
+            if (index == 0) cardMod = cardMod.focusRequester(firstCard)
+            if (upTarget != null && index < columns) {
+                cardMod = cardMod.focusProperties { up = upTarget }
+            }
             CatalogCard(
                 title = title,
-                modifier = if (index == 0) Modifier.focusRequester(firstCard) else Modifier
+                modifier = cardMod
             ) { onOpen(title) }
         }
         if (loading && items.isEmpty()) {
@@ -779,11 +793,19 @@ private fun FilterSheet(
         options.indexOf(selected).let { if (it >= 0) it else 0 }
     }
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
-        delay(40)
+        delay(30)
         runCatching { listState.scrollToItem(selectedIndex) }
-        delay(60)
-        runCatching { first.requestFocus() }
+        delay(90)
+        // Clear any focus left on the grid behind, then hand focus to the selected option. Doing
+        // this after the card's enter animation guarantees the focus style is painted.
+        runCatching { focusManager.clearFocus(force = true) }
+        delay(90)
+        repeat(8) {
+            if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
+            delay(100)
+        }
     }
     Box(
         Modifier
