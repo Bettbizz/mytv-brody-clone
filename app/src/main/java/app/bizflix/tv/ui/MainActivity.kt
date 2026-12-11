@@ -93,7 +93,8 @@ class MainActivity : ComponentActivity() {
             openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
             openCatalog = { isTv ->
                 startActivity(
-                    Intent(this, CatalogActivity::class.java).putExtra("isTv", isTv)
+                    Intent(this, CatalogActivity::class.java)
+                        .putExtra("type", if (isTv) "tv" else "movie")
                 )
             }
         )

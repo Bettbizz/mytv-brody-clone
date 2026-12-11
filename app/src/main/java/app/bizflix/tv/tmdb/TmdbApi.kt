@@ -81,7 +81,8 @@ class TmdbApi {
         val firstAirDate: String? = null,
         val voteAverage: Double? = null,
         val genreIds: List<Int>? = null,
-        val mediaType: String? = null
+        val mediaType: String? = null,
+        val popularity: Double? = null
     ) {
         val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" }
         val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
@@ -197,7 +198,8 @@ class TmdbApi {
                     firstAirDate = map["first_air_date"] as? String,
                     voteAverage = (map["vote_average"] as? Number)?.toDouble(),
                     genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
-                    mediaType = forceType ?: (map["media_type"] as? String)
+                    mediaType = forceType ?: (map["media_type"] as? String),
+                    popularity = (map["popularity"] as? Number)?.toDouble()
                 )
             } catch (e: Exception) { null }
         }
@@ -335,6 +337,22 @@ class TmdbApi {
         return fetchPage(url, type)
     }
 
+    /** One mixed page for the All mode of the catalog (movies + series in one result set). */
+    fun searchPageAll(query: String, page: Int): Page {
+        val url = "https://api.themoviedb.org/3/search/multi?api_key=$apiKey" +
+            "&query=${java.net.URLEncoder.encode(query, "UTF-8")}" +
+            "&language=en-US&include_adult=false&page=$page"
+        val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val results = (json["results"] as? List<Map<String, Any>>).orEmpty()
+        val items = results.mapNotNull { map ->
+            val type = map["media_type"] as? String
+            if (type != "movie" && type != "tv") null else parseTitle(map, type)
+        }
+        val total = (json["total_pages"] as? Number)?.toInt() ?: 1
+        val current = (json["page"] as? Number)?.toInt() ?: 1
+        return Page(items, current, total.coerceIn(1, 500))
+    }
+
     private fun fetchPage(url: String, forceType: String): Page {
         val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
         val results = (json["results"] as? List<Map<String, Any>>).orEmpty()
@@ -360,7 +378,8 @@ class TmdbApi {
                 firstAirDate = map["first_air_date"] as? String,
                 voteAverage = (map["vote_average"] as? Number)?.toDouble(),
                 genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
-                mediaType = forceType ?: (map["media_type"] as? String)
+                mediaType = forceType ?: (map["media_type"] as? String),
+                popularity = (map["popularity"] as? Number)?.toDouble()
             )
         } catch (e: Exception) {
             null
