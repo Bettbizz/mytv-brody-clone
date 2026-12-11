@@ -483,7 +483,11 @@ private fun CatalogScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = if (searching) "${items.size} result(s)" else "Type at least 2 letters",
+                            text = when {
+                                !searching -> "Type at least 2 letters"
+                                loading -> "Searching…"
+                                else -> "${items.size} result(s)"
+                            },
                             color = BX.Muted,
                             fontSize = 13.sp
                         )
