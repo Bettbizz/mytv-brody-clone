@@ -313,21 +313,24 @@ class TmdbApi {
         )
     }
 
-    private fun parseTitle(map: Map<String, Any>, forceType: String?): Title? = try {
-        Title(
-            id = (map["id"] as? Number)?.toInt() ?: return null,
-            name = (map["title"] as? String) ?: (map["name"] as? String) ?: "",
-            posterPath = map["poster_path"] as? String,
-            backdropPath = map["backdrop_path"] as? String,
-            overview = map["overview"] as? String,
-            releaseDate = map["release_date"] as? String,
-            firstAirDate = map["first_air_date"] as? String,
-            voteAverage = (map["vote_average"] as? Number)?.toDouble(),
-            genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
-            mediaType = forceType ?: (map["media_type"] as? String)
-        )
-    } catch (e: Exception) {
-        null
+    private fun parseTitle(map: Map<String, Any>, forceType: String?): Title? {
+        return try {
+            val id = (map["id"] as? Number)?.toInt() ?: return null
+            Title(
+                id = id,
+                name = (map["title"] as? String) ?: (map["name"] as? String) ?: "",
+                posterPath = map["poster_path"] as? String,
+                backdropPath = map["backdrop_path"] as? String,
+                overview = map["overview"] as? String,
+                releaseDate = map["release_date"] as? String,
+                firstAirDate = map["first_air_date"] as? String,
+                voteAverage = (map["vote_average"] as? Number)?.toDouble(),
+                genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
+                mediaType = forceType ?: (map["media_type"] as? String)
+            )
+        } catch (e: Exception) {
+            null
+        }
     }
 }
 /** Convenience alias so UI code can import app.bizflix.tv.tmdb.Title. */
