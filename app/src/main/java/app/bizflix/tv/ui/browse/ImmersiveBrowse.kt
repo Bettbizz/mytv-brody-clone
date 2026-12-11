@@ -259,6 +259,7 @@ fun ImmersiveBrowseScreen(
             onSection = onSection,
             onSearch = actions.search,
             onLiveHub = actions.openLiveHub,
+            onChannels247 = actions.openChannels247,
             onSettings = actions.openSettings,
             onExit = onExit
         )
@@ -276,6 +277,7 @@ private fun Sidebar(
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
     onLiveHub: () -> Unit,
+    onChannels247: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -314,9 +316,9 @@ private fun Sidebar(
 
         NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
         NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
-        NavItem(Ic.Series, "Series", selected = section == Section.SERIES, compact = compact) { onSection(Section.SERIES) }
-        NavItem(Ic.Movies, "Movies", selected = section == Section.MOVIES, compact = compact) { onSection(Section.MOVIES) }
-        NavItem(Ic.Live, "Live TV", selected = false, compact = compact, onClick = onLiveHub)
+        NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
+        NavItem(Ic.Sports, "Sports", selected = false, compact = compact, onClick = onLiveHub)
+        NavItem(Ic.Episodes, "24/7", selected = false, compact = compact, onClick = onChannels247)
         NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
 
         Spacer(Modifier.weight(1f))
@@ -333,6 +335,11 @@ private fun NavItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(120),
+        label = "navScale"
+    )
     Column(
         Modifier
             .width(if (compact) 64.dp else 78.dp)
@@ -344,12 +351,28 @@ private fun NavItem(
         Box(
             Modifier
                 .size(if (compact) 38.dp else 44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (focused) BX.Ink.copy(alpha = 0.16f) else Color.Transparent)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    when {
+                        focused -> Brush.verticalGradient(
+                            listOf(BX.Red.copy(alpha = 0.60f), BX.Red.copy(alpha = 0.20f))
+                        )
+                        selected -> Brush.verticalGradient(
+                            listOf(BX.Red.copy(alpha = 0.38f), BX.Red.copy(alpha = 0.10f))
+                        )
+                        else -> Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
+                        )
+                    }
+                )
                 .border(
-                    width = if (focused) 2.dp else 0.dp,
-                    color = if (focused) BX.Ink else Color.Transparent,
-                    shape = RoundedCornerShape(10.dp)
+                    width = if (focused) 1.5.dp else 0.dp,
+                    color = if (focused) BX.Red else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -358,8 +381,8 @@ private fun NavItem(
         Text(
             text = label,
             fontSize = if (compact) 8.sp else 9.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) BX.Ink else BX.Muted,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected || focused) BX.Ink else BX.Muted,
             maxLines = 1
         )
     }

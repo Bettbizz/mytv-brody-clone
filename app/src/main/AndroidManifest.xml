@@ -88,6 +88,18 @@
             android:configChanges="orientation|screenSize|keyboard" />
 
         <activity
+            android:name=".ui.live.Channels247Activity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
+            android:name=".ui.live.CountryChannelActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard" />
+
+        <activity
             android:name=".ui.live.RewatchActivity"
             android:exported="false"
             android:screenOrientation="landscape"

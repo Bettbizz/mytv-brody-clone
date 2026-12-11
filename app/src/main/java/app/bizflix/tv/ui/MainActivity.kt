@@ -40,6 +40,7 @@ import app.bizflix.tv.ui.details.DetailsActivity
 import app.bizflix.tv.ui.catalog.CatalogActivity
 import app.bizflix.tv.ui.live.LiveChannelsActivity
 import app.bizflix.tv.ui.live.LiveTvHubActivity
+import app.bizflix.tv.ui.live.Channels247Activity
 import app.bizflix.tv.ui.live.SportsActivity
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.search.SearchActivity
@@ -96,6 +97,9 @@ class MainActivity : ComponentActivity() {
                     Intent(this, CatalogActivity::class.java)
                         .putExtra("type", if (isTv) "tv" else "movie")
                 )
+            },
+            openChannels247 = {
+                startActivity(Intent(this, Channels247Activity::class.java))
             }
         )
 

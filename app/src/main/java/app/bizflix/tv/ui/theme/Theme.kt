@@ -67,7 +67,7 @@ object BX {
 
 // ---------------------------------------------------------------------------- icons
 
-enum class Ic { Play, Pause, Info, Search, Back, Back10, Fwd10, Next, Episodes, Subs, Quality, Plus, Check, Close, Home, Series, Movies, Live }
+enum class Ic { Play, Pause, Info, Search, Back, Back10, Fwd10, Next, Episodes, Subs, Quality, Plus, Check, Close, Home, Series, Movies, Live, Sports }
 
 /** Hand-drawn icons so the app needs no icon library. */
 @Composable
@@ -172,6 +172,13 @@ private fun DrawScope.drawIcon(ic: Ic, color: Color) {
             line(6f, 4f, 20f, 7f)
             line(10f, 8.5f, 8.5f, 4.5f)
             line(15f, 8f, 13.5f, 5.5f)
+        }
+        Ic.Sports -> {
+            circle(12f, 12f, 8.5f)
+            circle(12f, 12f, 3.2f)
+            line(12f, 3.5f, 12f, 8.8f); line(12f, 15.2f, 12f, 20.5f)
+            line(4.6f, 7.8f, 9.4f, 10.6f); line(14.6f, 13.4f, 19.4f, 16.2f)
+            line(19.4f, 7.8f, 14.6f, 10.6f); line(9.4f, 13.4f, 4.6f, 16.2f)
         }
         Ic.Live -> {
             drawCircle(color, radius = 2f * u, center = p(12f, 12f))

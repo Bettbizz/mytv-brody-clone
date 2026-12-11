@@ -210,6 +210,7 @@ class PlayerActivity : ComponentActivity() {
     private var tmdbId = -1
     private var name = "Title"
     private var isSeries = false
+    private var isChannel247 = false
     private var season = 1
     private var episode = 1
     private var onlySource: String? = null
@@ -252,6 +253,7 @@ class PlayerActivity : ComponentActivity() {
         tmdbId = intent.getIntExtra("tmdb_id", -1)
         name = intent.getStringExtra("name") ?: "Title"
         isSeries = intent.getBooleanExtra("is_series", false)
+        isChannel247 = intent.getBooleanExtra("channel247", false)
         season = intent.getIntExtra("season", 1)
         episode = intent.getIntExtra("episode", 1)
         onlySource = intent.getStringExtra("source")
@@ -349,6 +351,11 @@ class PlayerActivity : ComponentActivity() {
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                if (isChannel247) {
+                    setResult(RESULT_OK)
+                    finish()
+                    return
+                }
                 if (isReplaySession) {
                     val nextIdx = replayHalfIndex.value + 1
                     if (nextIdx < replayHalves.value.size) playReplayHalf(nextIdx)
@@ -1820,7 +1827,7 @@ class PlayerActivity : ComponentActivity() {
                 ) { player?.seekTo(introSeg.endMs) }
             }
 
-            val nearEnd = !live && (!replay || (replayHalfIndex.value >= replayHalves.value.size - 1)) &&
+            val nearEnd = !isChannel247 && !live && (!replay || (replayHalfIndex.value >= replayHalves.value.size - 1)) &&
                 duration > 180_000 && position > duration - 120_000
             if (nearEnd) {
                 val remainingSec = ((duration - position) / 1000).coerceAtLeast(0)

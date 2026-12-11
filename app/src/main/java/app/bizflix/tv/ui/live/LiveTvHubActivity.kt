@@ -111,7 +111,6 @@ class LiveTvHubActivity : ComponentActivity() {
     /** Normalized channel names, parallel to [allChannels], so auto-skip never re-runs regexes. */
     private var channelNames: List<String> = emptyList()
     private val matches = mutableStateOf<List<Match>?>(null)
-    private val news = mutableStateOf<List<Headline>>(emptyList())
     private val category = mutableStateOf("All")
     private val currentProvider = mutableStateOf<String?>(null)
     private val currentIndex = mutableStateOf(0)
@@ -166,7 +165,6 @@ class LiveTvHubActivity : ComponentActivity() {
                 LiveCinemaScreen(
                     allChannels = allChannels.value,
                     matches = matches.value,
-                    news = news.value,
                     category = category.value,
                     currentName = currentName.value,
                     buffering = buffering.value,
@@ -203,7 +201,6 @@ class LiveTvHubActivity : ComponentActivity() {
 
         loadChannels()
         loadMatches()
-        loadNews()
     }
 
     override fun onDestroy() {
@@ -237,11 +234,13 @@ class LiveTvHubActivity : ComponentActivity() {
             val loaded = withContext(Dispatchers.IO) {
                 LiveTvRepository.ensureInit(this@LiveTvHubActivity)
                 val providers = runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
-                val rows = providers.flatMap { p ->
+                val all = providers.flatMap { p ->
                     runCatching { LiveTvRepository.getChannels(p) }
                         .getOrDefault(emptyList())
                         .mapIndexed { idx, ch -> Triple(p, idx, ch) }
                 }
+                // This hub is Sports only; non-sports channels never reach the UI.
+                val rows = all.filter { isSportsChannel(it.third) }
                 // Name work is regex/string heavy over thousands of channels: never on the UI thread.
                 remapSavedChannels(rows)
                 rows to rows.map { normChannelName(it.third.name) }
@@ -310,11 +309,7 @@ class LiveTvHubActivity : ComponentActivity() {
     }
 
     private fun loadNews() {
-        lifecycleScope.launch {
-            news.value = withContext(Dispatchers.IO) {
-                runCatching { SportsApi.fetchHeadlines() }.getOrDefault(emptyList())
-            }
-        }
+        // Sports hub no longer shows news; headlines are not loaded here.
     }
 
     private fun selectChannel(provider: String, index: Int, name: String, auto: Boolean = false) {
@@ -479,7 +474,45 @@ class LiveTvHubActivity : ComponentActivity() {
 
 // ---------------------------------------------------------------------------- categories
 
-private val hubCategories = listOf("All", "News", "Sports", "Movies", "Documentary", "UK", "US")
+private val hubCategories = listOf(
+    "All", "Football", "Cricket", "Motorsport", "Combat", "Tennis", "Rugby", "Golf", "Basketball", "Other"
+)
+
+private val SPORTS_HINTS = listOf(
+    "sport", "espn", "sky sport", "tnt sport", "bt sport", "eurosport", "dazn", "bein",
+    "supersport", "super sport", "football", "soccer", "cricket", "tennis", "golf", "rugby",
+    "nfl", "nba", "nhl", "mlb", "ufc", "wwe", "boxing", "fight", "motorsport", "formula",
+    "f1", "motogp", "nascar", "cycling", "olympic", "athletic", "willow", "star sport",
+    "sony ten", "premier league", "la liga", "serie a", "bundesliga", "ligue 1", "uefa",
+    "fifa", "caf", "afcon", "champions league", "europa league", "conference league",
+    "fa cup", "carabao", "world cup", "wrestling", "aew", "bellator", "pga", "atp", "wta"
+)
+
+private fun isSportsNameGroup(name: String, group: String?): Boolean {
+    val s = "$name ${group.orEmpty()}".lowercase()
+    return SPORTS_HINTS.any { s.contains(it) }
+}
+
+private fun isSportsChannel(ch: LiveChannel): Boolean = isSportsNameGroup(ch.name, ch.group)
+
+private fun sportsCategory(ch: LiveChannel): String {
+    val s = "${ch.name} ${ch.group.orEmpty()}".lowercase()
+    return when {
+        listOf("cricket", "willow", "star sport", "sony ten", "sky cricket").any { s.contains(it) } -> "Cricket"
+        listOf(
+            "football", "soccer", "premier league", "la liga", "laliga", "serie a", "bundesliga",
+            "ligue 1", "uefa", "fifa", "caf", "afcon", "champions league", "europa league",
+            "conference league", "fa cup", "carabao", "world cup", "espn", "super sport football"
+        ).any { s.contains(it) } -> "Football"
+        listOf("f1", "formula", "motogp", "nascar", "motorsport", "speed", "rally", "dakar").any { s.contains(it) } -> "Motorsport"
+        listOf("ufc", "wwe", "boxing", "fight", "bellator", "aew", "wrestling", "combat").any { s.contains(it) } -> "Combat"
+        listOf("tennis", "atp", "wta").any { s.contains(it) } -> "Tennis"
+        s.contains("rugby") -> "Rugby"
+        listOf("golf", "pga").any { s.contains(it) } -> "Golf"
+        listOf("nba", "basketball", "euroleague").any { s.contains(it) } -> "Basketball"
+        else -> "Other"
+    }
+}
 
 // Compiled once. normChannelName runs over thousands of channels; compiling these per call
 // was the cause of the Live TV hub ANRs while auto-skipping or remapping favourites.
@@ -509,7 +542,6 @@ private fun sortForCategory(
 private fun LiveCinemaScreen(
     allChannels: List<Triple<String, Int, LiveChannel>>,
     matches: List<Match>?,
-    news: List<Headline>,
     category: String,
     currentName: String,
     buffering: Boolean,
@@ -538,6 +570,12 @@ private fun LiveCinemaScreen(
     val favouriteKeys = remember(favourites) {
         favourites.mapTo(HashSet()) { "${it.provider}:${it.index}" }
     }
+    val sportsFavs = remember(favourites) {
+        favourites.filter { isSportsNameGroup(it.name, it.group) }
+    }
+    val sportsRecent = remember(recent) {
+        recent.filter { isSportsNameGroup(it.name, it.group) }
+    }
     // Filter/sort off the main thread. The full list is several thousand channels, and doing
     // this inside composition dropped whole seconds of frames on the TV while typing.
     var visibleChannels by remember { mutableStateOf(allChannels) }
@@ -556,7 +594,7 @@ private fun LiveCinemaScreen(
                 f != null -> allChannels.filter { matches247(f, it.third) }
                 else -> sortForCategory(
                     if (cat == "All") allChannels
-                    else allChannels.filter { (_, _, ch) -> (ch.group ?: "General").equals(cat, true) },
+                    else allChannels.filter { (_, _, ch) -> sportsCategory(ch) == cat },
                     cat
                 )
             }
@@ -607,7 +645,7 @@ private fun LiveCinemaScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 PreviewPane(
-                    Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
+                    Modifier.weight(3f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
                     player = player,
                     currentName = currentName,
                     buffering = buffering,
@@ -617,13 +655,9 @@ private fun LiveCinemaScreen(
                     onFullScreen = onFullScreen
                 )
                 SportsSidePanel(
-                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
+                    modifier = Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
                     matches = matches,
                     onOpenMatch = onOpenMatch
-                )
-                NewsSidePanel(
-                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
-                    news = news
                 )
             }
 
@@ -670,29 +704,23 @@ private fun LiveCinemaScreen(
                     }
                 }
                 item {
-                    FilterChip("24/7", filter247 != null, accent = BX.Red) {
-                        show247 = true
-                        searchOpen = false
-                    }
-                }
-                item {
                     FilterChip("Rewatch", false, accent = Color(0xFFF0803C)) { onOpenRewatch() }
                 }
             }
 
-            if (!searching && filter247 == null && favourites.isNotEmpty()) {
+            if (!searching && filter247 == null && sportsFavs.isNotEmpty()) {
                 SectionTitle("Favourites")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(favourites, key = { "fav_${it.provider}_${it.index}" }) { f ->
+                    items(sportsFavs, key = { "fav_${it.provider}_${it.index}" }) { f ->
                         ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), true,
                             onSelect = { onPickFav(f) }, onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) })
                     }
                 }
             }
-            if (!searching && filter247 == null && recent.isNotEmpty()) {
+            if (!searching && filter247 == null && sportsRecent.isNotEmpty()) {
                 SectionTitle("Recently played")
                 LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(recent, key = { "rec_${it.provider}_${it.index}" }) { f ->
+                    items(sportsRecent, key = { "rec_${it.provider}_${it.index}" }) { f ->
                         ChannelTile(f.provider, f.index, LiveChannel(f.name, "", emptyMap(), f.logo, f.group, null), "${f.provider}:${f.index}" in favouriteKeys,
                             onSelect = { onPickFav(f) }, onToggleFav = { onToggleFav(f.provider, f.index, f.name, f.logo, f.group) })
                     }
