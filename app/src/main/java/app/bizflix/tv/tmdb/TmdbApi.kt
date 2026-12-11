@@ -90,10 +90,44 @@ class TmdbApi {
         val isTv: Boolean = mediaType == "tv"
     }
 
+    fun titleLogo(id: Int, isTv: Boolean): String? {
+        if (id <= 0) return null
+        val key = "${if (isTv) "tv" else "movie"}:$id"
+        logoCache[key]?.let { return it.ifEmpty { null } }
+        val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$id/images" +
+            "?api_key=$apiKey&include_image_language=en,null"
+        val response = runCatching { getCachedOrFetch(url, LogoResponse::class.java) }.getOrNull()
+        val best = response?.logos.orEmpty()
+            .filter { !it.file_path.isNullOrBlank() }
+            .sortedWith(
+                compareByDescending<LogoInfo> { it.iso_639_1.equals("en", ignoreCase = true) }
+                    .thenByDescending { it.vote_average ?: 0.0 }
+                    .thenByDescending { it.width ?: 0 }
+            )
+            .firstOrNull()
+        val result = best?.file_path?.let { image(it, "w780") }
+        logoCache[key] = result ?: ""
+        return result
+    }
+
+    data class LogoResponse(val logos: List<LogoInfo> = emptyList())
+    data class LogoInfo(
+        val file_path: String? = null,
+        val iso_639_1: String? = null,
+        val vote_average: Double? = null,
+        val width: Int? = null,
+        val height: Int? = null
+    )
+
+    private val logoCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     // --- Extensions used by the new UI ---
 
     /** Build full TMDB image URL for a given width (w342, w500, w780, w1280, original). */
     companion object {
+        /** One shared client/cache for UI helpers such as title logos. */
+        val shared: TmdbApi by lazy { TmdbApi() }
+
         val GENRES = mapOf(
             28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
             99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",

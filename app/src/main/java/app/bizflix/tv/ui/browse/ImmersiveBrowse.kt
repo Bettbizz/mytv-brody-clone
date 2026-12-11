@@ -422,13 +422,12 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
             )
         }
 
-        Text(
-            text = hero.title,
-            fontSize = if (compact) 30.sp else 38.sp,
-            fontWeight = FontWeight.Bold,
-            color = BX.Ink,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+        TitleArtwork(
+            id = hero.tmdbId,
+            isTv = hero.isTv,
+            title = hero.title,
+            height = if (compact) 64.dp else 92.dp,
+            fallbackSize = if (compact) 30.sp else 38.sp
         )
 
         if (hero.overview.isNotBlank()) {

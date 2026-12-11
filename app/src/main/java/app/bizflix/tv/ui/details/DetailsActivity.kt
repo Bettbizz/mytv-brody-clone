@@ -50,6 +50,7 @@ import coil.compose.AsyncImage
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
+import app.bizflix.tv.ui.browse.TitleArtwork
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.putTitle
 import app.bizflix.tv.ui.theme.BX
@@ -219,13 +220,12 @@ private fun DetailsScreen(
                         .padding(start = 64.dp, end = 64.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = title.name,
-                        color = BX.Ink,
-                        fontSize = 44.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    TitleArtwork(
+                        id = title.id,
+                        isTv = title.isTv,
+                        title = title.name,
+                        height = 82.dp,
+                        fallbackSize = 40.sp
                     )
 
                     // Netflix-style facts line.
