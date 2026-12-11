@@ -887,15 +887,10 @@ private fun FilterSheet(
         options.indexOf(selected).let { if (it >= 0) it else 0 }
     }
     val listState = rememberLazyListState()
-    val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
-        delay(30)
+        delay(40)
         runCatching { listState.scrollToItem(selectedIndex) }
-        delay(90)
-        // Clear any focus left on the grid behind, then hand focus to the selected option. Doing
-        // this after the card's enter animation guarantees the focus style is painted.
-        runCatching { focusManager.clearFocus(force = true) }
-        delay(90)
+        delay(120)
         repeat(8) {
             if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
             delay(100)
