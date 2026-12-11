@@ -145,7 +145,7 @@ fun ImmersiveBrowseScreen(
         val edge = rail + rowEdge
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-        val rowsTop = if (compact) maxHeight * 0.60f else maxHeight * 0.56f
+        val rowsTop = if (compact) maxHeight * 0.58f else maxHeight * 0.44f
 
         // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
@@ -424,7 +424,7 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
 
         Text(
             text = hero.title,
-            fontSize = if (compact) 32.sp else 42.sp,
+            fontSize = if (compact) 30.sp else 38.sp,
             fontWeight = FontWeight.Bold,
             color = BX.Ink,
             maxLines = 2,
@@ -434,9 +434,9 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
         if (hero.overview.isNotBlank()) {
             Text(
                 text = hero.overview,
-                fontSize = if (compact) 14.sp else 16.sp,
+                fontSize = if (compact) 13.sp else 15.sp,
                 color = BX.Ink2,
-                maxLines = if (compact) 2 else 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -500,13 +500,13 @@ private fun BrowseRow(
         }
         Text(
             text = row.title,
-            fontSize = if (compact) 17.sp else 20.sp,
+            fontSize = if (compact) 15.sp else 17.sp,
             fontWeight = FontWeight.Bold,
             color = BX.Ink,
             modifier = Modifier.padding(start = edge)
         )
         LazyRow(
-            modifier = Modifier.height(if (compact) 190.dp else 214.dp),
+            modifier = Modifier.height(if (compact) 156.dp else 170.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge),
             verticalAlignment = Alignment.CenterVertically
@@ -687,9 +687,9 @@ private fun TileView(
 }
 
 private fun tileSize(kind: TileKind): Pair<Dp, Dp> = when (kind) {
-    TileKind.LANDSCAPE -> 236.dp to 133.dp
-    TileKind.POSTER -> 136.dp to 204.dp
-    TileKind.TOP10 -> 128.dp to 192.dp
-    TileKind.CHANNEL -> 180.dp to 101.dp
-    TileKind.HUB -> 236.dp to 133.dp
+    TileKind.LANDSCAPE -> 200.dp to 113.dp
+    TileKind.POSTER -> 110.dp to 164.dp
+    TileKind.TOP10 -> 104.dp to 156.dp
+    TileKind.CHANNEL -> 150.dp to 84.dp
+    TileKind.HUB -> 200.dp to 113.dp
 }

@@ -270,7 +270,7 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
     val airingSeries = async { fetch { tmdb.airingSeries() } }
 
     listOfNotNull(
-        sectionRow("trending", "Trending Now", trending.await(), TileKind.LANDSCAPE,
+        sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
             setOf(Section.HOME), actions),
         sectionRow("new_releases", "New Releases", nowPlaying.await(), TileKind.POSTER,
             setOf(Section.HOME, Section.MOVIES), actions),
@@ -280,9 +280,9 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
             setOf(Section.HOME, Section.MOVIES), actions),
         sectionRow("upcoming", "Coming Soon", upcoming.await(), TileKind.POSTER,
             setOf(Section.MOVIES), actions),
-        sectionRow("popular_movies", "Popular Movies", popularMovies.await(), TileKind.LANDSCAPE,
+        sectionRow("popular_movies", "Popular Movies", popularMovies.await(), TileKind.POSTER,
             setOf(Section.MOVIES), actions),
-        sectionRow("top_series", "Top Rated Series", topSeries.await(), TileKind.LANDSCAPE,
+        sectionRow("top_series", "Top Rated Series", topSeries.await(), TileKind.POSTER,
             setOf(Section.SERIES), actions),
         sectionRow("airing", "Currently Airing", airingSeries.await(), TileKind.POSTER,
             setOf(Section.SERIES), actions)
