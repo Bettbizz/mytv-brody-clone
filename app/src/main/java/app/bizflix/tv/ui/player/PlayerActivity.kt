@@ -346,11 +346,6 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    override fun onStop() {
-        super.onStop()
-        guardCache()
-    }
-
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
@@ -1485,6 +1480,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         player?.pause()
+        guardCache()
     }
 
     override fun onDestroy() {
