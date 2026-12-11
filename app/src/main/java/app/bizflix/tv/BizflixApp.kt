@@ -25,7 +25,7 @@ class BizflixApp : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(256L * 1024 * 1024)
+                    .maxSizeBytes(96L * 1024 * 1024)
                     .build()
             }
             .crossfade(false)

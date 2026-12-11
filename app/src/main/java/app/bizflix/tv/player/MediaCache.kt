@@ -45,6 +45,29 @@ object MediaCache {
         true
     }.getOrDefault(false)
 
+    /**
+     * Keep the disk cache in check without touching the title that is playing (or the episode
+     * being prefetched). The requested 800 MB cap is reduced automatically when the TV is low on
+     * space, leaving a 250 MB reserve for updates and system writes.
+     */
+    fun enforceLimit(
+        context: Context,
+        protect: Set<String> = emptySet(),
+        requestedLimit: Long = 800L * 1024 * 1024
+    ) {
+        val c = runCatching { get(context) }.getOrNull() ?: return
+        val reserve = 250L * 1024 * 1024
+        val diskRoom = c.cacheSpace + context.cacheDir.usableSpace - reserve
+        val limit = minOf(requestedLimit, diskRoom.coerceAtLeast(150L * 1024 * 1024))
+        if (c.cacheSpace <= limit) return
+        val target = (limit * 3) / 4
+        for (key in c.keys.toList()) {
+            if (key in protect) continue
+            if (c.cacheSpace <= target) break
+            runCatching { c.removeResource(key) }
+        }
+    }
+
     fun formatSize(bytes: Long): String {
         if (bytes <= 0) return "0 MB"
         val mb = bytes / (1024.0 * 1024.0)

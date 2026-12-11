@@ -191,6 +191,8 @@ class PlayerActivity : ComponentActivity() {
     private val switching = mutableStateOf(false)
     private var prefetchEp = -1
     private var prefetchUrl: StreamUrl? = null
+    /** Cache key (the media URL) currently playing, protected from the disk-cache trim. */
+    private var currentCacheKey: String? = null
     private val suggestion = mutableStateOf<Title?>(null)
     private val skipSegments = mutableStateOf<IntroDb.Segments?>(null)
     private var skipPrefetched = false
@@ -334,6 +336,11 @@ class PlayerActivity : ComponentActivity() {
         } else {
             Library.lastScreen = "home"
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        guardCache()
     }
 
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
@@ -746,6 +753,7 @@ class PlayerActivity : ComponentActivity() {
         p.clearMediaItems()
         // Movies/series and replays go through the persistent disk cache; live is uncached.
         val useCache = !isLiveSession || isReplaySession
+        currentCacheKey = if (useCache) stream.url else null
         val factory = if (useCache) cachedFactory() else httpFactory
         p.setMediaSource(DefaultMediaSourceFactory(factory).createMediaSource(item))
         p.prepare()
@@ -760,6 +768,7 @@ class PlayerActivity : ComponentActivity() {
         if (ok) {
             sourceLabel.value = stream.sourceName
             if (!isLiveSession) SourceHealth.success(stream.sourceName.substringBefore(':'))
+            guardCache()
             return true
         }
         log(
@@ -780,6 +789,17 @@ class PlayerActivity : ComponentActivity() {
                     .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
             )
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** Trim the disk cache without touching the current title or the prefetched next episode. */
+    private fun guardCache() {
+        val protect = buildSet {
+            currentCacheKey?.let { add(it) }
+            prefetchUrl?.url?.let { add(it) }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            MediaCache.enforceLimit(this@PlayerActivity, protect)
+        }
     }
 
     private suspend fun sniff(embed: StreamUrl, timeoutMs: Long): StreamUrl? {

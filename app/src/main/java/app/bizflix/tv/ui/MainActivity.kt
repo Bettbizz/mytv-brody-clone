@@ -22,7 +22,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
@@ -58,6 +60,11 @@ class MainActivity : ComponentActivity() {
         // Init on-device library and the bundled Live TV playlists.
         Library.init(this)
         LiveTvRepository.init(this)
+
+        // Trim stale playback cache on entry; the currently playing title is never open here.
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { MediaCache.enforceLimit(this@MainActivity) }
+        }
 
         // Resume Live TV, but never straight into full-screen: the hub reopens with the last
         // channel playing in the preview tile. Every other screen still starts on Home.
