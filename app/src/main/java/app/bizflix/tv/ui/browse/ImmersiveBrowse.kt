@@ -145,7 +145,7 @@ fun ImmersiveBrowseScreen(
         val edge = rail + rowEdge
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-        val rowsTop = if (compact) maxHeight * 0.58f else maxHeight * 0.44f
+        val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.40f
 
         // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
