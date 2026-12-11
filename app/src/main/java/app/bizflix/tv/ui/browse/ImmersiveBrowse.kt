@@ -41,6 +41,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -58,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -104,7 +108,7 @@ fun ImmersiveBrowseScreen(
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
     LaunchedEffect(pendingHero?.key) {
         val h = pendingHero ?: return@LaunchedEffect
-        if (focusedHero == null) focusedHero = h else { delay(420); focusedHero = h }
+        if (focusedHero == null) focusedHero = h else { delay(700); focusedHero = h }
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -146,7 +150,11 @@ fun ImmersiveBrowseScreen(
         // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
         // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now.
-        Crossfade(targetState = focusedHero?.backdropUrl, label = "backdrop") { url ->
+        Crossfade(
+            targetState = focusedHero?.backdropUrl,
+            animationSpec = tween(120),
+            label = "backdrop"
+        ) { url ->
             if (url != null) {
                 AsyncImage(
                     model = url,
@@ -471,6 +479,25 @@ private fun BrowseRow(
         Modifier.onFocusChanged { if (it.hasFocus) onRowFocused() },
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // Start decoding this row's posters as soon as Compose prefetches the row, so they are
+        // ready by the time it scrolls into view (Brody-style ahead-of-scroll loading).
+        val ctx = LocalContext.current
+        val density = LocalDensity.current
+        LaunchedEffect(row.id) {
+            val loader = ctx.imageLoader
+            row.tiles.asSequence()
+                .filter { it.kind != TileKind.HUB }
+                .take(12)
+                .forEach { t ->
+                    val url = t.imageUrl ?: return@forEach
+                    val size = tileSize(t.kind)
+                    val w = with(density) { size.first.roundToPx() }
+                    val h = with(density) { size.second.roundToPx() }
+                    loader.enqueue(
+                        ImageRequest.Builder(ctx).data(url).size(w, h).build()
+                    )
+                }
+        }
         Text(
             text = row.title,
             fontSize = if (compact) 17.sp else 20.sp,
@@ -479,7 +506,7 @@ private fun BrowseRow(
             modifier = Modifier.padding(start = edge)
         )
         LazyRow(
-            modifier = Modifier.height(if (compact) 208.dp else 234.dp),
+            modifier = Modifier.height(if (compact) 190.dp else 214.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge),
             verticalAlignment = Alignment.CenterVertically
@@ -660,9 +687,9 @@ private fun TileView(
 }
 
 private fun tileSize(kind: TileKind): Pair<Dp, Dp> = when (kind) {
-    TileKind.LANDSCAPE -> 300.dp to 169.dp
-    TileKind.POSTER -> 150.dp to 225.dp
-    TileKind.TOP10 -> 140.dp to 210.dp
-    TileKind.CHANNEL -> 200.dp to 112.dp
-    TileKind.HUB -> 280.dp to 150.dp
+    TileKind.LANDSCAPE -> 236.dp to 133.dp
+    TileKind.POSTER -> 136.dp to 204.dp
+    TileKind.TOP10 -> 128.dp to 192.dp
+    TileKind.CHANNEL -> 180.dp to 101.dp
+    TileKind.HUB -> 236.dp to 133.dp
 }
