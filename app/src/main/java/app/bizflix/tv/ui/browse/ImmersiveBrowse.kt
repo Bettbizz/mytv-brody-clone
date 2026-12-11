@@ -95,7 +95,8 @@ fun ImmersiveBrowseScreen(
         row?.tiles?.map { it.hero }?.filter { it.backdropUrl != null }?.take(6).orEmpty()
     }
     var autoIndex by remember { mutableStateOf(0) }
-    var userNavigated by remember { mutableStateOf(false) }
+    // Which row currently holds focus — the billboard only auto-rotates while it is Trending Now.
+    var focusedRowId by remember { mutableStateOf<String?>(null) }
     // Focus events during this window are the programmatic/auto focus on load, not the user.
     var settleUntil by remember { mutableStateOf(0L) }
 
@@ -115,7 +116,7 @@ fun ImmersiveBrowseScreen(
     val firstRowId = visibleRows.firstOrNull()?.id
     LaunchedEffect(section, firstRowId) {
         runCatching { listState.scrollToItem(0) }
-        userNavigated = false
+        focusedRowId = null
         autoIndex = 0
         val default = trendingHeroes.firstOrNull()
         focusedHero = default
@@ -128,9 +129,10 @@ fun ImmersiveBrowseScreen(
         }
     }
 
-    // Slowly rotate the default backdrop through trending titles until the user navigates.
-    LaunchedEffect(section, userNavigated, trendingHeroes) {
-        if (userNavigated || trendingHeroes.size <= 1) return@LaunchedEffect
+    // Slowly rotate the billboard through trending titles, but only while the user is actually on
+    // the Trending Now row. Continue Watching (and every other row) keeps its own focused title.
+    LaunchedEffect(section, focusedRowId, trendingHeroes) {
+        if (focusedRowId != "trending" || trendingHeroes.size <= 1) return@LaunchedEffect
         while (true) {
             delay(9_000)
             autoIndex = (autoIndex + 1) % trendingHeroes.size
@@ -222,12 +224,9 @@ fun ImmersiveBrowseScreen(
                     onFocusHero = { h ->
                         // Ignore the auto/programmatic focus at load so the default Trending
                         // billboard stays until the user actually navigates the rows.
-                        if (System.currentTimeMillis() >= settleUntil) {
-                            pendingHero = h
-                            userNavigated = true
-                        }
+                        if (System.currentTimeMillis() >= settleUntil) pendingHero = h
                     },
-                    onRowFocused = { }
+                    onRowFocused = { focusedRowId = row.id }
                 )
             }
             if (visibleRows.isEmpty()) {

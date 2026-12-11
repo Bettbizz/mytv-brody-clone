@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -173,6 +180,7 @@ class PlayerActivity : ComponentActivity() {
     private val episodeText = mutableStateOf("")
     private val sourceLabel = mutableStateOf("")
     private val overlay = mutableStateOf(false)
+    private val seekBarFocused = mutableStateOf(false)
     private val panel = mutableStateOf<Panel?>(null)
     private val interaction = mutableStateOf(0L)
     private val qualityOptions = mutableStateOf<List<Pair<String, Int>>>(emptyList())
@@ -1766,8 +1774,9 @@ class PlayerActivity : ComponentActivity() {
         val visible by overlay
         val currentPanel by panel
         val touched by interaction
-        LaunchedEffect(touched, visible, currentPanel, playing) {
-            if (visible && currentPanel == null && playing) {
+        val barFocused by seekBarFocused
+        LaunchedEffect(touched, visible, currentPanel, playing, barFocused) {
+            if (visible && currentPanel == null && playing && !barFocused) {
                 delay(5_000)
                 overlay.value = false
             }
@@ -1952,6 +1961,7 @@ class PlayerActivity : ComponentActivity() {
     private fun Controls(position: Long, duration: Long, playing: Boolean) {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        DisposableEffect(Unit) { onDispose { seekBarFocused.value = false } }
         val live = duration <= 0L
         Box(Modifier.fillMaxSize()) {
             // top
@@ -2030,12 +2040,60 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun ProgressBar(position: Long, duration: Long, modifier: Modifier) {
         val frac = (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-        Box(modifier.height(18.dp), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp)))
-            Box(Modifier.fillMaxWidth(frac).height(5.dp).background(BX.Red, RoundedCornerShape(3.dp)))
+        var focused by remember { mutableStateOf(false) }
+        // Focusable bar: with the controls open, D-pad LEFT/RIGHT on it scrubs without having to
+        // step onto the -10s/+10s buttons. Holding the key accelerates the step.
+        Box(
+            modifier
+                .height(44.dp)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    seekBarFocused.value = it.isFocused
+                }
+                .focusable()
+                .onKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    val step = when {
+                        ev.repeatCount >= 20 -> 120_000L
+                        ev.repeatCount >= 10 -> 60_000L
+                        ev.repeatCount >= 4 -> 30_000L
+                        else -> 10_000L
+                    }
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            seekBy(-step); overlay.value = true; true
+                        }
+                        Key.DirectionRight -> {
+                            seekBy(step); overlay.value = true; true
+                        }
+                        Key.DirectionCenter, Key.Enter -> {
+                            player?.let { if (it.isPlaying) it.pause() else it.play() }
+                            overlay.value = true; true
+                        }
+                        else -> false
+                    }
+                }
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (focused) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                .border(
+                    width = if (focused) 2.dp else 0.dp,
+                    color = if (focused) BX.Ink else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val barHeight = if (focused) 8.dp else 5.dp
+            Box(Modifier.fillMaxWidth().height(barHeight).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(4.dp)))
+            Box(Modifier.fillMaxWidth(frac).height(barHeight).background(BX.Red, RoundedCornerShape(4.dp)))
             Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(frac.coerceAtLeast(0.0001f)))
-                Box(Modifier.size(16.dp).background(BX.Red, CircleShape))
+                Box(
+                    Modifier
+                        .size(if (focused) 22.dp else 16.dp)
+                        .background(BX.Red, CircleShape)
+                        .border(if (focused) 2.dp else 0.dp, BX.Ink, CircleShape)
+                )
                 Spacer(Modifier.weight((1f - frac).coerceAtLeast(0.0001f)))
             }
         }

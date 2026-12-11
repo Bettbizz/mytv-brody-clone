@@ -1,5 +1,6 @@
 package app.bizflix.tv.ui.browse
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -39,15 +40,22 @@ fun TitleArtwork(
     fallbackSize: TextUnit = 38.sp,
     maxWidth: Dp = 700.dp
 ) {
+    // Three states: still looking for a logo, has a logo, or genuinely has none. The plain text
+    // is only used in the last case, so a title change never flashes the old-style name first.
+    var resolved by remember(id, isTv) { mutableStateOf(id == null || id <= 0) }
     var logo by remember(id, isTv) { mutableStateOf<String?>(null) }
     LaunchedEffect(id, isTv) {
         if (id == null || id <= 0) return@LaunchedEffect
         logo = withContext(Dispatchers.IO) {
             runCatching { TmdbApi.shared.titleLogo(id, isTv) }.getOrNull()
         }
+        resolved = true
     }
     val art = logo
-    if (art != null) {
+    if (!resolved) {
+        // Reserve the artwork slot; show nothing until we know whether a logo exists.
+        Spacer(modifier.height(height).widthIn(max = maxWidth))
+    } else if (art != null) {
         AsyncImage(
             model = art,
             contentDescription = title,
