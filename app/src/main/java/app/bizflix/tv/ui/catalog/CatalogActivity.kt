@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -372,36 +373,29 @@ private fun CatalogScreen(
 
         // ---------- filters ----------
         if (!searching) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    FilterChip("Genre: ${genre?.name ?: "All"}", chipReqs.getValue(FilterKind.GENRE)) {
-                        picker = FilterKind.GENRE
-                    }
+            // A plain full-width row (not a raster of chips ending mid-screen) so pressing UP from
+            // any poster column lands on a filter chip instead of the search box.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                FilterChip("Genre: ${genre?.name ?: "All"}", chipReqs.getValue(FilterKind.GENRE)) {
+                    picker = FilterKind.GENRE
                 }
-                item {
-                    FilterChip("Year: ${decade?.label ?: "All"}", chipReqs.getValue(FilterKind.YEAR)) {
-                        picker = FilterKind.YEAR
-                    }
+                FilterChip("Year: ${decade?.label ?: "All"}", chipReqs.getValue(FilterKind.YEAR)) {
+                    picker = FilterKind.YEAR
                 }
-                item {
-                    FilterChip("Rating: ${rating?.label ?: "Any"}", chipReqs.getValue(FilterKind.RATING)) {
-                        picker = FilterKind.RATING
-                    }
+                FilterChip("Rating: ${rating?.label ?: "Any"}", chipReqs.getValue(FilterKind.RATING)) {
+                    picker = FilterKind.RATING
                 }
-                item {
-                    FilterChip("Country: ${country?.label ?: "All"}", chipReqs.getValue(FilterKind.COUNTRY)) {
-                        picker = FilterKind.COUNTRY
-                    }
+                FilterChip("Country: ${country?.label ?: "All"}", chipReqs.getValue(FilterKind.COUNTRY)) {
+                    picker = FilterKind.COUNTRY
                 }
-                item {
-                    FilterChip("Sort: ${sort.label}", chipReqs.getValue(FilterKind.SORT)) {
-                        picker = FilterKind.SORT
-                    }
+                FilterChip("Sort: ${sort.label}", chipReqs.getValue(FilterKind.SORT)) {
+                    picker = FilterKind.SORT
                 }
-                item {
-                    FilterChip("Language: ${language?.label ?: "All"}", chipReqs.getValue(FilterKind.LANGUAGE)) {
-                        picker = FilterKind.LANGUAGE
-                    }
+                FilterChip("Language: ${language?.label ?: "All"}", chipReqs.getValue(FilterKind.LANGUAGE)) {
+                    picker = FilterKind.LANGUAGE
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -774,8 +768,14 @@ private fun FilterSheet(
     onPick: (Int) -> Unit
 ) {
     val first = remember { FocusRequester() }
+    val selectedIndex = remember(options, selected) {
+        options.indexOf(selected).let { if (it >= 0) it else 0 }
+    }
+    val listState = rememberLazyListState()
     LaunchedEffect(Unit) {
-        delay(50)
+        delay(40)
+        runCatching { listState.scrollToItem(selectedIndex) }
+        delay(60)
         runCatching { first.requestFocus() }
     }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f))) {
@@ -793,7 +793,7 @@ private fun FilterSheet(
                 Text("BACK closes", color = BX.Muted, fontSize = 12.sp)
             }
             Spacer(Modifier.height(14.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listItemsIndexed(options) { index, label ->
                     val isSelected = label == selected
                     var focused by remember(label) { mutableStateOf(false) }
@@ -801,6 +801,7 @@ private fun FilterSheet(
                         Modifier
                             .fillMaxWidth()
                             .height(44.dp)
+                            .then(if (index == selectedIndex) Modifier.focusRequester(first) else Modifier)
                             .clip(RoundedCornerShape(7.dp))
                             .background(
                                 when {
