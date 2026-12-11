@@ -104,7 +104,7 @@ fun ImmersiveBrowseScreen(
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
     LaunchedEffect(pendingHero?.key) {
         val h = pendingHero ?: return@LaunchedEffect
-        if (focusedHero == null) focusedHero = h else { delay(90); focusedHero = h }
+        if (focusedHero == null) focusedHero = h else { delay(420); focusedHero = h }
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -505,14 +505,12 @@ private fun TileView(
     val fallbackRequester = remember { FocusRequester() }
     val focusRequester = requester ?: fallbackRequester
     val base = tileSize(tile.kind)
-    val expandable = tile.kind == TileKind.POSTER || tile.kind == TileKind.TOP10
 
-    // Focused posters expand into a 16:9 landscape card, like Netflix's hover state.
-    // Applied instantly (no size animation) so D-pad scrolling never waits on layout.
-    val width = if (focused && expandable) 300.dp else base.first
-    val height = if (focused && expandable) 169.dp else base.second
-
-    val landscape = focused && expandable && tile.hero.backdropUrl != null
+    // Fixed portrait size. The old "expand into a landscape card" morph changed the row's item
+    // width on every focus move and swapped poster→backdrop images; on this TV that was the main
+    // source of scroll jank. Focus is now ring + slight scale only.
+    val width = base.first
+    val height = base.second
 
     Box(
         Modifier
@@ -542,7 +540,7 @@ private fun TileView(
             .clip(RoundedCornerShape(8.dp))
             .background(BX.Panel)
     ) {
-        val model = if (landscape) tile.hero.backdropUrl else tile.imageUrl
+        val model = tile.imageUrl
         if (tile.kind == TileKind.HUB) {
             // Always-visible entry card: icon, name and a one-line description.
             val hubIcon = when (tile.key) {
@@ -599,33 +597,6 @@ private fun TileView(
                     modifier = Modifier.padding(horizontal = 10.dp)
                 )
             }
-        }
-
-        // Title strip on the expanded landscape card.
-        if (landscape) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to BX.Black.copy(alpha = 0f),
-                            1f to BX.Black.copy(alpha = 0.92f)
-                        )
-                    )
-            )
-            Text(
-                text = tile.title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = BX.Ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
         }
 
         // Channel name strip.

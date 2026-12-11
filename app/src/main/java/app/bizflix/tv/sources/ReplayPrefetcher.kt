@@ -18,10 +18,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * SportsGo halves are single large MP4s whose `moov` index sits at the end of the file. On a slow
- * CDN ExoPlayer spends 20-45s range-fetching that index before it can start. Warm the tail (and
- * a little of the head) into the same MediaCache while the viewer browses Rewatch, so tapping a
- * fixture starts in seconds.
+ * SportsGo halves are single large MP4s. These files are faststart, but their `moov` index is
+ * ~6 MB and the CDN serves only ~180-370 KB/s, so ExoPlayer spends 20-45s downloading the index
+ * at the front before it can start. Warm the head (index + first video fragments) into the same
+ * MediaCache while the viewer browses Rewatch, so tapping a fixture starts in seconds.
  *
  * One prefetch at a time: focus moves cancel the previous job instead of competing for bandwidth.
  */
@@ -30,8 +30,7 @@ object ReplayPrefetcher {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var current: Job? = null
     private var currentUrl: String? = null
-    private const val TAIL_BYTES = 4L * 1024 * 1024
-    private const val HEAD_BYTES = 1L * 1024 * 1024
+    private const val HEAD_BYTES = 8L * 1024 * 1024
 
     fun prefetch(context: Context, fixtureUrl: String) {
         if (fixtureUrl.isBlank()) return
@@ -68,8 +67,6 @@ object ReplayPrefetcher {
             .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(cache))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-        val tailStart = (size - TAIL_BYTES).coerceAtLeast(0)
-        readRange(factory, url, tailStart, size - tailStart)
         readRange(factory, url, 0, minOf(size, HEAD_BYTES))
     }
 

@@ -58,6 +58,8 @@ import app.bizflix.tv.ui.theme.Ic
 import app.bizflix.tv.ui.theme.PillButton
 import app.bizflix.tv.ui.theme.SkeletonBox
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Title page: art, facts, Play / My List, seasons + episodes, and more like this. */
@@ -128,7 +130,6 @@ private fun DetailsScreen(
 ) {
     var extra by remember { mutableStateOf<TmdbApi.Extra?>(null) }
     var similar by remember { mutableStateOf<List<Title>>(emptyList()) }
-    var ready by remember { mutableStateOf(false) }
     var season by remember { mutableStateOf(1) }
     var episodes by remember { mutableStateOf<List<TmdbApi.Episode>>(emptyList()) }
     val playFocus = remember { FocusRequester() }
@@ -142,10 +143,12 @@ private fun DetailsScreen(
 
     LaunchedEffect(title.id) {
         withContext(Dispatchers.IO) {
-            extra = runCatching { tmdb.extra(title.id, title.isTv) }.getOrNull()
-            similar = runCatching { tmdb.similar(title.id, title.isTv) }.getOrDefault(emptyList())
+            // Fetch both together; the screen renders from the passed title meanwhile.
+            val extraJob = async { runCatching { tmdb.extra(title.id, title.isTv) }.getOrNull() }
+            val similarJob = async { runCatching { tmdb.similar(title.id, title.isTv) }.getOrDefault(emptyList()) }
+            extra = extraJob.await()
+            similar = similarJob.await()
         }
-        ready = true
     }
 
     LaunchedEffect(extra) {
@@ -160,56 +163,18 @@ private fun DetailsScreen(
         }
     }
 
-    LaunchedEffect(ready) {
-        if (ready) runCatching { playFocus.requestFocus() }
+    LaunchedEffect(Unit) {
+        // Render immediately from the title we already have; no gate on the network.
+        repeat(3) { attempt ->
+            delay(if (attempt == 0) 80L else 120L)
+            runCatching { playFocus.requestFocus() }
+        }
     }
 
     val seasons = extra?.seasons.orEmpty()
     val seasonItems = if (seasons.isEmpty()) listOf(TmdbApi.SeasonInfo(1, 0, "Season 1")) else seasons
     val genreText = (extra?.genres?.takeIf { it.isNotEmpty() } ?: title.genreNames).take(2)
     val runtime = extra?.runtimeMinutes?.takeIf { it > 0 }
-
-    if (!ready) {
-        // Show the title's own artwork immediately so the transition never flashes black.
-        Box(Modifier.fillMaxSize().background(BX.Bg)) {
-            val art = TmdbApi.image(title.backdropPath ?: title.posterPath, "w1280")
-            if (art != null) {
-                AsyncImage(
-                    model = art,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                SkeletonBox(Modifier.fillMaxSize())
-            }
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to BX.Black.copy(alpha = 0.15f),
-                        0.55f to BX.Bg.copy(alpha = 0.55f),
-                        1f to BX.Bg
-                    )
-                )
-            )
-            Column(
-                Modifier.align(Alignment.BottomStart).padding(start = 64.dp, end = 64.dp, bottom = 40.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    title.name,
-                    color = BX.Ink, fontSize = 42.sp, fontWeight = FontWeight.Black,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(color = BX.Red, strokeWidth = 3.dp, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("Loading details…", color = BX.Ink2, fontSize = 14.sp)
-                }
-            }
-        }
-        return
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(BX.Bg),

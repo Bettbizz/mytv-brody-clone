@@ -454,7 +454,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 switching.value = false
                 if (phase.value != Phase.PLAYING) {
-                    if (errorText.value.isEmpty()) errorText.value = "No playable stream found for $name."
+                    if (errorText.value.isEmpty()) errorText.value = "Not on BIZFLIX yet."
                     phase.value = Phase.ERROR
                 }
             }
@@ -633,7 +633,7 @@ class PlayerActivity : ComponentActivity() {
 
         sniffer.stop()
         if (!won) {
-            errorText.value = "None of the sources had a stream that would play for “$name”."
+            errorText.value = "Not on BIZFLIX yet."
         }
         return won
     }
