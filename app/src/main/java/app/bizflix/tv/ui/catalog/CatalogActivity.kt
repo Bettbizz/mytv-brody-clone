@@ -1,0 +1,787 @@
+package app.bizflix.tv.ui.catalog
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import app.bizflix.tv.data.Library
+import app.bizflix.tv.tmdb.Title
+import app.bizflix.tv.tmdb.TmdbApi
+import app.bizflix.tv.ui.details.DetailsActivity
+import app.bizflix.tv.ui.putTitle
+import app.bizflix.tv.ui.search.TvKeyboard
+import app.bizflix.tv.ui.theme.BX
+import app.bizflix.tv.ui.theme.DrawIcon
+import app.bizflix.tv.ui.theme.Ic
+import app.bizflix.tv.ui.theme.SkeletonBox
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Dedicated Movies/Series catalogue: a large browsable grid fed by TMDB discover, with genre,
+ * decade, rating, language and sort filters, plus a type-restricted search.
+ */
+class CatalogActivity : ComponentActivity() {
+
+    private val tmdb = TmdbApi()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Library.init(this)
+        val isTv = intent.getBooleanExtra("isTv", false)
+        setContent {
+            MaterialTheme {
+                CatalogScreen(
+                    tmdb = tmdb,
+                    isTv = isTv,
+                    onOpen = { title ->
+                        startActivity(
+                            Intent(this, DetailsActivity::class.java).apply {
+                                putTitle(this, title)
+                            }
+                        )
+                    },
+                    onBack = {
+                        if (isTaskRoot) startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
+                        finish()
+                    }
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- filter model
+
+private data class GenreOpt(val name: String, val id: Int)
+private data class DecadeOpt(val label: String, val from: Int, val to: Int)
+private data class RatingOpt(val label: String, val min: Double)
+private data class SortOpt(val label: String, val value: String)
+private data class LangOpt(val label: String, val code: String)
+
+private enum class FilterKind(val title: String) {
+    GENRE("Genre"), YEAR("Year"), RATING("Rating"), SORT("Sort"), LANGUAGE("Language")
+}
+
+private val MOVIE_GENRES = listOf(
+    GenreOpt("Action", 28), GenreOpt("Adventure", 12), GenreOpt("Animation", 16),
+    GenreOpt("Comedy", 35), GenreOpt("Crime", 80), GenreOpt("Documentary", 99),
+    GenreOpt("Drama", 18), GenreOpt("Family", 10751), GenreOpt("Fantasy", 14),
+    GenreOpt("History", 36), GenreOpt("Horror", 27), GenreOpt("Music", 10402),
+    GenreOpt("Mystery", 9648), GenreOpt("Romance", 10749), GenreOpt("Sci-Fi", 878),
+    GenreOpt("Thriller", 53), GenreOpt("War", 10752), GenreOpt("Western", 37)
+)
+
+private val TV_GENRES = listOf(
+    GenreOpt("Action & Adventure", 10759), GenreOpt("Animation", 16), GenreOpt("Comedy", 35),
+    GenreOpt("Crime", 80), GenreOpt("Documentary", 99), GenreOpt("Drama", 18),
+    GenreOpt("Family", 10751), GenreOpt("Kids", 10762), GenreOpt("Mystery", 9648),
+    GenreOpt("News", 10763), GenreOpt("Reality", 10764), GenreOpt("Sci-Fi & Fantasy", 10765),
+    GenreOpt("Soap", 10766), GenreOpt("Talk", 10767), GenreOpt("War & Politics", 10768),
+    GenreOpt("Western", 37)
+)
+
+private val DECADES = listOf(
+    DecadeOpt("2020s", 2020, 2029), DecadeOpt("2010s", 2010, 2019),
+    DecadeOpt("2000s", 2000, 2009), DecadeOpt("1990s", 1990, 1999),
+    DecadeOpt("1980s", 1980, 1989), DecadeOpt("1970s", 1970, 1979),
+    DecadeOpt("1960s", 1960, 1969), DecadeOpt("Classic (pre-1960)", 1900, 1959)
+)
+
+private val RATINGS = listOf(
+    RatingOpt("9+", 9.0), RatingOpt("8+", 8.0), RatingOpt("7+", 7.0),
+    RatingOpt("6+", 6.0), RatingOpt("5+", 5.0)
+)
+
+private val LANGUAGES = listOf(
+    LangOpt("English", "en"), LangOpt("Spanish", "es"), LangOpt("French", "fr"),
+    LangOpt("German", "de"), LangOpt("Italian", "it"), LangOpt("Portuguese", "pt"),
+    LangOpt("Hindi", "hi"), LangOpt("Japanese", "ja"), LangOpt("Korean", "ko"),
+    LangOpt("Chinese", "zh"), LangOpt("Turkish", "tr"), LangOpt("Arabic", "ar"),
+    LangOpt("Russian", "ru"), LangOpt("Thai", "th"), LangOpt("Indonesian", "id"),
+    LangOpt("Polish", "pl"), LangOpt("Dutch", "nl"), LangOpt("Swedish", "sv"),
+    LangOpt("Danish", "da"), LangOpt("Norwegian", "no")
+)
+
+private fun sortsFor(isTv: Boolean): List<SortOpt> = if (isTv) listOf(
+    SortOpt("Trending", "popularity.desc"),
+    SortOpt("Top rated", "vote_average.desc"),
+    SortOpt("Newest", "first_air_date.desc"),
+    SortOpt("Oldest", "first_air_date.asc"),
+    SortOpt("A–Z", "name.asc")
+) else listOf(
+    SortOpt("Trending", "popularity.desc"),
+    SortOpt("Top rated", "vote_average.desc"),
+    SortOpt("Newest", "primary_release_date.desc"),
+    SortOpt("Oldest", "primary_release_date.asc"),
+    SortOpt("A–Z", "original_title.asc")
+)
+
+// ---------------------------------------------------------------------------- screen
+
+@Composable
+private fun CatalogScreen(
+    tmdb: TmdbApi,
+    isTv: Boolean,
+    onOpen: (Title) -> Unit,
+    onBack: () -> Unit
+) {
+    val genres = if (isTv) TV_GENRES else MOVIE_GENRES
+    val sorts = remember(isTv) { sortsFor(isTv) }
+
+    var searchMode by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var genre by remember { mutableStateOf<GenreOpt?>(null) }
+    var decade by remember { mutableStateOf<DecadeOpt?>(null) }
+    var rating by remember { mutableStateOf<RatingOpt?>(null) }
+    var sort by remember { mutableStateOf(sorts.first()) }
+    var language by remember { mutableStateOf<LangOpt?>(null) }
+    var picker by remember { mutableStateOf<FilterKind?>(null) }
+
+    var items by remember { mutableStateOf<List<Title>>(emptyList()) }
+    var page by remember { mutableStateOf(0) }
+    var totalPages by remember { mutableStateOf(1) }
+    var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var generation by remember { mutableStateOf(0) }
+    var autoFocused by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val chipReqs = remember { FilterKind.entries.associateWith { FocusRequester() } }
+    val firstCard = remember { FocusRequester() }
+    val keyboardFirst = remember { FocusRequester() }
+    val searchBoxReq = remember { FocusRequester() }
+
+    val trimmed = query.trim()
+    val searching = trimmed.length >= 2
+    val listKey = if (searching) "q:$trimmed"
+    else "d:${genre?.id}:${decade?.from}:${rating?.min}:${sort.value}:${language?.code}"
+
+    fun fetch(p: Int): TmdbApi.Page =
+        if (searching) tmdb.searchPage(isTv, trimmed, p)
+        else tmdb.discoverPage(
+            isTv = isTv,
+            page = p,
+            genreId = genre?.id,
+            fromYear = decade?.from,
+            toYear = decade?.to,
+            minRating = rating?.min,
+            language = language?.code,
+            sortBy = sort.value
+        )
+
+    fun restoreChip(kind: FilterKind) {
+        scope.launch {
+            delay(50)
+            runCatching { chipReqs[kind]?.requestFocus() }
+        }
+    }
+
+    fun loadMore() {
+        val gen = generation
+        if (loading || loadingMore || page < 1 || page >= totalPages) return
+        loadingMore = true
+        val nextPage = page + 1
+        scope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { fetch(nextPage) }.getOrNull() }
+            if (gen != generation) return@launch
+            if (next != null) {
+                val seen = items.map { it.id to it.isTv }.toHashSet()
+                items = items + next.items.filter { (it.id to it.isTv) !in seen }
+                page = next.page
+                totalPages = next.totalPages
+            }
+            loadingMore = false
+        }
+    }
+
+    LaunchedEffect(listKey) {
+        generation += 1
+        val gen = generation
+        items = emptyList()
+        page = 0
+        totalPages = 1
+        failed = false
+        loading = true
+        loadingMore = false
+        if (searching) delay(250)
+        val first = withContext(Dispatchers.IO) { runCatching { fetch(1) }.getOrNull() }
+        if (gen != generation) return@LaunchedEffect
+        loading = false
+        if (first == null) {
+            failed = true
+            return@LaunchedEffect
+        }
+        items = first.items
+        page = first.page
+        totalPages = first.totalPages
+    }
+
+    // Land on the first poster once the first page is in.
+    LaunchedEffect(items.size, loading) {
+        if (!autoFocused && !loading && items.isNotEmpty()) {
+            autoFocused = true
+            delay(80)
+            runCatching { firstCard.requestFocus() }
+        }
+    }
+
+    BackHandler {
+        val kind = picker
+        when {
+            kind != null -> {
+                picker = null
+                restoreChip(kind)
+            }
+            searchMode -> {
+                searchMode = false
+                scope.launch { delay(50); runCatching { searchBoxReq.requestFocus() } }
+            }
+            else -> onBack()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(BX.Bg)
+                .padding(start = 32.dp, end = 32.dp, top = 20.dp)
+        ) {
+        // ---------- top bar ----------
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                DrawIcon(Ic.Back, 24.dp, BX.Ink)
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = if (isTv) "Series" else "Movies",
+                color = BX.Ink,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black
+            )
+            Spacer(Modifier.width(22.dp))
+            SearchBox(
+                query = query,
+                searching = searching,
+                searchMode = searchMode,
+                modifier = Modifier.weight(1f).focusRequester(searchBoxReq),
+                onClick = {
+                    searchMode = true
+                    scope.launch { delay(60); runCatching { keyboardFirst.requestFocus() } }
+                }
+            )
+            if (query.isNotEmpty()) {
+                Spacer(Modifier.width(10.dp))
+                SimpleChip("Clear") {
+                    query = ""
+                    searchMode = false
+                    scope.launch { delay(50); runCatching { searchBoxReq.requestFocus() } }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---------- filters ----------
+        if (!searching) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    FilterChip("Genre: ${genre?.name ?: "All"}", chipReqs.getValue(FilterKind.GENRE)) {
+                        picker = FilterKind.GENRE
+                    }
+                }
+                item {
+                    FilterChip("Year: ${decade?.label ?: "All"}", chipReqs.getValue(FilterKind.YEAR)) {
+                        picker = FilterKind.YEAR
+                    }
+                }
+                item {
+                    FilterChip("Rating: ${rating?.label ?: "Any"}", chipReqs.getValue(FilterKind.RATING)) {
+                        picker = FilterKind.RATING
+                    }
+                }
+                item {
+                    FilterChip("Sort: ${sort.label}", chipReqs.getValue(FilterKind.SORT)) {
+                        picker = FilterKind.SORT
+                    }
+                }
+                item {
+                    FilterChip("Language: ${language?.label ?: "All"}", chipReqs.getValue(FilterKind.LANGUAGE)) {
+                        picker = FilterKind.LANGUAGE
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        } else {
+            Text(
+                text = "Results for “$trimmed”",
+                color = BX.Ink2,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // ---------- results ----------
+        if (searchMode) {
+            Row(Modifier.weight(1f)) {
+                Column(Modifier.width(470.dp).padding(end = 18.dp)) {
+                    TvKeyboard(
+                        firstKey = keyboardFirst,
+                        onKey = { query += it },
+                        onDel = { query = query.dropLast(1) },
+                        onClear = { query = "" }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (searching) "${items.size} result(s)" else "Type at least 2 letters",
+                        color = BX.Muted,
+                        fontSize = 13.sp
+                    )
+                }
+                ResultsGrid(
+                    items = items,
+                    loading = loading,
+                    failed = failed,
+                    loadingMore = loadingMore,
+                    listKey = listKey,
+                    firstCard = firstCard,
+                    onOpen = onOpen,
+                    onLoadMore = { loadMore() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            ResultsGrid(
+                items = items,
+                loading = loading,
+                failed = failed,
+                loadingMore = loadingMore,
+                listKey = listKey,
+                firstCard = firstCard,
+                onOpen = onOpen,
+                onLoadMore = { loadMore() },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    // ---------- filter picker ----------
+    val kind = picker
+    if (kind != null) {
+        when (kind) {
+            FilterKind.GENRE -> {
+                val labels = listOf("All genres") + genres.map { it.name }
+                FilterSheet(
+                    title = kind.title,
+                    options = labels,
+                    selected = genre?.name ?: "All genres"
+                ) { i ->
+                    genre = if (i == 0) null else genres[i - 1]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+            FilterKind.YEAR -> {
+                val labels = listOf("All years") + DECADES.map { it.label }
+                FilterSheet(
+                    title = kind.title,
+                    options = labels,
+                    selected = decade?.label ?: "All years"
+                ) { i ->
+                    decade = if (i == 0) null else DECADES[i - 1]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+            FilterKind.RATING -> {
+                val labels = listOf("Any rating") + RATINGS.map { it.label }
+                FilterSheet(
+                    title = kind.title,
+                    options = labels,
+                    selected = rating?.label ?: "Any rating"
+                ) { i ->
+                    rating = if (i == 0) null else RATINGS[i - 1]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+            FilterKind.SORT -> {
+                FilterSheet(
+                    title = kind.title,
+                    options = sorts.map { it.label },
+                    selected = sort.label
+                ) { i ->
+                    sort = sorts[i]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+            FilterKind.LANGUAGE -> {
+                val labels = listOf("Any language") + LANGUAGES.map { it.label }
+                FilterSheet(
+                    title = kind.title,
+                    options = labels,
+                    selected = language?.label ?: "Any language"
+                ) { i ->
+                    language = if (i == 0) null else LANGUAGES[i - 1]
+                    picker = null
+                    restoreChip(kind)
+                }
+            }
+        }
+    }
+    }
+}
+
+// ---------------------------------------------------------------------------- pieces
+
+@Composable
+private fun SearchBox(
+    query: String,
+    searching: Boolean,
+    searchMode: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .height(50.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(BX.Panel)
+            .border(if (focused) 2.dp else 0.dp, BX.Ink, RoundedCornerShape(8.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DrawIcon(Ic.Search, 20.dp, if (focused) BX.Ink else BX.Muted)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = when {
+                query.isNotEmpty() -> query
+                searchMode -> "Type a title…"
+                else -> "Search ${if (searching) "titles" else "the catalogue"}…"
+            },
+            color = if (query.isEmpty()) BX.Muted else BX.Ink,
+            fontSize = 17.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, requester: FocusRequester, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .height(44.dp)
+            .focusRequester(requester)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (focused) BX.Ink else BX.PanelHi)
+            .border(2.dp, if (focused) BX.Red else Color.Transparent, RoundedCornerShape(22.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = if (focused) BX.Black else BX.Ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SimpleChip(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (focused) BX.Ink else BX.PanelHi)
+            .border(2.dp, if (focused) BX.Red else Color.Transparent, RoundedCornerShape(22.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (focused) BX.Black else BX.Ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun ResultsGrid(
+    items: List<Title>,
+    loading: Boolean,
+    failed: Boolean,
+    loadingMore: Boolean,
+    listKey: String,
+    firstCard: FocusRequester,
+    onOpen: (Title) -> Unit,
+    onLoadMore: () -> Unit,
+    modifier: Modifier
+) {
+    val state = rememberLazyGridState()
+    LaunchedEffect(listKey) { runCatching { state.scrollToItem(0) } }
+
+    LazyVerticalGrid(
+        state = state,
+        columns = GridCells.Adaptive(150.dp),
+        modifier = modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 48.dp)
+    ) {
+        itemsIndexed(items, key = { _, t -> "${t.id}_${t.isTv}" }) { index, title ->
+            if (index >= items.size - 8) {
+                LaunchedEffect(index, items.size) { onLoadMore() }
+            }
+            CatalogCard(
+                title = title,
+                modifier = if (index == 0) Modifier.focusRequester(firstCard) else Modifier
+            ) { onOpen(title) }
+        }
+        if (loading && items.isEmpty()) {
+            items(12) { SkeletonCard() }
+        }
+        if (!loading && items.isEmpty() && !failed) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    "No titles match these filters.",
+                    color = BX.Muted,
+                    fontSize = 17.sp,
+                    modifier = Modifier.padding(top = 30.dp)
+                )
+            }
+        }
+        if (failed && items.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    "Couldn't load the catalogue. Check the connection and try again.",
+                    color = BX.Muted,
+                    fontSize = 17.sp,
+                    modifier = Modifier.padding(top = 30.dp)
+                )
+            }
+        }
+        if (loadingMore) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    "Loading more…",
+                    color = BX.Muted,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogCard(title: Title, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .border(
+                    width = if (focused) 4.dp else 0.dp,
+                    color = if (focused) BX.Red else Color.Transparent,
+                    shape = RoundedCornerShape(9.dp)
+                )
+                .border(
+                    width = if (focused) 2.dp else 0.dp,
+                    color = if (focused) BX.Ink else Color.Transparent,
+                    shape = RoundedCornerShape(7.dp)
+                )
+                .clip(RoundedCornerShape(8.dp))
+                .background(BX.Panel)
+        ) {
+            val art = TmdbApi.image(title.posterPath ?: title.backdropPath, "w342")
+            if (art != null) {
+                AsyncImage(
+                    model = art,
+                    contentDescription = title.name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                SkeletonBox(Modifier.fillMaxSize())
+            }
+        }
+        Text(
+            text = title.name,
+            color = if (focused) BX.Ink else BX.Ink2,
+            fontSize = 13.sp,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        val meta = listOfNotNull(
+            title.year?.toString(),
+            title.matchPercent?.let { "$it%" }
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Text(meta, color = BX.Muted, fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SkeletonCard() {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(BX.Panel)
+        ) {
+            SkeletonBox(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun FilterSheet(
+    title: String,
+    options: List<String>,
+    selected: String,
+    onPick: (Int) -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50)
+        runCatching { first.requestFocus() }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f))) {
+        Column(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(520.dp)
+                .fillMaxHeight()
+                .background(BX.Panel)
+                .padding(horizontal = 26.dp, vertical = 24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = BX.Ink, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.weight(1f))
+                Text("BACK closes", color = BX.Muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listItemsIndexed(options) { index, label ->
+                    val isSelected = label == selected
+                    var focused by remember(label) { mutableStateOf(false) }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(
+                                when {
+                                    focused -> BX.Ink
+                                    isSelected -> BX.Ink.copy(alpha = 0.10f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .border(
+                                width = if (focused) 2.dp else 0.dp,
+                                color = if (focused) BX.Red else Color.Transparent,
+                                shape = RoundedCornerShape(7.dp)
+                            )
+                            .onFocusChanged { focused = it.isFocused }
+                            .clickable { onPick(index) }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            label,
+                            color = if (focused) BX.Black else BX.Ink,
+                            fontSize = 16.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (isSelected) {
+                            Spacer(Modifier.weight(1f))
+                            Text("✓", color = if (focused) BX.Black else BX.Red, fontSize = 16.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -138,7 +138,7 @@ private fun SearchScreen(
         Row(Modifier.weight(1f)) {
             // ---------- left: keyboard + history/suggestions ----------
             Column(Modifier.width(470.dp)) {
-                Keyboard(firstKey = firstKey, onKey = { query += it }, onDel = { query = query.dropLast(1) }, onClear = { query = "" })
+                TvKeyboard(firstKey = firstKey, onKey = { query += it }, onDel = { query = query.dropLast(1) }, onClear = { query = "" })
                 Spacer(Modifier.height(16.dp))
                 if (query.isBlank()) {
                     PanelTitle("Recent searches")
@@ -214,54 +214,6 @@ private fun SuggestionRow(text: String, fromHistory: Boolean = false, onClick: (
             Spacer(Modifier.width(8.dp))
         }
         Text(text, color = if (focused) BX.Black else BX.Ink2, fontSize = 15.sp, fontWeight = if (fromHistory) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun Keyboard(firstKey: FocusRequester, onKey: (String) -> Unit, onDel: () -> Unit, onClear: () -> Unit) {
-    val layout = listOf("ABCDEFG", "HIJKLMN", "OPQRSTU", "VWXYZ")
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        layout.forEachIndexed { rowIndex, letters ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                letters.forEach { ch ->
-                    Key(
-                        label = ch.toString(),
-                        width = 62.dp,
-                        modifier = if (rowIndex == 0 && ch == 'A') Modifier.focusRequester(firstKey) else Modifier
-                    ) { onKey(ch.toString()) }
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            "1234567890".forEach { ch -> Key(label = ch.toString(), width = 41.dp) { onKey(ch.toString()) } }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key("SPACE", width = 250.dp) { onKey(" ") }
-            Key("DEL", width = 100.dp, onPress = onDel)
-            Key("CLEAR", width = 108.dp, onPress = onClear)
-        }
-    }
-}
-
-@Composable
-private fun Key(
-    label: String,
-    width: Dp = 40.dp,
-    modifier: Modifier = Modifier,
-    onPress: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier
-            .width(width)
-            .height(40.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onPress)
-            .background(if (focused) BX.Ink else BX.PanelHi, RoundedCornerShape(6.dp))
-            .border(if (focused) 2.dp else 0.dp, if (focused) BX.Red else Color.Transparent, RoundedCornerShape(6.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = if (focused) BX.Black else BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 

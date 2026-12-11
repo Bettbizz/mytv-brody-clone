@@ -37,6 +37,7 @@ import app.bizflix.tv.ui.browse.Tile
 import app.bizflix.tv.ui.browse.TileKind
 import app.bizflix.tv.ui.browse.toTile
 import app.bizflix.tv.ui.details.DetailsActivity
+import app.bizflix.tv.ui.catalog.CatalogActivity
 import app.bizflix.tv.ui.live.LiveChannelsActivity
 import app.bizflix.tv.ui.live.LiveTvHubActivity
 import app.bizflix.tv.ui.live.SportsActivity
@@ -89,7 +90,12 @@ class MainActivity : ComponentActivity() {
             openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
             openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
             openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) },
-            openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) }
+            openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
+            openCatalog = { isTv ->
+                startActivity(
+                    Intent(this, CatalogActivity::class.java).putExtra("isTv", isTv)
+                )
+            }
         )
 
         setContent {
@@ -227,7 +233,13 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
             rows = rows,
             loading = loading || liveLoading,
             actions = actions,
-            onSection = { section = it },
+            onSection = { sec ->
+                when (sec) {
+                    Section.MOVIES -> actions.openCatalog(false)
+                    Section.SERIES -> actions.openCatalog(true)
+                    else -> section = sec
+                }
+            },
             onExit = onExit
         )
     }

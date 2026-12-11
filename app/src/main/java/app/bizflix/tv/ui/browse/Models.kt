@@ -56,7 +56,8 @@ class Actions(
     val openLiveChannels: () -> Unit = {},
     val openSportsBoard: () -> Unit = {},
     val openLiveSports: () -> Unit = {},
-    val openSettings: () -> Unit = {}
+    val openSettings: () -> Unit = {},
+    val openCatalog: (isTv: Boolean) -> Unit = {}
 )
 
 private fun typeLabel(t: Title) = if (t.isTv) "Series" else "Movie"

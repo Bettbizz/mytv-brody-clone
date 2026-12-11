@@ -66,7 +66,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -1442,6 +1441,25 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
 
+        // While the progress bar itself has focus, left/right scrub immediately. Using the
+        // native event here gives us key-repeat acceleration (10s → 30s → 60s → 120s).
+        if (overlay.value && panel.value == null && seekBarFocused.value &&
+            (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)
+        ) {
+            if (down) {
+                val repeats = event.repeatCount
+                val step = when {
+                    repeats >= 20 -> 120_000L
+                    repeats >= 10 -> 60_000L
+                    repeats >= 4 -> 30_000L
+                    else -> 10_000L
+                }
+                seekBy(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -step else step)
+                overlay.value = true
+            }
+            return true
+        }
+
         // With the overlay or a panel open, Compose owns the D-pad.
         if (overlay.value || panel.value != null) return super.dispatchKeyEvent(event)
 
@@ -2050,19 +2068,12 @@ class PlayerActivity : ComponentActivity() {
                 .focusable()
                 .onKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    val repeats = ev.nativeKeyEvent.repeatCount
-                    val step = when {
-                        repeats >= 20 -> 120_000L
-                        repeats >= 10 -> 60_000L
-                        repeats >= 4 -> 30_000L
-                        else -> 10_000L
-                    }
                     when (ev.key) {
                         Key.DirectionLeft -> {
-                            seekBy(-step); overlay.value = true; true
+                            seekBy(-10_000); overlay.value = true; true
                         }
                         Key.DirectionRight -> {
-                            seekBy(step); overlay.value = true; true
+                            seekBy(10_000); overlay.value = true; true
                         }
                         Key.DirectionCenter, Key.Enter -> {
                             player?.let { if (it.isPlaying) it.pause() else it.play() }

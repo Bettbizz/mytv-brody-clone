@@ -253,25 +253,80 @@ class TmdbApi {
         val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
         val results = (json["results"] as? List<Map<String, Any>>) ?: return emptyList()
         return results.mapNotNull { map ->
-            try {
-                val mediaType = map["media_type"] as? String
-                if (mediaType !in listOf("movie", "tv")) return@mapNotNull null
-                Title(
-                    id = (map["id"] as? Number)?.toInt() ?: return@mapNotNull null,
-                    name = (map["title"] as? String) ?: (map["name"] as? String) ?: "",
-                    posterPath = map["poster_path"] as? String,
-                    backdropPath = map["backdrop_path"] as? String,
-                    overview = map["overview"] as? String,
-                    releaseDate = map["release_date"] as? String,
-                    firstAirDate = map["first_air_date"] as? String,
-                    voteAverage = (map["vote_average"] as? Number)?.toDouble(),
-                    genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
-                    mediaType = mediaType
-                )
-            } catch (e: Exception) { null }
+            val mediaType = map["media_type"] as? String
+            if (mediaType !in listOf("movie", "tv")) null else parseTitle(map, mediaType)
         }
     }
-}
 
+    // ---------------------------------------------------------------- catalog browsing
+
+    data class Page(val items: List<Title>, val page: Int, val totalPages: Int)
+
+    /**
+     * One page of TMDB discover results with the catalog filters applied.
+     * Dates use primary_release_date for movies and first_air_date for series.
+     */
+    fun discoverPage(
+        isTv: Boolean,
+        page: Int,
+        genreId: Int? = null,
+        fromYear: Int? = null,
+        toYear: Int? = null,
+        minRating: Double? = null,
+        language: String? = null,
+        sortBy: String = "popularity.desc"
+    ): Page {
+        val type = if (isTv) "tv" else "movie"
+        val dateField = if (isTv) "first_air_date" else "primary_release_date"
+        val sb = StringBuilder("https://api.themoviedb.org/3/discover/$type?api_key=$apiKey")
+        sb.append("&language=en-US&include_adult=false&page=$page&sort_by=$sortBy")
+        genreId?.let { sb.append("&with_genres=$it") }
+        fromYear?.let { sb.append("&$dateField.gte=$it-01-01") }
+        toYear?.let { sb.append("&$dateField.lte=$it-12-31") }
+        minRating?.let { sb.append("&vote_average.gte=$it") }
+        // Plain rating sort is dominated by one-vote titles; require a meaningful sample.
+        if (sortBy == "vote_average.desc") sb.append("&vote_count.gte=200")
+        language?.let { sb.append("&with_original_language=$it") }
+        return fetchPage(sb.toString(), type)
+    }
+
+    /** One page of a type-restricted search (movies stay movies, series stay series). */
+    fun searchPage(isTv: Boolean, query: String, page: Int): Page {
+        val type = if (isTv) "tv" else "movie"
+        val url = "https://api.themoviedb.org/3/search/$type?api_key=$apiKey" +
+            "&query=${java.net.URLEncoder.encode(query, "UTF-8")}" +
+            "&language=en-US&include_adult=false&page=$page"
+        return fetchPage(url, type)
+    }
+
+    private fun fetchPage(url: String, forceType: String): Page {
+        val json = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val results = (json["results"] as? List<Map<String, Any>>).orEmpty()
+        val total = (json["total_pages"] as? Number)?.toInt() ?: 1
+        val current = (json["page"] as? Number)?.toInt() ?: 1
+        return Page(
+            results.mapNotNull { parseTitle(it, forceType) },
+            current,
+            total.coerceIn(1, 500)
+        )
+    }
+
+    private fun parseTitle(map: Map<String, Any>, forceType: String?): Title? = try {
+        Title(
+            id = (map["id"] as? Number)?.toInt() ?: return null,
+            name = (map["title"] as? String) ?: (map["name"] as? String) ?: "",
+            posterPath = map["poster_path"] as? String,
+            backdropPath = map["backdrop_path"] as? String,
+            overview = map["overview"] as? String,
+            releaseDate = map["release_date"] as? String,
+            firstAirDate = map["first_air_date"] as? String,
+            voteAverage = (map["vote_average"] as? Number)?.toDouble(),
+            genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
+            mediaType = forceType ?: (map["media_type"] as? String)
+        )
+    } catch (e: Exception) {
+        null
+    }
+}
 /** Convenience alias so UI code can import app.bizflix.tv.tmdb.Title. */
 typealias Title = TmdbApi.Title
