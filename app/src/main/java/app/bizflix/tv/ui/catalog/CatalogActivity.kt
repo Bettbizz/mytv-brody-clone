@@ -288,14 +288,26 @@ private fun CatalogScreen(
         val wantTv = genre == null || genre?.tvId != null
         val movies = if (wantMovies) runCatching { discoverFor(false, p, genre?.movieId) }.getOrNull() else null
         val shows = if (wantTv) runCatching { discoverFor(true, p, genre?.tvId) }.getOrNull() else null
-        val merged = (movies?.items.orEmpty() + shows?.items.orEmpty()).distinctBy { it.id to it.isTv }
+        val merged = (movies?.items.orEmpty() + shows?.items.orEmpty())
+        val movieItems = movies?.items.orEmpty()
+        val showItems = shows?.items.orEmpty()
+        fun alternate(a: List<Title>, b: List<Title>): List<Title> {
+            val out = ArrayList<Title>(a.size + b.size)
+            val n = maxOf(a.size, b.size)
+            for (i in 0 until n) {
+                a.getOrNull(i)?.let { out.add(it) }
+                b.getOrNull(i)?.let { out.add(it) }
+            }
+            return out
+        }
         val sorted = when (sort.label) {
+            "Trending" -> alternate(movieItems, showItems)
             "Top rated" -> merged.sortedByDescending { it.voteAverage ?: 0.0 }
             "Newest" -> merged.sortedByDescending { it.year ?: 0 }
             "Oldest" -> merged.sortedBy { it.year ?: 9999 }
             "A–Z" -> merged.sortedBy { it.name.lowercase() }
             else -> merged.sortedByDescending { it.popularity ?: 0.0 }
-        }
+        }.distinctBy { it.id to it.isTv }
         val total = listOfNotNull(movies?.totalPages, shows?.totalPages).minOrNull() ?: 1
         return TmdbApi.Page(sorted, p, total)
     }
