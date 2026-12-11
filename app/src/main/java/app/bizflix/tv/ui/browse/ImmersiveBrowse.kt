@@ -62,13 +62,16 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
 import app.bizflix.tv.ui.theme.PillButton
 import app.bizflix.tv.ui.theme.SkeletonBox
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The immersive home screen: a pinned billboard that follows tile focus, Netflix-style
@@ -377,7 +380,22 @@ private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRe
 
 @Composable
 private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null) {
-        // Netflix-style info line: match %, year, HD, genres, FILM/SERIES.
+        // Origin country for the focused title (cached TMDB detail), shown with its flag.
+        var countries by remember(hero.key) {
+            mutableStateOf<List<TmdbApi.CountryInfo>>(emptyList())
+        }
+        LaunchedEffect(hero.key) {
+            val id = hero.tmdbId
+            if (id == null || id <= 0) {
+                countries = emptyList()
+                return@LaunchedEffect
+            }
+            countries = withContext(Dispatchers.IO) {
+                runCatching { TmdbApi.shared.extra(id, hero.isTv)?.countries }
+                    .getOrNull().orEmpty().take(2)
+            }
+        }
+        // Netflix-style info line: match %, year, HD, genres, FILM/SERIES, country.
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -409,6 +427,7 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
                     fontWeight = FontWeight.Bold
                 )
             }
+            CountryTag(countries)
         }
 
         // Live channel logo (channels have no backdrop).
