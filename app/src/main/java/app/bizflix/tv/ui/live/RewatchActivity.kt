@@ -46,11 +46,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import app.bizflix.tv.sources.ReplayPrefetcher
 import app.bizflix.tv.sources.SportsGoApi
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
@@ -94,11 +96,16 @@ private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, Stri
     var loading by remember { mutableStateOf(true) }
     val leagueFirst = remember { FocusRequester() }
     val league = SportsGoApi.leagues[leagueIndex]
+    val ctx = LocalContext.current
 
     LaunchedEffect(leagueIndex) {
         loading = true
         fixtures = withContext(Dispatchers.IO) { SportsGoApi.fetchFixtures(league.slug) }
         loading = false
+    }
+    // Warm the first fixture's index while the viewer is still browsing.
+    LaunchedEffect(fixtures) {
+        fixtures.firstOrNull()?.let { ReplayPrefetcher.prefetch(ctx, it.url) }
     }
     LaunchedEffect(Unit) { delay(90); runCatching { leagueFirst.requestFocus() } }
 
@@ -147,7 +154,10 @@ private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, Stri
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(fixtures, key = { it.url }) { f ->
-                                    FixtureCard(f) { onPlay(f, league.slug) }
+                                    FixtureCard(
+                                        f,
+                                        onFocused = { ReplayPrefetcher.prefetch(ctx, f.url) }
+                                    ) { onPlay(f, league.slug) }
                                 }
                             }
                         }
@@ -177,14 +187,14 @@ private fun LeagueRow(name: String, selected: Boolean, modifier: Modifier = Modi
 }
 
 @Composable
-private fun FixtureCard(f: SportsGoApi.Fixture, onClick: () -> Unit) {
+private fun FixtureCard(f: SportsGoApi.Fixture, onFocused: () -> Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(
         Modifier.graphicsLayer { scaleX = if (focused) 1.03f else 1f; scaleY = if (focused) 1.03f else 1f }
             .clip(RoundedCornerShape(12.dp))
             .background(if (focused) Brush.verticalGradient(listOf(Color(0xFF2A2C36), BX.Panel)) else Brush.verticalGradient(listOf(BX.Panel, BX.PanelHi)))
             .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color(0xFF2A2C33), RoundedCornerShape(12.dp))
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
             .clickable(onClick = onClick)
             .padding(14.dp)
     ) {

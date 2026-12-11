@@ -960,7 +960,9 @@ class PlayerActivity : ComponentActivity() {
             name = "${f.title} · ${halves.first().label}"
             titleText.value = name
             ensureReplayQueue()
+            val startedAt = android.os.SystemClock.elapsedRealtime()
             val ok = attemptReplay(replayStream(halves.first()))
+            if (ok) Log.i(TAG, "replay ready in ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
             switching.value = false
             if (ok) {
                 phase.value = Phase.PLAYING

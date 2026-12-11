@@ -69,7 +69,8 @@ object SportsGoApi {
         .followRedirects(false)
         .build()
 
-    private val fixtureCache = mutableMapOf<String, Pair<Long, List<Fixture>>>()
+    private val fixtureCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Fixture>>>()
+    private val halvesCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Half>>>()
 
     suspend fun fetchFixtures(slug: String, page: Int = 1): List<Fixture> = withContext(Dispatchers.IO) {
         val key = "$slug:$page"
@@ -86,6 +87,11 @@ object SportsGoApi {
 
     /** Resolve the 1st/2nd half MP4 links for a fixture page. */
     suspend fun resolveHalves(fixtureUrl: String): List<Half> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        // The prefetcher and the player ask for the same fixture within seconds of each other.
+        halvesCache[fixtureUrl]?.let { (t, list) ->
+            if (list.isNotEmpty() && now - t < 600_000L) return@withContext list
+        }
         runCatching {
             val html = get(fixtureUrl) ?: return@runCatching emptyList<Half>()
             val csrf = Regex("name='csrfmiddlewaretoken' value='([^']+)'").find(html)?.groupValues?.get(1)
@@ -102,7 +108,9 @@ object SportsGoApi {
                 }
                 Half(label, mp4)
             }
-        }.onFailure { Log.w(TAG, "resolveHalves: ${it.message}") }.getOrDefault(emptyList())
+        }.onFailure { Log.w(TAG, "resolveHalves: ${it.message}") }.getOrDefault(emptyList()).also {
+            if (it.isNotEmpty()) halvesCache[fixtureUrl] = System.currentTimeMillis() to it
+        }
     }
 
     private fun resolveMp4(id: String, csrf: String): String? {
