@@ -5,6 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,9 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -778,60 +785,131 @@ private fun FilterSheet(
         delay(60)
         runCatching { first.requestFocus() }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f))) {
-        Column(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .width(520.dp)
-                .fillMaxHeight()
-                .background(BX.Panel)
-                .padding(horizontal = 26.dp, vertical = 24.dp)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.58f)),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.97f, animationSpec = tween(150))
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = BX.Ink, fontSize = 24.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.weight(1f))
-                Text("BACK closes", color = BX.Muted, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(14.dp))
-            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listItemsIndexed(options) { index, label ->
-                    val isSelected = label == selected
-                    var focused by remember(label) { mutableStateOf(false) }
-                    Row(
+            Column(
+                Modifier
+                    .width(560.dp)
+                    .heightIn(max = 620.dp)
+                    .shadow(28.dp, RoundedCornerShape(22.dp), clip = false)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1E1E22), Color(0xFF0B0B0D))))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                    .padding(vertical = 20.dp)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.width(4.dp).height(24.dp).background(BX.Red, RoundedCornerShape(2.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            "FILTER",
+                            color = BX.Red,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.6.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(title, color = BX.Ink, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
                         Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .then(if (index == selectedIndex) Modifier.focusRequester(first) else Modifier)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(
-                                when {
-                                    focused -> BX.Ink
-                                    isSelected -> BX.Ink.copy(alpha = 0.10f)
-                                    else -> Color.Transparent
-                                }
-                            )
-                            .border(
-                                width = if (focused) 2.dp else 0.dp,
-                                color = if (focused) BX.Red else Color.Transparent,
-                                shape = RoundedCornerShape(7.dp)
-                            )
-                            .onFocusChanged { focused = it.isFocused }
-                            .clickable { onPick(index) }
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            label,
-                            color = if (focused) BX.Black else BX.Ink,
-                            fontSize = 16.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            "BACK CLOSES",
+                            color = BX.Muted,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        if (isSelected) {
-                            Spacer(Modifier.weight(1f))
-                            Text("✓", color = if (focused) BX.Black else BX.Red, fontSize = 16.sp)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier
+                        .height(1.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .background(Color.White.copy(alpha = 0.07f))
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.heightIn(max = 460.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    listItemsIndexed(options) { index, label ->
+                        val isSelected = label == selected
+                        var focused by remember(label) { mutableStateOf(false) }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .then(if (index == selectedIndex) Modifier.focusRequester(first) else Modifier)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    when {
+                                        focused -> BX.Ink
+                                        isSelected -> Color.White.copy(alpha = 0.06f)
+                                        else -> Color.Transparent
+                                    }
+                                )
+                                .onFocusChanged { focused = it.isFocused }
+                                .clickable { onPick(index) }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSelected) {
+                                Box(
+                                    Modifier
+                                        .width(3.dp)
+                                        .height(18.dp)
+                                        .background(BX.Red, RoundedCornerShape(2.dp))
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            } else {
+                                Spacer(Modifier.width(15.dp))
+                            }
+                            Text(
+                                label,
+                                color = if (focused) BX.Black else if (isSelected) BX.Ink else BX.Ink2,
+                                fontSize = 16.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            if (isSelected) {
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "✓",
+                                    color = if (focused) BX.Black else BX.Red,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "D-pad to browse  ·  CENTER applies",
+                    color = BX.Muted,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.7.sp,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
             }
         }
     }
