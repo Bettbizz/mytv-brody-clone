@@ -137,6 +137,26 @@ class TmdbApi {
             10765 to "Sci-Fi & Fantasy", 10766 to "Soap", 10767 to "Talk", 10768 to "War & Politics"
         )
         fun image(path: String?, width: String): String? = path?.let { "https://image.tmdb.org/t/p/$width$it" }
+
+        /** ISO 3166-1 code → display name, used for the country tag on details. */
+        val COUNTRY_NAMES = mapOf(
+            "ZA" to "South Africa", "NG" to "Nigeria", "KE" to "Kenya", "GH" to "Ghana",
+            "EG" to "Egypt", "MA" to "Morocco", "TN" to "Tunisia", "DZ" to "Algeria",
+            "ET" to "Ethiopia", "TZ" to "Tanzania", "UG" to "Uganda", "ZW" to "Zimbabwe",
+            "NA" to "Namibia", "BW" to "Botswana", "ZM" to "Zambia", "SN" to "Senegal",
+            "CI" to "Ivory Coast", "CM" to "Cameroon", "MZ" to "Mozambique", "AO" to "Angola",
+            "US" to "United States", "GB" to "United Kingdom", "CA" to "Canada",
+            "AU" to "Australia", "FR" to "France", "DE" to "Germany", "ES" to "Spain",
+            "IT" to "Italy", "IN" to "India", "JP" to "Japan", "KR" to "South Korea",
+            "CN" to "China", "BR" to "Brazil", "MX" to "Mexico", "RU" to "Russia",
+            "SE" to "Sweden", "NO" to "Norway", "DK" to "Denmark", "NL" to "Netherlands",
+            "PL" to "Poland", "TR" to "Turkey", "AR" to "Argentina", "IE" to "Ireland",
+            "NZ" to "New Zealand", "BE" to "Belgium", "CH" to "Switzerland", "AT" to "Austria",
+            "PT" to "Portugal", "GR" to "Greece", "IL" to "Israel", "AE" to "UAE",
+            "SA" to "Saudi Arabia", "TH" to "Thailand", "ID" to "Indonesia", "PH" to "Philippines",
+            "MY" to "Malaysia", "SG" to "Singapore", "VN" to "Vietnam", "PK" to "Pakistan",
+            "BD" to "Bangladesh", "LK" to "Sri Lanka", "UA" to "Ukraine", "CZ" to "Czechia"
+        )
     }
 
     data class Genre(val id: Int, val name: String)
@@ -199,11 +219,14 @@ class TmdbApi {
         fetchList("/${if (isTv) "tv" else "movie"}/$id/recommendations?api_key=$apiKey", if (isTv) "tv" else "movie")
 
     /** Extra facts for the details page. */
+    data class CountryInfo(val code: String, val name: String)
+
     data class Extra(
         val runtimeMinutes: Int?,
         val genres: List<String>,
         val seasons: List<SeasonInfo>,
-        val tagline: String?
+        val tagline: String?,
+        val countries: List<CountryInfo> = emptyList()
     )
     data class SeasonInfo(val number: Int, val episodeCount: Int, val name: String)
     data class Episode(
@@ -222,7 +245,18 @@ class TmdbApi {
             if (n == 0) return@mapNotNull null
             SeasonInfo(n, (sm["episode_count"] as? Number)?.toInt() ?: 0, (sm["name"] as? String) ?: "Season $n")
         }
-        Extra(runtime, genres, seasons, (m["tagline"] as? String)?.takeIf { it.isNotBlank() })
+        // Origin country is authoritative for series; movies list production countries.
+        val origin = (m["origin_country"] as? List<*>).orEmpty().mapNotNull { raw ->
+            val code = (raw as? String)?.uppercase() ?: return@mapNotNull null
+            CountryInfo(code, COUNTRY_NAMES[code] ?: code)
+        }
+        val produced = (m["production_countries"] as? List<*>).orEmpty().mapNotNull { raw ->
+            val cm = raw as? Map<*, *> ?: return@mapNotNull null
+            val code = (cm["iso_3166_1"] as? String)?.uppercase() ?: return@mapNotNull null
+            CountryInfo(code, (cm["name"] as? String) ?: COUNTRY_NAMES[code] ?: code)
+        }
+        val countries = (origin + produced).distinctBy { it.code }
+        Extra(runtime, genres, seasons, (m["tagline"] as? String)?.takeIf { it.isNotBlank() }, countries)
     } catch (e: Exception) { null }
 
     @Suppress("UNCHECKED_CAST")
