@@ -133,7 +133,7 @@ class LiveTvHubActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Library.init(this)
 
-        val exo = ExoPlayer.Builder(this)
+        val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             // The preview is a small muted live tile: a short, small buffer is plenty and
             // leaves memory for the rest of the UI on a 1 GB TV.
             .setLoadControl(

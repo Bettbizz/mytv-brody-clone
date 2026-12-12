@@ -85,7 +85,9 @@ class MarathonActivity : ComponentActivity() {
             "Referer" to SportsGoApi.PLAY_REFERER
         )
         val ds = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
-        val exoPlayer = ExoPlayer.Builder(this, DefaultMediaSourceFactory(ds)).build()
+        val exoPlayer = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .build()
         exo = exoPlayer
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {

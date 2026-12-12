@@ -86,7 +86,7 @@ class Channels247Activity : ComponentActivity() {
         Library.init(this)
         LiveTvRepository.ensureInit(this)
 
-        val exo = ExoPlayer.Builder(this)
+        val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)

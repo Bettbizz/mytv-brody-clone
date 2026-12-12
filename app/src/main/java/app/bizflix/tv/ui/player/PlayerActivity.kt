@@ -89,9 +89,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -241,17 +239,6 @@ class PlayerActivity : ComponentActivity() {
     private val switchError = mutableStateOf<String?>(null)
     private var preflightPlayer: ExoPlayer? = null
 
-    /**
-     * Several cheap Android TVs (this HiSilicon one included) expose a software AAC decoder
-     * (c2.android.aac.decoder) that throws MediaCodec CodecException 0xe on HLS/TS audio while the
-     * vendor OMX decoder plays the same stream fine. Prefer vendor codecs for audio; video
-     * selection is left exactly as before.
-     */
-    private val hwFirstCodecSelector = MediaCodecSelector { mime, secure, tunneling ->
-        val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
-        if (mime.startsWith("audio/")) infos.sortedBy { if (it.name.startsWith("OMX.")) 0 else 1 } else infos
-    }
-
     private var attempt: CompletableDeferred<Boolean>? = null
     /** How many times an expired live/replay URL may be re-resolved before showing an error. */
     private var refreshBudget = 2
@@ -322,10 +309,7 @@ class PlayerActivity : ComponentActivity() {
             .setTargetBufferBytes(96 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
-        val exo = ExoPlayer.Builder(
-            this,
-            DefaultRenderersFactory(this).setMediaCodecSelector(hwFirstCodecSelector)
-        )
+        val exo = PlaybackTuning.builder(this)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
@@ -1338,10 +1322,7 @@ class PlayerActivity : ComponentActivity() {
             .setDefaultRequestProperties(headers)
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(12_000)
-        val pre = ExoPlayer.Builder(
-            this,
-            DefaultRenderersFactory(this).setMediaCodecSelector(hwFirstCodecSelector)
-        )
+        val pre = PlaybackTuning.builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
             .build()
         preflightPlayer = pre
