@@ -16,18 +16,22 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
  */
 object PlaybackTuning {
 
+    private const val TAG = "PlaybackTuning"
+
     val hwFirstCodecSelector: MediaCodecSelector = MediaCodecSelector { mime, secure, tunneling ->
         val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
-        if (mime.startsWith("audio/")) {
-            infos.sortedBy { if (it.name.startsWith("OMX.")) 0 else 1 }
-        } else {
-            infos
-        }
+        if (!mime.startsWith("audio/")) return@MediaCodecSelector infos
+        android.util.Log.i(TAG, "audio decoders for $mime: " + infos.joinToString(",") { it.name })
+        val vendor = infos.filter { it.name.startsWith("OMX.") }
+        val rest = infos.filterNot { it.name.startsWith("OMX.") }
+        (vendor + rest).ifEmpty { infos }
     }
 
     fun builder(context: Context): ExoPlayer.Builder =
         ExoPlayer.Builder(
             context,
-            DefaultRenderersFactory(context).setMediaCodecSelector(hwFirstCodecSelector),
+            DefaultRenderersFactory(context)
+                .setMediaCodecSelector(hwFirstCodecSelector)
+                .setEnableDecoderFallback(true),
         )
 }
