@@ -83,6 +83,10 @@ object Library {
         var previewMuted: Boolean
             get() = p().getBoolean("preview_muted", true)
             set(v) { p().edit().putBoolean("preview_muted", v).apply(); Library.version++ }
+        /** Optional user playlist (M3U / Xtream-style get.php URL) added in Settings. */
+        var playlistUrl: String
+            get() = p().getString("playlist_url", "") ?: ""
+            set(v) { p().edit().putString("playlist_url", v.trim()).apply(); Library.version++ }
     }
 
     // ------------------------------------------------------------------ lists

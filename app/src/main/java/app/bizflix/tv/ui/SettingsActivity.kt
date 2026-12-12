@@ -23,6 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.player.MediaCache
+import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -52,6 +57,8 @@ class SettingsActivity : ComponentActivity() {
     private var version by mutableStateOf("")
     private var checkMsg by mutableStateOf("")
     private var cacheLabel by mutableStateOf("…")
+    private var playlistUrl by mutableStateOf(Library.Settings.playlistUrl)
+    private var showUrlDialog by mutableStateOf(false)
 
     private fun refreshCacheLabel() {
         lifecycleScope.launch {
@@ -96,8 +103,51 @@ class SettingsActivity : ComponentActivity() {
                             withContext(Dispatchers.IO) { MediaCache.clear(this@SettingsActivity) }
                             refreshCacheLabel()
                         }
+                    },
+                    playlistUrl = playlistUrl,
+                    onAddPlaylist = { showUrlDialog = true },
+                    onClearPlaylist = {
+                        Library.Settings.playlistUrl = ""
+                        LiveTvRepository.refreshRemote()
+                        playlistUrl = ""
                     }
                 )
+                if (showUrlDialog) {
+                    var text by remember { mutableStateOf(playlistUrl) }
+                    Dialog(onDismissRequest = { showUrlDialog = false }) {
+                        Column(
+                            Modifier.width(760.dp).clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1A1B20)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(16.dp))
+                                .padding(26.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text("Add playlist (M3U / Xtream URL)", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                "Paste a direct .m3u/.m3u8 link. Xtream get.php?…&type=m3u_plus links work too. It appears as the \"MY PLAYLIST\" provider in Live TV.",
+                                color = BX.Muted, fontSize = 13.sp
+                            )
+                            BasicTextField(
+                                value = text,
+                                onValueChange = { text = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                                cursorBrush = SolidColor(BX.Red),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0F1014)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 14.dp, vertical = 16.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                DialogButton("Save") {
+                                    Library.Settings.playlistUrl = text
+                                    LiveTvRepository.refreshRemote()
+                                    playlistUrl = text.trim()
+                                    showUrlDialog = false
+                                }
+                                DialogButton("Cancel") { showUrlDialog = false }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -117,7 +167,10 @@ private fun SettingsScreen(
     onClearHistory: () -> Unit,
     onClearContinue: () -> Unit,
     onClearMyList: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    playlistUrl: String,
+    onAddPlaylist: () -> Unit,
+    onClearPlaylist: () -> Unit
 ) {
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
@@ -142,6 +195,17 @@ private fun SettingsScreen(
             ToggleRow("Subtitles on by default", Library.Settings.subtitlesOn, onToggleSubtitles)
             ToggleRow("Live scores ticker while watching", Library.Settings.scoresTicker, onToggleTicker)
             ToggleRow("Start Live TV preview muted", Library.Settings.previewMuted, onTogglePreviewMuted)
+
+            SectionLabel("Live TV playlist")
+            ActionRow(
+                "Add playlist URL",
+                if (playlistUrl.isBlank()) "No custom playlist added (M3U / Xtream)"
+                else "Added · ${if (playlistUrl.length > 52) playlistUrl.take(52) + "…" else playlistUrl}",
+                onAddPlaylist
+            )
+            if (playlistUrl.isNotBlank()) {
+                ActionRow("Remove custom playlist", "Stops loading the MY PLAYLIST provider", onClearPlaylist)
+            }
 
             SectionLabel("Data")
             ActionRow("Clear search history", "Removes recent searches", onClearHistory)
@@ -214,5 +278,20 @@ private fun ToggleRow(title: String, on: Boolean, onToggle: () -> Unit) {
         ) {
             Box(Modifier.padding(horizontal = 4.dp).width(20.dp).height(20.dp).clip(RoundedCornerShape(10.dp)).background(Color.White))
         }
+    }
+}
+
+@Composable
+private fun DialogButton(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.clip(RoundedCornerShape(10.dp))
+            .background(if (focused) Color.White else Color(0xFF2A2C33))
+            .border(if (focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 12.dp)
+    ) {
+        Text(label, color = if (focused) Color.Black else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.util.Log
 import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -46,6 +48,26 @@ object LiveTvRepository {
                 Log.e("LiveTvRepo", "Failed to list livetv assets", e)
             }
         }
+        ensureRemoteProvider()
+    }
+
+    /** Name of the provider backed by the user's Settings playlist URL. */
+    private val remoteProvider = "MY PLAYLIST"
+
+    private fun remoteUrl(): String? =
+        runCatching { app.bizflix.tv.data.Library.Settings.playlistUrl }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+
+    private fun ensureRemoteProvider() {
+        val hasUrl = remoteUrl() != null
+        if (hasUrl && !providerNames.contains(remoteProvider)) providerNames.add(remoteProvider)
+        if (!hasUrl) providerNames.remove(remoteProvider)
+    }
+
+    /** Call after the Settings playlist URL changes so the next load re-fetches it. */
+    fun refreshRemote() {
+        playlists.remove(remoteProvider)
+        ensureRemoteProvider()
     }
 
     /** Get all available provider names. */
@@ -61,6 +83,7 @@ object LiveTvRepository {
     }
 
     private fun loadPlaylist(provider: String): List<LiveChannel> {
+        if (provider == remoteProvider) return loadRemotePlaylist()
         val am = assetManager ?: return emptyList()
         val channels = mutableListOf<LiveChannel>()
         try {
@@ -77,6 +100,31 @@ object LiveTvRepository {
             Log.e("LiveTvRepo", "Failed to load $provider", e)
         }
         return channels
+    }
+
+    private fun loadRemotePlaylist(): List<LiveChannel> {
+        val url = remoteUrl() ?: return emptyList()
+        val channels = mutableListOf<LiveChannel>()
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 25_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 9) ExoPlayerLib/2.18")
+            }
+            conn.inputStream.use { input ->
+                val text = input.readBytes().toString(Charsets.UTF_8)
+                parseM3u(text, channels)
+            }
+            Log.i("LiveTvRepo", "Remote playlist: ${channels.size} channels")
+            channels
+        } catch (e: Exception) {
+            Log.e("LiveTvRepo", "Remote playlist failed", e)
+            emptyList()
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     private fun parseM3u(text: String, out: MutableList<LiveChannel>) {
