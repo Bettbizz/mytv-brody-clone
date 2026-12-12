@@ -41,6 +41,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -244,7 +246,7 @@ private fun Channels247Screen(
     val pluto = remember(channels) { channels.filter { it.first == "PLUTO_TV" } }
     val genreList = remember(channels, genre) { channels.filter { genreMatches(genre, it.third) }.take(120) }
 
-    Box(Modifier.fillMaxSize().background(BX.Bg)) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
         Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 16.dp)) {
             // ---------- T1: huge live window on top ----------
             Preview247(
@@ -354,7 +356,7 @@ private fun Preview247(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         useController = false
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
@@ -362,6 +364,19 @@ private fun Preview247(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        // Cinematic scrim so the 24/7 badge / title / mute control read over any frame.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.52f),
+                        0.30f to Color.Transparent,
+                        0.66f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.85f)
+                    )
+                )
+            )
+        )
         Row(Modifier.align(Alignment.TopStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                 Text("24/7", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
@@ -421,21 +436,24 @@ private fun ChannelRow(
     ) {
         lazyItems(list, key = { "${it.first}:${it.second}" }) { c ->
             var f by remember { mutableStateOf(false) }
+            val sc by androidx.compose.animation.core.animateFloatAsState(
+                if (f) 1.05f else 1f, androidx.compose.animation.core.tween(120), label = "t247"
+            )
             Column(
                 Modifier
-                    .width(200.dp)
+                    .width(210.dp)
+                    .graphicsLayer { scaleX = sc; scaleY = sc }
                     .onFocusChanged { f = it.isFocused }
                     .clickable { onPlay(c) },
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(112.dp)
-                        .border(if (f) 4.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
-                        .border(if (f) 2.dp else 0.dp, BX.Ink, RoundedCornerShape(8.dp))
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(BX.Panel),
+                        .height(118.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF20222A), Color(0xFF121319))))
+                        .border(1.dp, if (f) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     val logo = c.third.logo
@@ -443,26 +461,28 @@ private fun ChannelRow(
                         AsyncImage(
                             model = logo,
                             contentDescription = c.third.name,
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
                             contentScale = ContentScale.Fit
                         )
                     } else {
                         Text(c.third.name, color = BX.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                     }
+                    if (f) { Box(Modifier.matchParentSize().border(3.dp, BX.Red, RoundedCornerShape(12.dp))) }
                     Box(
-                        Modifier.align(Alignment.TopStart).padding(6.dp)
-                            .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.65f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) { Text("24/7", color = BX.Ink, fontSize = 9.sp, fontWeight = FontWeight.Black) }
+                        Modifier.align(Alignment.TopStart).padding(7.dp)
+                            .clip(RoundedCornerShape(5.dp)).background(BX.Red)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text("24/7", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black) }
                 }
                 Text(
                     c.third.name,
-                    color = if (f) BX.Ink else BX.Ink2,
-                    fontSize = 12.sp,
+                    color = if (f) Color.White else Color(0xFFE8E8EA),
+                    fontSize = 13.sp,
                     fontWeight = if (f) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Text((c.third.group ?: "").ifBlank { "24/7 Channel" }, color = Color(0xFF8A8F9A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (loading) {

@@ -620,7 +620,7 @@ private fun LiveCinemaScreen(
     }
     BackHandler(enabled = searchOpen) { searchOpen = false; query = "" }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101218), Color(0xFF0A0A0C))))) {
         if (searchOpen) {
             ChannelSearchOverlay(
                 query = query,
@@ -680,18 +680,37 @@ private fun LiveCinemaScreen(
                 items(hubCategories) { c ->
                     val selected = c == category && !searching && filter247 == null
                     var chipFocused by remember { mutableStateOf(false) }
+                    val cs by androidx.compose.animation.core.animateFloatAsState(
+                        if (chipFocused) 1.05f else 1f,
+                        androidx.compose.animation.core.tween(120), label = "chipScale"
+                    )
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(when { chipFocused -> Color.White; selected -> Color(0xFF3A3A3A); else -> Color(0xFF17181B) })
-                            .border(if (selected && !chipFocused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(18.dp))
+                            .graphicsLayer { scaleX = cs; scaleY = cs }
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                when {
+                                    chipFocused -> Color.White
+                                    selected -> Color.White.copy(alpha = 0.14f)
+                                    else -> Color.White.copy(alpha = 0.06f)
+                                }
+                            )
+                            .border(
+                                width = if (chipFocused) 2.dp else 1.dp,
+                                color = when {
+                                    chipFocused -> BX.Red
+                                    selected -> Color.White.copy(alpha = 0.35f)
+                                    else -> Color.White.copy(alpha = 0.08f)
+                                },
+                                shape = RoundedCornerShape(20.dp)
+                            )
                             .onFocusChanged { chipFocused = it.isFocused }
                             .clickable { onSelectCategory(c); filter247 = null; searchOpen = false; query = "" }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 18.dp, vertical = 9.dp)
                     ) {
                         Text(
                             c,
-                            color = if (chipFocused) Color.Black else if (selected) Color.White else Color(0xFFB3B3B3),
+                            color = if (chipFocused) Color.Black else if (selected) Color.White else Color(0xFFAEB3BD),
                             fontSize = 14.sp,
                             fontWeight = if (selected || chipFocused) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1044,7 +1063,7 @@ private fun PreviewPane(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         useController = false
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
@@ -1052,6 +1071,19 @@ private fun PreviewPane(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        // Cinematic scrim: keeps top/bottom text legible over bright live video.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.55f),
+                        0.28f to Color.Transparent,
+                        0.66f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.86f)
+                    )
+                )
+            )
+        )
         Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                 Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
@@ -1103,26 +1135,41 @@ private fun PreviewAction(label: String, onClick: () -> Unit) {
 @Composable
 private fun ScoreBug(m: Match) {
     val accent = leagueAccent(m.league)
+    val live = m.state == "LIVE"
     Row(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.62f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xF2101217), Color(0xF21B1E26))))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(Modifier.width(3.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+        Spacer(Modifier.width(10.dp))
         TeamBadge(m.homeLogo, m.home, accent)
         Spacer(Modifier.width(8.dp))
-        Text(m.home, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.width(12.dp))
-        Text("${m.homeScore ?: 0} – ${m.awayScore ?: 0}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
-        Spacer(Modifier.width(12.dp))
-        Text(m.away, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(m.home, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(14.dp))
+        Text("${m.homeScore ?: 0}", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+        Text(" : ", color = Color(0xFF8A8F9A), fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text("${m.awayScore ?: 0}", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.width(14.dp))
+        Text(m.away, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(8.dp))
         TeamBadge(m.awayLogo, m.away, accent)
-        if (m.state == "LIVE") {
+        if (live) {
+            Spacer(Modifier.width(14.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).background(BX.Red.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(BX.Red))
+                Spacer(Modifier.width(5.dp))
+                Text(matchClock(m), color = BX.Red, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+        } else if (m.state == "FINAL") {
             Spacer(Modifier.width(12.dp))
-            Text(matchClock(m), color = BX.Red, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            Text("FT", color = Color(0xFF9AA0AA), fontSize = 12.sp, fontWeight = FontWeight.Black)
         }
     }
 }
@@ -1140,34 +1187,41 @@ private fun ChannelTile(
     showLogo: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
-    Column(Modifier.width(156.dp)) {
+    val tileScale by androidx.compose.animation.core.animateFloatAsState(
+        if (focused) 1.05f else 1f, androidx.compose.animation.core.tween(120), label = "tileScale"
+    )
+    Column(Modifier.width(168.dp)) {
         Box(
             Modifier
-                .height(88.dp)
-                .width(156.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(96.dp)
+                .width(168.dp)
+                .graphicsLayer { scaleX = tileScale; scaleY = tileScale }
+                .clip(RoundedCornerShape(12.dp))
                 .onFocusChanged { focused = it.isFocused }
                 .clickable(onClick = onSelect)
-                .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
-                .background(Color(0xFF141518))
+                .background(Brush.verticalGradient(listOf(Color(0xFF20222A), Color(0xFF121319))))
+                .border(1.dp, if (focused) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
         ) {
             if (showLogo && !channel.logo.isNullOrBlank()) {
-                coil.compose.AsyncImage(model = channel.logo, contentDescription = channel.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                coil.compose.AsyncImage(model = channel.logo, contentDescription = channel.name, modifier = Modifier.fillMaxSize().padding(10.dp), contentScale = ContentScale.Fit)
             } else {
-                Box(Modifier.fillMaxSize().background(Color(0xFF17181B)), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(channel.name.take(4).uppercase(), color = Color(0xFFB3B3B3), fontSize = 16.sp, fontWeight = FontWeight.Black)
                 }
             }
+            if (focused) {
+                Box(Modifier.matchParentSize().border(3.dp, BX.Red, RoundedCornerShape(12.dp)))
+            }
             Box(
-                Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                Modifier.align(Alignment.TopStart).padding(7.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) { Text("${index + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clickable(onClick = onToggleFav)) {
-                Text(if (fav) "★" else "☆", color = if (fav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.6f), fontSize = 18.sp)
+            Box(Modifier.align(Alignment.TopEnd).padding(5.dp).clickable(onClick = onToggleFav)) {
+                Text(if (fav) "★" else "☆", color = if (fav) Color(0xFFFFD700) else Color.White.copy(alpha = 0.65f), fontSize = 18.sp)
             }
         }
-        Text(channel.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text(channel.group ?: "", color = Color(0xFFB3B3B3), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(channel.name, color = if (focused) Color.White else Color(0xFFE8E8EA), fontSize = 13.sp, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
+        Text((channel.group ?: "").ifBlank { "Live TV" }, color = Color(0xFF8A8F9A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
