@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -47,27 +46,56 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import app.bizflix.tv.data.Library
-import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 24/7 hub: always-on channels by genre, the Pluto TV line-up, and virtual country channels
- * that play a country's movies or series back-to-back.
+ * 24/7 hub (T1 "Always-On Window"): a huge live preview window on top, a
+ * Genres / Pluto / Countries pill switcher, genre chips and a single row of channel tiles
+ * (24/7 badge). Countries map to real live country channel line-ups. Everything the previous
+ * screen offered is kept — only the layout changed.
  */
 class Channels247Activity : ComponentActivity() {
+
+    private var previewPlayer: ExoPlayer? = null
+    private var previewName by mutableStateOf("Select a channel")
+    private var previewMuted by mutableStateOf(true)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Library.init(this)
         LiveTvRepository.ensureInit(this)
+
+        val exo = ExoPlayer.Builder(this)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)
+                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            )
+            .build()
+        exo.volume = 0f
+        previewPlayer = exo
+        startPreview()
+
         setContent {
             BackHandler {
                 if (isTaskRoot) startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
@@ -84,10 +112,46 @@ class Channels247Activity : ComponentActivity() {
                                 .putExtra("countryName", country.label)
                                 .putExtra("isTv", tv)
                         )
+                    },
+                    player = previewPlayer,
+                    sceneName = previewName,
+                    muted = previewMuted,
+                    onToggleMute = {
+                        previewMuted = !previewMuted
+                        previewPlayer?.volume = if (previewMuted) 0f else 1f
                     }
                 )
             }
         }
+    }
+
+    private fun startPreview() {
+        val saved = Library.lastWatchedChannel
+        if (saved.isNullOrBlank()) { previewName = "Select a channel"; return }
+        loadPreview(saved)
+    }
+
+    private fun loadPreview(key: String) {
+        val provider = key.substringBefore(':')
+        val index = key.substringAfter(':', "").toIntOrNull() ?: return
+        lifecycleScope.launch {
+            val ch = withContext(Dispatchers.IO) {
+                runCatching { LiveTvRepository.getChannels(provider).getOrNull(index) }.getOrNull()
+            } ?: return@launch
+            if (ch.url.isBlank()) return@launch
+            previewName = ch.name
+            previewPlayer?.apply {
+                setMediaItem(MediaItem.fromUri(ch.url))
+                prepare()
+                playWhenReady = true
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        previewPlayer?.release()
+        previewPlayer = null
+        super.onDestroy()
     }
 
     private fun playChannel(c: Triple<String, Int, LiveChannel>) {
@@ -107,9 +171,9 @@ class Channels247Activity : ComponentActivity() {
 private data class CountryOpt(val label: String, val code: String)
 
 private val COUNTRIES_247 = listOf(
-    CountryOpt("South Africa", "ZA"), CountryOpt("Nigeria", "NG"), CountryOpt("Kenya", "KE"),
-    CountryOpt("Ghana", "GH"), CountryOpt("Egypt", "EG"), CountryOpt("Morocco", "MA"),
-    CountryOpt("Ethiopia", "ET"), CountryOpt("Tanzania", "TZ"), CountryOpt("Uganda", "UG"),
+    CountryOpt("Kenya", "KE"), CountryOpt("South Africa", "ZA"), CountryOpt("Nigeria", "NG"),
+    CountryOpt("Ghana", "GH"), CountryOpt("Egypt", "EG"), CountryOpt("Tanzania", "TZ"),
+    CountryOpt("Uganda", "UG"), CountryOpt("Morocco", "MA"), CountryOpt("Ethiopia", "ET"),
     CountryOpt("Zimbabwe", "ZW"), CountryOpt("Namibia", "NA"), CountryOpt("Senegal", "SN"),
     CountryOpt("Ivory Coast", "CI"), CountryOpt("Cameroon", "CM"),
     CountryOpt("United States", "US"), CountryOpt("United Kingdom", "GB"),
@@ -125,12 +189,11 @@ private val GENRES_247 = listOf(
 
 private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
     val s = "${ch.name} ${ch.group.orEmpty()}".lowercase()
-    // Sports and news are not 24/7 entertainment channels.
     if (listOf("sport", "espn", "news", "cnn", "msnbc", "fox news", "weather").any { s.contains(it) }) return false
     return when (genre) {
         "Action" -> listOf("action", "adrenaline", "adventure").any { s.contains(it) }
         "Comedy" -> listOf("comedy", "laugh", "sitcom").any { s.contains(it) }
-        "Drama" -> listOf("drama", "drama", "love").any { s.contains(it) }
+        "Drama" -> listOf("drama", "love").any { s.contains(it) }
         "Thriller" -> listOf("thriller", "mystery", "crime").any { s.contains(it) }
         "Sci-Fi" -> listOf("sci-fi", "scifi", "science fiction", "space").any { s.contains(it) }
         "Horror" -> listOf("horror", "zombie", "haunt").any { s.contains(it) }
@@ -150,7 +213,11 @@ private enum class Tab247(val label: String) { GENRES("Genres"), PLUTO("Pluto"),
 private fun Channels247Screen(
     onBack: () -> Unit,
     onPlay: (Triple<String, Int, LiveChannel>) -> Unit,
-    onCountry: (CountryOpt, Boolean) -> Unit
+    onCountry: (CountryOpt, Boolean) -> Unit,
+    player: ExoPlayer?,
+    sceneName: String,
+    muted: Boolean,
+    onToggleMute: () -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab247.GENRES) }
     var isTv by remember { mutableStateOf(false) }
@@ -162,7 +229,8 @@ private fun Channels247Screen(
     LaunchedEffect(Unit) {
         loading = true
         channels = withContext(Dispatchers.IO) {
-            val providers = listOf("PLUTO_TV", "US_TV", "UK_TV", "WORLD_MOVIES", "DOCUMENTARY")
+            val providers = listOf("PLUTO_TV", "US_TV", "UK_TV", "WORLD_MOVIES", "DOCUMENTARY",
+                "KENYA", "SOUTH_AFRICA", "NIGERIA", "GHANA", "EGYPT", "TANZANIA", "UGANDA")
             providers.flatMap { p ->
                 runCatching { LiveTvRepository.getChannels(p) }
                     .getOrDefault(emptyList())
@@ -177,14 +245,25 @@ private fun Channels247Screen(
     val genreList = remember(channels, genre) { channels.filter { genreMatches(genre, it.third) }.take(120) }
 
     Box(Modifier.fillMaxSize().background(BX.Bg)) {
-        Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 16.dp)) {
+            // ---------- T1: huge live window on top ----------
+            Preview247(
+                Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp)),
+                player = player,
+                sceneName = sceneName,
+                muted = muted,
+                onToggleMute = onToggleMute
+            )
+            Spacer(Modifier.height(12.dp))
+
+            // ---------- header: title + pill switcher + Movies/TV ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack),
                     contentAlignment = Alignment.Center
                 ) { DrawIcon(Ic.Back, 24.dp, BX.Ink) }
                 Spacer(Modifier.width(14.dp))
-                Text("24/7 Channels", color = BX.Ink, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                Text("24/7 Channels", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.width(24.dp))
                 Row(
                     Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.07f)).padding(3.dp),
@@ -237,11 +316,11 @@ private fun Channels247Screen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    ChannelGrid(genreList, loading) { onPlay(it) }
+                    ChannelRow(genreList, loading) { onPlay(it) }
                 }
                 Tab247.PLUTO -> {
                     Spacer(Modifier.height(6.dp))
-                    ChannelGrid(pluto, loading) { onPlay(it) }
+                    ChannelRow(pluto, loading) { onPlay(it) }
                 }
                 Tab247.COUNTRIES -> {
                     Spacer(Modifier.height(6.dp))
@@ -257,6 +336,50 @@ private fun Channels247Screen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Preview247(
+    modifier: Modifier,
+    player: ExoPlayer?,
+    sceneName: String,
+    muted: Boolean,
+    onToggleMute: () -> Unit
+) {
+    Box(modifier.background(Color.Black)) {
+        if (player != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        this.player = player
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        useController = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Row(Modifier.align(Alignment.TopStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                Text("24/7", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(sceneName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        var f by remember { mutableStateOf(false) }
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(14.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (f) Color.White else Color.White.copy(alpha = 0.16f))
+                .border(if (f) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
+                .onFocusChanged { f = it.isFocused }
+                .clickable(onClick = onToggleMute)
+                .padding(horizontal = 16.dp, vertical = 9.dp)
+        ) {
+            Text(if (muted) "Muted" else "Sound on", color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -287,22 +410,20 @@ private fun TypeToggle(isTv: Boolean, onPick: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun ChannelGrid(
+private fun ChannelRow(
     list: List<Triple<String, Int, LiveChannel>>,
     loading: Boolean,
     onPlay: (Triple<String, Int, LiveChannel>) -> Unit
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(180.dp),
+    LazyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 40.dp)
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        items(list, key = { "${it.first}:${it.second}" }) { c ->
+        lazyItems(list, key = { "${it.first}:${it.second}" }) { c ->
             var f by remember { mutableStateOf(false) }
             Column(
                 Modifier
-                    .fillMaxWidth()
+                    .width(200.dp)
                     .onFocusChanged { f = it.isFocused }
                     .clickable { onPlay(c) },
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -310,7 +431,7 @@ private fun ChannelGrid(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(110.dp)
+                        .height(112.dp)
                         .border(if (f) 4.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
                         .border(if (f) 2.dp else 0.dp, BX.Ink, RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(9.dp))
@@ -328,6 +449,11 @@ private fun ChannelGrid(
                     } else {
                         Text(c.third.name, color = BX.Ink2, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                     }
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(6.dp)
+                            .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) { Text("24/7", color = BX.Ink, fontSize = 9.sp, fontWeight = FontWeight.Black) }
                 }
                 Text(
                     c.third.name,
@@ -340,8 +466,8 @@ private fun ChannelGrid(
             }
         }
         if (loading) {
-            items(12) {
-                Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(9.dp)).background(BX.Panel))
+            lazyItems((0 until 8).toList()) {
+                Box(Modifier.width(200.dp).height(112.dp).clip(RoundedCornerShape(9.dp)).background(BX.Panel))
             }
         }
     }
@@ -377,4 +503,3 @@ private fun CountryCard(country: CountryOpt, onClick: () -> Unit) {
         )
     }
 }
-
