@@ -250,7 +250,7 @@ private fun Channels247Screen(
         Column(Modifier.fillMaxSize()) {
             // ---------- T1: full-bleed live window (edge-to-edge, fades into the page) ----------
             Preview247(
-                Modifier.fillMaxWidth().height(460.dp),
+                Modifier.fillMaxWidth().height(460.dp).clip(RoundedCornerShape(0.dp)),
                 player = player,
                 sceneName = sceneName,
                 muted = muted,

@@ -642,7 +642,7 @@ private fun LiveCinemaScreen(
         } else {
             // ---------- S1 Match Day Window: full-bleed hero backdrop ----------
             PreviewPane(
-                Modifier.fillMaxWidth().height(500.dp).align(Alignment.TopCenter),
+                Modifier.fillMaxWidth().height(460.dp).align(Alignment.TopCenter).clip(RoundedCornerShape(0.dp)),
                 player = player,
                 currentName = currentName,
                 buffering = buffering,
@@ -654,7 +654,7 @@ private fun LiveCinemaScreen(
             )
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(start = 64.dp, top = 470.dp, bottom = 40.dp)
+                    .padding(start = 64.dp, top = 460.dp, bottom = 40.dp)
             ) {
 
             // ---------- channel search + category chips ----------
@@ -1099,12 +1099,11 @@ private fun PreviewPane(
                 )
             )
         )
-        Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Box(
+            Modifier.align(Alignment.TopStart).padding(16.dp)
+                .background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         }
         scoreBug?.let { bug ->
             Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) { bug() }
@@ -1114,7 +1113,7 @@ private fun PreviewPane(
 
         // Big title — premium channel font
         Text(
-            currentName,
+            currentName.ifBlank { "Select a channel" },
             color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.Black,
