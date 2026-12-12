@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,51 +22,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.data.Library
-import app.bizflix.tv.tmdb.Title
-import app.bizflix.tv.tmdb.TmdbApi
-import app.bizflix.tv.ui.putTitle
+import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * A virtual 24/7 country channel: plays that country's popular movies or series back-to-back.
- * Each title is opened in PlayerActivity with channel247=true; on completion the result comes
- * back here and the next title starts, so the channel keeps running like a linear TV station.
+ * Opens a country's *live* 24/7 channel line-up (from the baked free playlists in assets/livetv)
+ * and starts the country's last-watched channel straight away in the player, which already
+ * supports zapping between channels without leaving playback.
  */
 class CountryChannelActivity : ComponentActivity() {
 
-    private val tmdb = TmdbApi()
-    private val titles = mutableListOf<Title>()
-    private var index = 0
-    private var page = 1
-    private var code = "ZA"
-    private var countryName = "South Africa"
-    private var isTv = false
     private var status by mutableStateOf("Tuning in…")
-    private var loading = true
-
-    private val playerResult = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            index += 1
-            playCurrent()
-        } else {
-            finish()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Library.init(this)
-        code = intent.getStringExtra("country") ?: "ZA"
-        countryName = intent.getStringExtra("countryName") ?: code
-        isTv = intent.getBooleanExtra("isTv", false)
+        LiveTvRepository.ensureInit(this)
+
+        val code = intent.getStringExtra("country") ?: "ZA"
+        val label = intent.getStringExtra("countryName") ?: code
+        val provider = providerFor(code)
 
         setContent {
             BackHandler { finish() }
@@ -79,74 +59,62 @@ class CountryChannelActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text("24/7", color = BX.Red, fontSize = 16.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                        Text(countryName, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
-                        Text(
-                            if (loading) status else status,
-                            color = Color(0xFFB3B3B3),
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            if (isTv) "Series, back-to-back" else "Movies, back-to-back",
-                            color = BX.Muted,
-                            fontSize = 13.sp
-                        )
+                        Text(label, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                        Text(status, color = Color(0xFFB3B3B3), fontSize = 15.sp)
                     }
                 }
             }
         }
-        loadMore()
-    }
 
-    private fun loadMore() {
-        lifecycleScope.launch {
-            loading = true
-            val next = withContext(Dispatchers.IO) {
-                runCatching {
-                    tmdb.discoverPage(
-                        isTv = isTv,
-                        page = page,
-                        country = code,
-                        sortBy = "popularity.desc"
-                    )
-                }.getOrNull()
-            }
-            loading = false
-            if (next == null || next.items.isEmpty()) {
-                if (titles.isEmpty()) {
-                    status = "Nothing available for $countryName yet."
-                    return@launch
-                }
-                index = 0
-                page = 1
-            } else {
-                titles += next.items.filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
-            }
-            if (titles.isEmpty()) {
-                status = "Nothing available for $countryName yet."
-                return@launch
-            }
-            playCurrent()
-        }
-    }
-
-    private fun playCurrent() {
-        if (index >= titles.size) {
-            page += 1
-            index = 0
-            loadMore()
+        if (provider == null) {
+            status = "No live channels for $label yet."
             return
         }
-        val title = titles[index]
-        status = "Now playing: ${title.name}"
-        playerResult.launch(
+
+        lifecycleScope.launch {
+            val channels = withContext(Dispatchers.IO) {
+                runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
+            }
+            if (channels.isEmpty()) {
+                status = "No live channels for $label yet."
+                return@launch
+            }
+            val prefs = getSharedPreferences("country_last", MODE_PRIVATE)
+            var index = prefs.getInt("last_$code", 0)
+            if (index !in channels.indices) index = 0
+            // Prefer a channel with a real URL near the remembered position.
+            if (channels[index].url.isBlank()) {
+                val alt = channels.indexOfFirst { it.url.isNotBlank() }
+                if (alt >= 0) index = alt
+            }
+            val channel = channels[index]
+            prefs.edit().putInt("last_$code", index).apply()
+            launchPlayer(provider, index, channel.name)
+        }
+    }
+
+    private fun launchPlayer(provider: String, index: Int, name: String) {
+        Library.lastWatchedChannel = "$provider:$index"
+        Library.lastWatchedChannelName = name
+        startActivity(
             Intent(this, PlayerActivity::class.java).apply {
-                putTitle(this, title)
-                putExtra("is_series", isTv)
-                putExtra("season", 1)
-                putExtra("episode", 1)
-                putExtra("channel247", true)
-                putExtra("name", "$countryName 24/7")
+                putExtra("tmdb_id", -1)
+                putExtra("name", name)
+                putExtra("is_series", false)
+                putExtra("queryOverride", "$provider:$index")
             }
         )
+        finish()
+    }
+
+    private fun providerFor(code: String): String? = when (code.uppercase()) {
+        "KE" -> "KENYA"
+        "ZA" -> "SOUTH_AFRICA"
+        "NG" -> "NIGERIA"
+        "GH" -> "GHANA"
+        "EG" -> "EGYPT"
+        "TZ" -> "TANZANIA"
+        "UG" -> "UGANDA"
+        else -> null
     }
 }
