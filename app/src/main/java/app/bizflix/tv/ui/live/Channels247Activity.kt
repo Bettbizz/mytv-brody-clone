@@ -79,6 +79,7 @@ class Channels247Activity : ComponentActivity() {
     private var previewPlayer: ExoPlayer? = null
     private var previewName by mutableStateOf("Select a channel")
     private var previewMuted by mutableStateOf(true)
+    private var previewKey: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,7 +107,8 @@ class Channels247Activity : ComponentActivity() {
             MaterialTheme {
                 Channels247Screen(
                     onBack = { finish() },
-                    onPlay = { playChannel(it) },
+                    onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
+                    onFullScreen = { openFullScreen() },
                     onCountry = { country, tv ->
                         startActivity(
                             Intent(this, CountryChannelActivity::class.java)
@@ -130,10 +132,21 @@ class Channels247Activity : ComponentActivity() {
     private fun startPreview() {
         val saved = Library.lastWatchedChannel
         if (saved.isNullOrBlank()) { previewName = "Select a channel"; return }
-        loadPreview(saved)
+        previewKey = saved
+        loadPreview(saved, null)
     }
 
-    private fun loadPreview(key: String) {
+    /** Tapping a channel tunes the preview (does not leave the screen). */
+    private fun tunePreview(provider: String, index: Int, name: String) {
+        val key = "$provider:$index"
+        previewKey = key
+        previewName = name
+        Library.lastWatchedChannel = key
+        Library.lastWatchedChannelName = name
+        loadPreview(key, name)
+    }
+
+    private fun loadPreview(key: String, name: String?) {
         val provider = key.substringBefore(':')
         val index = key.substringAfter(':', "").toIntOrNull() ?: return
         lifecycleScope.launch {
@@ -141,7 +154,7 @@ class Channels247Activity : ComponentActivity() {
                 runCatching { LiveTvRepository.getChannels(provider).getOrNull(index) }.getOrNull()
             } ?: return@launch
             if (ch.url.isBlank()) return@launch
-            previewName = ch.name
+            previewName = name ?: ch.name
             previewPlayer?.apply {
                 setMediaItem(MediaItem.fromUri(ch.url))
                 prepare()
@@ -150,23 +163,23 @@ class Channels247Activity : ComponentActivity() {
         }
     }
 
+    /** Fullscreen button on the preview: open the tuned channel in the full player. */
+    private fun openFullScreen() {
+        val key = previewKey.ifBlank { Library.lastWatchedChannel ?: return }
+        startActivity(
+            Intent(this, PlayerActivity::class.java).apply {
+                putExtra("tmdb_id", -1)
+                putExtra("name", previewName)
+                putExtra("is_series", false)
+                putExtra("queryOverride", key)
+            }
+        )
+    }
+
     override fun onDestroy() {
         previewPlayer?.release()
         previewPlayer = null
         super.onDestroy()
-    }
-
-    private fun playChannel(c: Triple<String, Int, LiveChannel>) {
-        Library.lastWatchedChannel = "${c.first}:${c.second}"
-        Library.lastWatchedChannelName = c.third.name
-        startActivity(
-            Intent(this, PlayerActivity::class.java).apply {
-                putExtra("tmdb_id", -1)
-                putExtra("name", c.third.name)
-                putExtra("is_series", false)
-                putExtra("queryOverride", "${c.first}:${c.second}")
-            }
-        )
     }
 }
 
@@ -214,7 +227,8 @@ private enum class Tab247(val label: String) { GENRES("Genres"), PLUTO("Pluto"),
 @Composable
 private fun Channels247Screen(
     onBack: () -> Unit,
-    onPlay: (Triple<String, Int, LiveChannel>) -> Unit,
+    onPreview: (Triple<String, Int, LiveChannel>) -> Unit,
+    onFullScreen: () -> Unit,
     onCountry: (CountryOpt, Boolean) -> Unit,
     player: ExoPlayer?,
     sceneName: String,
@@ -254,7 +268,8 @@ private fun Channels247Screen(
                 player = player,
                 sceneName = sceneName,
                 muted = muted,
-                onToggleMute = onToggleMute
+                onToggleMute = onToggleMute,
+                onFullScreen = onFullScreen
             )
             Column(Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp)) {
 
@@ -318,11 +333,11 @@ private fun Channels247Screen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    ChannelRow(genreList, loading) { onPlay(it) }
+                    ChannelRow(genreList, loading) { onPreview(it) }
                 }
                 Tab247.PLUTO -> {
                     Spacer(Modifier.height(6.dp))
-                    ChannelRow(pluto, loading) { onPlay(it) }
+                    ChannelRow(pluto, loading) { onPreview(it) }
                 }
                 Tab247.COUNTRIES -> {
                     Spacer(Modifier.height(6.dp))
@@ -350,7 +365,8 @@ private fun Preview247(
     player: ExoPlayer?,
     sceneName: String,
     muted: Boolean,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    onFullScreen: () -> Unit
 ) {
     Box(modifier.background(Color.Black)) {
         if (player != null) {
@@ -401,18 +417,29 @@ private fun Preview247(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
         )
-        var f by remember { mutableStateOf(false) }
-        Box(
-            Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(if (f) Color.White else Color.White.copy(alpha = 0.16f))
-                .border(if (f) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
-                .onFocusChanged { f = it.isFocused }
-                .clickable(onClick = onToggleMute)
-                .padding(horizontal = 16.dp, vertical = 9.dp)
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(if (muted) "Muted" else "Sound on", color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            PreviewAct(if (muted) "Muted" else "Sound on", onToggleMute)
+            PreviewAct("Fullscreen", onFullScreen)
         }
+    }
+}
+
+@Composable
+private fun PreviewAct(label: String, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (f) Color.White else Color.White.copy(alpha = 0.16f))
+            .border(if (f) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
+            .onFocusChanged { f = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+    ) {
+        Text(label, color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
