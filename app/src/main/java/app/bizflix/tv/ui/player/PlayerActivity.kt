@@ -445,7 +445,7 @@ class PlayerActivity : ComponentActivity() {
                         isDirect = true,
                         mimeType = directMime
                     )
-                    attemptPlay(stream, ATTEMPT_TIMEOUT_MS)
+                    attemptPlay(stream, if (isLiveSession) LIVE_ATTEMPT_TIMEOUT_MS else ATTEMPT_TIMEOUT_MS)
                 } else {
                     resolveAndPlay()
                 }
@@ -756,6 +756,17 @@ class PlayerActivity : ComponentActivity() {
         val item = MediaItem.Builder()
             .setUri(stream.url)
             .apply { mime?.let { setMimeType(it) } }
+            .apply {
+                // Live: aim 6 s behind the edge instead of the 3-target-duration default, so the
+                // first frame arrives sooner on slow TV Wi-Fi without falling off the window.
+                if (isLiveSession) {
+                    setLiveConfiguration(
+                        MediaItem.LiveConfiguration.Builder()
+                            .setTargetOffsetMs(6_000)
+                            .build()
+                    )
+                }
+            }
             .build()
         Log.i(TAG, "attempt ${stream.sourceName}: ${stream.url} mime=$mime")
 
@@ -2474,6 +2485,8 @@ class PlayerActivity : ComponentActivity() {
         /** Source that most recently played in this app session (any title). */
         private var lastSessionSource: String? = null
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
+    /** Live HLS needs far longer: at ~10 Mbps the 12 s live buffer alone takes ~12 s to fill. */
+    private const val LIVE_ATTEMPT_TIMEOUT_MS = 30_000L
         /** Replay MP4s are big; give them longer before deciding, then a grace period. */
         private const val REPLAY_ATTEMPT_TIMEOUT_MS = 20_000L
         private const val REPLAY_GRACE_MS = 15_000L
