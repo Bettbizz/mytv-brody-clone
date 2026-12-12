@@ -30,7 +30,13 @@ object SourceRegistry {
         EmbedSource("VsEmbed", "https://vsembed.ru/embed/movie/{id}", "https://vsembed.ru/embed/tv/{id}/{s}/{e}"),
         EmbedSource("VidUp", "https://vidup.to/movie/{id}", "https://vidup.to/tv/{id}/{s}/{e}"),
         EmbedSource("Watched", "https://watched.cx/movie/{id}", "https://watched.cx/tv/{id}/{s}/{e}"),
-        EmbedSource("Dexter", "https://dexter.pw/movie/{id}", "https://dexter.pw/tv/{id}/{s}/{e}")
+        EmbedSource("Dexter", "https://dexter.pw/movie/{id}", "https://dexter.pw/tv/{id}/{s}/{e}"),
+        // Extra coverage for African/international titles.
+        EmbedSource("Cuei", "https://ci-player.com/movie/{id}", "https://ci-player.com/tv/{id}/{s}/{e}"),
+        EmbedSource("Fembed", "https://fembed.to/movie/{id}", "https://fembed.to/tv/{id}/{s}/{e}"),
+        EmbedSource("Oload", "https://oload.to/movie/{id}", "https://oload.to/tv/{id}/{s}/{e}"),
+        EmbedSource("Streamtape", "https://streamtape.com/movie/{id}", "https://streamtape.com/tv/{id}/{s}/{e}"),
+        EmbedSource("TheStream", "https://thestream.re/movie/{id}", "https://thestream.re/tv/{id}/{s}/{e}")
     )
 
     val movieSources: List<Source> = directSources + embedSources
