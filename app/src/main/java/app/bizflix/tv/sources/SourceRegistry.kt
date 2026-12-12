@@ -31,34 +31,21 @@ object SourceRegistry {
         EmbedSource("VidUp", "https://vidup.to/movie/{id}", "https://vidup.to/tv/{id}/{s}/{e}"),
         EmbedSource("Watched", "https://watched.cx/movie/{id}", "https://watched.cx/tv/{id}/{s}/{e}"),
         EmbedSource("Dexter", "https://dexter.pw/movie/{id}", "https://dexter.pw/tv/{id}/{s}/{e}"),
-        // Extra coverage for African/international titles.
-        EmbedSource("Cuei", "https://ci-player.com/movie/{id}", "https://ci-player.com/tv/{id}/{s}/{e}"),
-        EmbedSource("Oload", "https://oload.to/movie/{id}", "https://oload.to/tv/{id}/{s}/{e}"),
-        EmbedSource("Streamtape", "https://streamtape.com/movie/{id}", "https://streamtape.com/tv/{id}/{s}/{e}"),
-
-        // ---- Large TMDB-based embed catalog (dead DNS hosts removed; SourceHealth ranks the rest) ----
+        // ---- TMDB embed catalog, pruned to hosts that returned a live player page (probed) ----
         EmbedSource("VidSrcTo", "https://vidsrc.to/embed/movie/{id}", "https://vidsrc.to/embed/tv/{id}/{s}/{e}"),
         EmbedSource("VidSrcMe", "https://vidsrc.me/embed/movie?tmdb={id}", "https://vidsrc.me/embed/tv?tmdb={id}&season={s}&episode={e}"),
-        EmbedSource("VidSrcCc", "https://vidsrc.cc/v2/embed/movie/{id}", "https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}"),
         EmbedSource("VidSrcPm", "https://vidsrc.pm/embed/movie/{id}", "https://vidsrc.pm/embed/tv/{id}/{s}/{e}"),
         EmbedSource("VidSrcDev", "https://vidsrc.dev/embed/movie/{id}", "https://vidsrc.dev/embed/tv/{id}/{s}/{e}"),
         EmbedSource("VidSrcRip", "https://vidsrc.rip/embed/movie/{id}", "https://vidsrc.rip/embed/tv/{id}/{s}/{e}"),
-        EmbedSource("VidSrcWtf", "https://vidsrc.wtf/api/1/movie/?id={id}", "https://vidsrc.wtf/api/1/tv/?id={id}&s={s}&e={e}"),
         EmbedSource("TwoEmbedCc", "https://www.2embed.cc/embed/{id}", "https://www.2embed.cc/embedtv/{id}&s={s}&e={e}"),
-        EmbedSource("TwoEmbedTo", "https://www.2embed.to/embed/tmdb/movie?id={id}", "https://www.2embed.to/embed/tmdb/tv?id={id}&s={s}&e={e}"),
         EmbedSource("EmbedSu", "https://embed.su/embed/movie/{id}", "https://embed.su/embed/tv/{id}/{s}/{e}"),
         EmbedSource("MultiEmbed", "https://multiembed.mov/?video_id={id}&tmdb=1", "https://multiembed.mov/?video_id={id}&tmdb=1&s={s}&e={e}"),
         EmbedSource("VidLink", "https://vidlink.pro/movie/{id}", "https://vidlink.pro/tv/{id}/{s}/{e}"),
-        EmbedSource("Smashy", "https://player.smashy.stream/movie/{id}", "https://player.smashy.stream/tv/{id}?s={s}&e={e}"),
         EmbedSource("AutoEmbed", "https://autoembed.co/movie/tmdb/{id}", "https://autoembed.co/tv/tmdb/{id}-{s}-{e}"),
         EmbedSource("Movies111", "https://111movies.com/movie/{id}", "https://111movies.com/tv/{id}/{s}/{e}"),
         EmbedSource("VidBinge", "https://vidbinge.com/movie/{id}", "https://vidbinge.com/tv/{id}/{s}/{e}"),
-        EmbedSource("Videasy", "https://videasy.net/v2/movie/{id}", "https://videasy.net/v2/tv/{id}/{s}/{e}"),
         EmbedSource("Flicky", "https://flicky.host/embed/movie/{id}", "https://flicky.host/embed/tv/{id}/{s}/{e}"),
         EmbedSource("Vidora", "https://vidora.su/movie/{id}", "https://vidora.su/tv/{id}/{s}/{e}"),
-        EmbedSource("VidFastIn", "https://vidfast.in/movie/{id}", "https://vidfast.in/tv/{id}/{s}/{e}"),
-        EmbedSource("VidPlus", "https://vidplus.to/movie/{id}", "https://vidplus.to/tv/{id}/{s}/{e}"),
-        EmbedSource("VidZee", "https://vidzee.wtf/movie/{id}", "https://vidzee.wtf/tv/{id}/{s}/{e}"),
         EmbedSource("Xprime", "https://xprime.tv/watch/movie/{id}", "https://xprime.tv/watch/tv/{id}/{s}/{e}")
     )
 
