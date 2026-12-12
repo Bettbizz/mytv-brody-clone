@@ -13,11 +13,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Tabs
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.compositionLocal
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
@@ -34,6 +36,7 @@ import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.lazy
+import kotlinx.coroutines.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
