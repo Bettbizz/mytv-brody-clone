@@ -579,6 +579,9 @@ private fun LiveCinemaScreen(
     // Filter/sort off the main thread. The full list is several thousand channels, and doing
     // this inside composition dropped whole seconds of frames on the TV while typing.
     var visibleChannels by remember { mutableStateOf(allChannels) }
+    val bugMatch = remember(matches) {
+        matches?.firstOrNull { it.state == "LIVE" } ?: matches?.firstOrNull { it.state == "SCHEDULED" }
+    }
     LaunchedEffect(allChannels, category, query, filter247) {
         val q = query.trim()
         val cat = category
@@ -639,27 +642,18 @@ private fun LiveCinemaScreen(
         } else Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 64.dp, bottom = 40.dp)
         ) {
-            // ---------- preview (50%) + sports (25%) + news (25%) ----------
-            Row(
-                Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp).height(400.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PreviewPane(
-                    Modifier.weight(3f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
-                    player = player,
-                    currentName = currentName,
-                    buffering = buffering,
-                    status = status,
-                    muted = muted,
-                    onToggleMute = onToggleMute,
-                    onFullScreen = onFullScreen
-                )
-                SportsSidePanel(
-                    modifier = Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(14.dp)),
-                    matches = matches,
-                    onOpenMatch = onOpenMatch
-                )
-            }
+            // ---------- S1 Match Day Window: huge live window (full width) + score bug ----------
+            PreviewPane(
+                Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp).height(420.dp).clip(RoundedCornerShape(14.dp)),
+                player = player,
+                currentName = currentName,
+                buffering = buffering,
+                status = status,
+                muted = muted,
+                onToggleMute = onToggleMute,
+                onFullScreen = onFullScreen,
+                scoreBug = if (bugMatch != null) ({ ScoreBug(bugMatch) }) else null
+            )
 
             // ---------- channel search + category chips ----------
             LazyRow(
@@ -747,6 +741,20 @@ private fun LiveCinemaScreen(
                         onSelect = { onSelectChannel(provider, index, ch.name) },
                         onToggleFav = { onToggleFav(provider, index, ch.name, ch.logo, ch.group) })
                 }
+            }
+
+            // ---------- S1 Match Day Window: fixtures strip at the bottom (live → upcoming → FT) ----------
+            SectionTitle("Fixtures")
+            Box(
+                Modifier.fillMaxWidth().height(300.dp)
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+            ) {
+                SportsSidePanel(
+                    modifier = Modifier.fillMaxSize(),
+                    matches = matches,
+                    onOpenMatch = onOpenMatch
+                )
             }
         }
 
@@ -1024,7 +1032,8 @@ private fun PreviewPane(
     status: String,
     muted: Boolean,
     onToggleMute: () -> Unit,
-    onFullScreen: () -> Unit
+    onFullScreen: () -> Unit,
+    scoreBug: (@Composable () -> Unit)? = null
 ) {
     Box(
         modifier
@@ -1049,6 +1058,9 @@ private fun PreviewPane(
             }
             Spacer(Modifier.width(10.dp))
             Text(currentName.ifBlank { "Select a channel" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+        scoreBug?.let { bug ->
+            Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) { bug() }
         }
         if (buffering) Box(Modifier.align(Alignment.Center)) { DrawIcon(Ic.Live, 40.dp, BX.Red) }
         else if (status.isNotBlank()) Text(status, color = Color(0xFFFF6B73), fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
@@ -1085,6 +1097,33 @@ private fun PreviewAction(label: String, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(label, color = if (focused) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ScoreBug(m: Match) {
+    val accent = leagueAccent(m.league)
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TeamBadge(m.homeLogo, m.home, accent)
+        Spacer(Modifier.width(8.dp))
+        Text(m.home, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(12.dp))
+        Text("${m.homeScore ?: 0} – ${m.awayScore ?: 0}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.width(12.dp))
+        Text(m.away, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(8.dp))
+        TeamBadge(m.awayLogo, m.away, accent)
+        if (m.state == "LIVE") {
+            Spacer(Modifier.width(12.dp))
+            Text(matchClock(m), color = BX.Red, fontSize = 13.sp, fontWeight = FontWeight.Black)
+        }
     }
 }
 
