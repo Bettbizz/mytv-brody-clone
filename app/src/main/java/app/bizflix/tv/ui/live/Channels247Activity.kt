@@ -381,9 +381,12 @@ private fun Preview247(
             Box(Modifier.background(BX.Red, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                 Text("24/7", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(sceneName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Text(
+            sceneName, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
+        )
         var f by remember { mutableStateOf(false) }
         Box(
             Modifier.align(Alignment.BottomEnd).padding(14.dp)
