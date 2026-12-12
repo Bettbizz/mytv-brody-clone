@@ -247,16 +247,16 @@ private fun Channels247Screen(
     val genreList = remember(channels, genre) { channels.filter { genreMatches(genre, it.third) }.take(120) }
 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
-        Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 16.dp)) {
-            // ---------- T1: huge live window on top ----------
+        Column(Modifier.fillMaxSize()) {
+            // ---------- T1: full-bleed live window (edge-to-edge, fades into the page) ----------
             Preview247(
-                Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp)),
+                Modifier.fillMaxWidth().height(460.dp),
                 player = player,
                 sceneName = sceneName,
                 muted = muted,
                 onToggleMute = onToggleMute
             )
-            Spacer(Modifier.height(12.dp))
+            Column(Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp)) {
 
             // ---------- header: title + pill switcher + Movies/TV ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -327,6 +327,7 @@ private fun Channels247Screen(
                 Tab247.COUNTRIES -> {
                     Spacer(Modifier.height(6.dp))
                     LazyVerticalGrid(
+                        modifier = Modifier.weight(1f),
                         columns = GridCells.Adaptive(200.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -337,6 +338,7 @@ private fun Channels247Screen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -364,15 +366,27 @@ private fun Preview247(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        // Cinematic scrim so the 24/7 badge / title / mute control read over any frame.
+        // Bleed scrim: fades to the exact page colour so the hero melts into the backdrop.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.Black.copy(alpha = 0.52f),
-                        0.30f to Color.Transparent,
-                        0.66f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.85f)
+                        0.0f to Color.Black.copy(alpha = 0.5f),
+                        0.26f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        0.82f to Color(0xFF0A0A0C).copy(alpha = 0.66f),
+                        1.0f to Color(0xFF0A0A0C)
+                    )
+                )
+            )
+        )
+        // Left scrim so the bottom-left title stays crisp over bright frames.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.55f),
+                        0.34f to Color.Transparent
                     )
                 )
             )

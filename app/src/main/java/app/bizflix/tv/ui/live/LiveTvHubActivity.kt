@@ -639,12 +639,10 @@ private fun LiveCinemaScreen(
                 onClose = { searchOpen = false; query = "" },
                 firstKey = searchFocus
             )
-        } else Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 64.dp, bottom = 40.dp)
-        ) {
-            // ---------- S1 Match Day Window: huge live window (full width) + score bug ----------
+        } else {
+            // ---------- S1 Match Day Window: full-bleed hero backdrop ----------
             PreviewPane(
-                Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp).height(420.dp).clip(RoundedCornerShape(14.dp)),
+                Modifier.fillMaxWidth().height(500.dp).align(Alignment.TopCenter),
                 player = player,
                 currentName = currentName,
                 buffering = buffering,
@@ -654,6 +652,10 @@ private fun LiveCinemaScreen(
                 onFullScreen = onFullScreen,
                 scoreBug = if (bugMatch != null) ({ ScoreBug(bugMatch) }) else null
             )
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(start = 64.dp, top = 470.dp, bottom = 40.dp)
+            ) {
 
             // ---------- channel search + category chips ----------
             LazyRow(
@@ -775,6 +777,7 @@ private fun LiveCinemaScreen(
                     onOpenMatch = onOpenMatch
                 )
             }
+        }
         }
 
         if (show247) {
@@ -1071,15 +1074,27 @@ private fun PreviewPane(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        // Cinematic scrim: keeps top/bottom text legible over bright live video.
+        // Bleed scrim: fades to the exact page colour so the hero melts into the backdrop.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.5f),
+                        0.26f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        0.82f to Color(0xFF0A0A0C).copy(alpha = 0.66f),
+                        1.0f to Color(0xFF0A0A0C)
+                    )
+                )
+            )
+        )
+        // Left scrim so the bottom-left channel title stays crisp over bright frames.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    colorStops = arrayOf(
                         0.0f to Color.Black.copy(alpha = 0.55f),
-                        0.28f to Color.Transparent,
-                        0.66f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.86f)
+                        0.34f to Color.Transparent
                     )
                 )
             )
