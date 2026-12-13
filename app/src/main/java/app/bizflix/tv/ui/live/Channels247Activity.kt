@@ -81,6 +81,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private var previewName by mutableStateOf("Select a channel")
     private var previewMuted by mutableStateOf(true)
     private var previewKey: String = ""
+    /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
+    private var previewUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,6 +153,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 prepare()
                 playWhenReady = true
             }
+            previewUrl = playable
         }
     }
 
@@ -164,6 +167,12 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 putExtra("name", previewName)
                 putExtra("is_series", false)
                 putExtra("queryOverride", key)
+                // Hand over the URL the preview is already playing: the player starts from the
+                // same stream instead of re-resolving, so going fullscreen feels like a scale-up.
+                previewUrl?.let {
+                    putExtra("directUrl", it)
+                    putExtra("mime", "application/x-mpegURL")
+                }
             }
         )
     }
@@ -457,11 +466,11 @@ private fun Preview247(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.Black.copy(alpha = 0.55f),
-                        0.32f to Color.Transparent,
-                        0.55f to Color.Transparent,
-                        0.82f to Color(0xFF0A0A0C),
-                        1.0f to Color(0xFF0A0A0C)
+                        0.0f to Color.Black.copy(alpha = 0.42f),
+                        0.30f to Color.Transparent,
+                        0.70f to Color.Transparent,
+                        0.93f to Color(0xFF0A0A0C).copy(alpha = 0.35f),
+                        1.0f to Color(0xFF0A0A0C).copy(alpha = 0.78f)
                     )
                 )
             )

@@ -1,19 +1,27 @@
 #EXTM3U
-#EXTINF:-1 tvg-name="Sky Sports Main Event" group-title="SKY SPORTS",Sky Sports Main Event
+#EXTINF:-1 tvg-name="Sky Sports Main Event" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Main Event
 cdnlv://Sky%20Sports%20Main%20Event%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports Premier League" group-title="SKY SPORTS",Sky Sports Premier League
+#EXTINF:-1 tvg-name="Sky Sports Premier League" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Premier League
 cdnlv://Sky%20Sports%20Premier%20League%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports Football" group-title="SKY SPORTS",Sky Sports Football
+#EXTINF:-1 tvg-name="Sky Sports Football" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Football
 cdnlv://Sky%20Sports%20Football%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports Cricket" group-title="SKY SPORTS",Sky Sports Cricket
+#EXTINF:-1 tvg-name="Sky Sports Cricket" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Cricket
 cdnlv://Sky%20Sports%20Cricket%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports F1" group-title="SKY SPORTS",Sky Sports F1
+#EXTINF:-1 tvg-name="Sky Sports F1" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports F1
 cdnlv://Sky%20Sports%20F1%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports Golf" group-title="SKY SPORTS",Sky Sports Golf
+#EXTINF:-1 tvg-name="Sky Sports Golf" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Golf
 cdnlv://Sky%20Sports%20Golf%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports Arena" group-title="SKY SPORTS",Sky Sports Arena
+#EXTINF:-1 tvg-name="Sky Sports Arena" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports Arena
 cdnlv://Sky%20Sports%20Arena%20FHD%20UK
-#EXTINF:-1 tvg-name="Sky Sports News" group-title="SKY SPORTS",Sky Sports News
+#EXTINF:-1 tvg-name="Sky Sports News" tvg-logo="https://logo.clearbit.com/skysports.com" group-title="SKY SPORTS",Sky Sports News
 cdnlv://Sky%20Sports%20News%20FHD%20UK
-#EXTINF:-1 tvg-name="TNT Sports 1" group-title="TNT SPORTS",TNT Sports 1
+#EXTINF:-1 tvg-name="TNT Sports 1" tvg-logo="https://logo.clearbit.com/tntsports.co.uk" group-title="TNT SPORTS",TNT Sports 1
 cdnlv://TNT%20Sports%201%20FHD%20UK
+#EXTINF:-1 tvg-name="TNT Sports 2" tvg-logo="https://logo.clearbit.com/tntsports.co.uk" group-title="TNT SPORTS",TNT Sports 2
+cdnlv://TNT%20Sports%202%20FHD%20UK
+#EXTINF:-1 tvg-name="TNT Sports 3" tvg-logo="https://logo.clearbit.com/tntsports.co.uk" group-title="TNT SPORTS",TNT Sports 3
+cdnlv://TNT%20Sports%203%20FHD%20UK
+#EXTINF:-1 tvg-name="TNT Sports 4" tvg-logo="https://logo.clearbit.com/tntsports.co.uk" group-title="TNT SPORTS",TNT Sports 4
+cdnlv://TNT%20Sports%204%20FHD%20UK
+#EXTINF:-1 tvg-name="TNT Sports 5" tvg-logo="https://logo.clearbit.com/tntsports.co.uk" group-title="TNT SPORTS",TNT Sports 5
+cdnlv://TNT%20Sports%205%20FHD%20UK
