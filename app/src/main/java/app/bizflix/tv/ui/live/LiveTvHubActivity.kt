@@ -387,21 +387,34 @@ class LiveTvHubActivity : ComponentActivity() {
                 statusLine.value = "No stream for this channel"
                 return@launch
             }
-            currentStream.value = stream
+            // cdnlv:// channels are minted by the app itself; expand before tuning the preview.
+            val playable = if (app.bizflix.tv.sources.CdnLiveTv.isCdnLive(stream.url)) {
+                val resolved = withContext(Dispatchers.IO) {
+                    app.bizflix.tv.sources.CdnLiveTv.resolve(stream.url)
+                }
+                if (resolved == null) {
+                    statusLine.value = "Channel unavailable"
+                    return@launch
+                }
+                stream.copy(url = resolved)
+            } else {
+                stream
+            }
+            currentStream.value = playable
             statusLine.value = ""
             val headers = buildMap {
-                stream.userAgent?.let { put("User-Agent", it) }
-                stream.referer?.let { put("Referer", it) }
-                stream.origin?.let { put("Origin", it) }
-                stream.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+                playable.userAgent?.let { put("User-Agent", it) }
+                playable.referer?.let { put("Referer", it) }
+                playable.origin?.let { put("Origin", it) }
+                playable.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
             }
-            val lower = stream.url.lowercase()
-            val mime = stream.mimeType ?: when {
+            val lower = playable.url.lowercase()
+            val mime = playable.mimeType ?: when {
                 lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
                 lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
                 else -> null
             }
-            val item = MediaItem.Builder().setUri(stream.url).apply { mime?.let { setMimeType(it) } }.build()
+            val item = MediaItem.Builder().setUri(playable.url).apply { mime?.let { setMimeType(it) } }.build()
             p.stop(); p.clearMediaItems(); p.setMediaItem(item); p.prepare(); p.playWhenReady = true
             p.volume = if (muted.value) 0f else 1f
         }

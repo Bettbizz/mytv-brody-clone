@@ -749,22 +749,37 @@ class PlayerActivity : ComponentActivity() {
         attempt = waiter
         lastError = ""
 
+        // A cdnlv:// entry is a channel the app mints itself; expand it to a real playlist first.
+        val playable = if (app.bizflix.tv.sources.CdnLiveTv.isCdnLive(stream.url)) {
+            val resolved = withContext(Dispatchers.IO) {
+                app.bizflix.tv.sources.CdnLiveTv.resolve(stream.url)
+            }
+            if (resolved == null) {
+                log("${stream.sourceName}: channel unavailable")
+                attempt = null
+                return false
+            }
+            stream.copy(url = resolved, mimeType = stream.mimeType ?: MimeTypes.APPLICATION_M3U8)
+        } else {
+            stream
+        }
+
         val headers = buildMap {
-            put("User-Agent", stream.userAgent ?: SnifferWebView.USER_AGENT)
-            stream.referer?.let { put("Referer", it) }
-            stream.origin?.let { put("Origin", it) }
-            stream.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+            put("User-Agent", playable.userAgent ?: SnifferWebView.USER_AGENT)
+            playable.referer?.let { put("Referer", it) }
+            playable.origin?.let { put("Origin", it) }
+            playable.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
         }
         httpFactory.setDefaultRequestProperties(headers)
 
-        val lower = stream.url.lowercase()
-        val mime = stream.mimeType ?: when {
+        val lower = playable.url.lowercase()
+        val mime = playable.mimeType ?: when {
             lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
             lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
             else -> null
         }
         val item = MediaItem.Builder()
-            .setUri(stream.url)
+            .setUri(playable.url)
             .apply { mime?.let { setMimeType(it) } }
             .apply {
                 // Live: aim 6 s behind the edge instead of the 3-target-duration default, so the
@@ -778,13 +793,13 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             .build()
-        Log.i(TAG, "attempt ${stream.sourceName}: ${stream.url} mime=$mime")
+        Log.i(TAG, "attempt ${playable.sourceName}: ${playable.url} mime=$mime")
 
         p.stop()
         p.clearMediaItems()
         // Movies/series and replays go through the persistent disk cache; live is uncached.
         val useCache = !isLiveSession || isReplaySession
-        currentCacheKey = if (useCache) stream.url else null
+        currentCacheKey = if (useCache) playable.url else null
         val factory = if (useCache) cachedFactory() else httpFactory
         p.setMediaSource(DefaultMediaSourceFactory(factory).createMediaSource(item))
         p.prepare()
@@ -797,8 +812,8 @@ class PlayerActivity : ComponentActivity() {
             attempt = null
         }
         if (ok) {
-            sourceLabel.value = stream.sourceName
-            if (!isLiveSession) SourceHealth.success(stream.sourceName.substringBefore(':'))
+            sourceLabel.value = playable.sourceName
+            if (!isLiveSession) SourceHealth.success(playable.sourceName.substringBefore(':'))
             guardCache()
             return true
         }

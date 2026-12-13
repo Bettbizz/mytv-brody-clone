@@ -155,8 +155,13 @@ class Channels247Activity : ComponentActivity() {
             } ?: return@launch
             if (ch.url.isBlank()) return@launch
             previewName = name ?: ch.name
+            val playable = if (app.bizflix.tv.sources.CdnLiveTv.isCdnLive(ch.url)) {
+                withContext(Dispatchers.IO) { app.bizflix.tv.sources.CdnLiveTv.resolve(ch.url) } ?: return@launch
+            } else {
+                ch.url
+            }
             previewPlayer?.apply {
-                setMediaItem(MediaItem.fromUri(ch.url))
+                setMediaItem(MediaItem.fromUri(playable))
                 prepare()
                 playWhenReady = true
             }

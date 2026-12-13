@@ -137,7 +137,7 @@ object LiveTvRepository {
         for (line in lines) {
             if (line.startsWith("#EXTINF:")) {
                 currentExtinf = line.substringAfter("#EXTINF:")
-            } else if (!line.startsWith("#") && line.contains("http")) {
+            } else if (!line.startsWith("#") && (line.contains("http") || line.startsWith(app.bizflix.tv.sources.CdnLiveTv.SCHEME))) {
                 val (url, headers) = parseUrlWithHeaders(line)
                 val extinf = currentExtinf ?: ""
                 val name = extinf.substringAfterLast(",").trim()
