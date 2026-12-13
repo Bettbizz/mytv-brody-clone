@@ -84,6 +84,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Required by the bundled FFmpeg audio decoder (media3 extension).
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions {
         jvmTarget = "17"
@@ -125,6 +127,7 @@ dependencies {
     // Software audio decoders (FFmpeg) so E-AC3/AC3 feeds still play on TVs whose firmware
     // ships no E-AC3 codec. Same media3 version, prebuilt for armeabi-v7a.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
 
     // Network & Image loading
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
