@@ -77,7 +77,6 @@
             android:configChanges="orientation|screenSize|keyboard" />
 
         <activity
-        <activity
             android:name=".ui.live.SportsActivity"
             android:exported="false"
             android:screenOrientation="landscape"
