@@ -160,6 +160,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /** Fullscreen button on the preview: open the tuned channel in the full player. */
     private fun openFullScreen() {
         val key = previewKey.ifBlank { Library.lastWatchedChannel ?: return }
+        // Stop the preview before handing off: otherwise the same channel plays twice (preview
+        // audio/video underneath, player on top) and both decoders fight for bandwidth.
+        previewPlayer?.pause()
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
                 putExtra("tmdb_id", -1)
@@ -183,6 +186,12 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         previewKey = key
         previewName = name ?: "Select a channel"
         loadPreview(key, name)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Coming back from fullscreen: the preview was paused for the handoff, so resume it.
+        if (previewKey.isNotBlank()) previewPlayer?.playWhenReady = true
     }
 
     override fun onDestroy() {
