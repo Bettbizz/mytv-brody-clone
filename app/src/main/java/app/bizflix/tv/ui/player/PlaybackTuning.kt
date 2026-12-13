@@ -3,13 +3,16 @@ package app.bizflix.tv.ui.player
 import android.content.Context
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioCapabilities
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
  * Shared player construction preferences.
+ *
+ * Several cheap Android TVs (the HiSilicon set in the lounge included) advertise a *software*
+ * AAC decoder, `c2.android.aac.decoder`, which throws `MediaCodec CodecException 0xe` on the
+ * first audio frame of an HLS/TS live stream while the vendor OMX decoder plays the very same
+ * stream perfectly. Ranking vendor `OMX.*` codecs first for audio-only keeps video selection
+ * exactly as it was and stops live channels dying on the resolving screen.
  */
 object PlaybackTuning {
 
@@ -24,28 +27,10 @@ object PlaybackTuning {
         (vendor + rest).ifEmpty { infos }
     }
 
-    /**
-     * This set advertises AC3/EAC3 passthrough, so ExoPlayer bitstreams those feeds (every Sky
-     * channel that is E-AC3, plus TNT) to an output with no receiver attached: the picture plays,
-     * the sound is silent. Declaring generic capabilities forces a real decode to PCM, which the
-     * built-in speakers can play, and PCM also downmixes 5.1 properly.
-     */
-    private class PcmOnlyRenderers(context: Context) : DefaultRenderersFactory(context) {
-        override fun buildAudioSink(
-            context: Context,
-            enableFloatOutput: Boolean,
-            enableAudioTrackPlaybackParams: Boolean,
-        ): AudioSink = DefaultAudioSink.Builder(context)
-            .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .build()
-    }
-
     fun builder(context: Context): ExoPlayer.Builder =
         ExoPlayer.Builder(
             context,
-            PcmOnlyRenderers(context)
+            DefaultRenderersFactory(context)
                 .setMediaCodecSelector(hwFirstCodecSelector)
                 .setEnableDecoderFallback(true),
         )
