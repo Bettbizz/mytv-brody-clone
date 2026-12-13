@@ -75,7 +75,7 @@ import kotlinx.coroutines.withContext
  *  LiveTV  - every live source we actually curate (Sky/TNT, world sports, world TV, local
  *            country line-ups), grouped as Sports / International Live / Local Live.
  */
-class Channels247Activity : ComponentActivity() {
+class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
     private var previewPlayer: ExoPlayer? = null
     private var previewName by mutableStateOf("Select a channel")

@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
  * Series) so the same filters apply wherever you are. The sidebar's Movies/Series entries both
  * open this screen, preselected to that type.
  */
-class CatalogActivity : ComponentActivity() {
+class CatalogActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
 

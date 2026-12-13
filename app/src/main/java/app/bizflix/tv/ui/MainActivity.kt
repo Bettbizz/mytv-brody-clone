@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Bizflix home screen: left rail + immersive billboard + section rows. */
-class MainActivity : ComponentActivity() {
+class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
 

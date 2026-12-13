@@ -147,7 +147,7 @@ private val LIVE_NAME_PARENS = Regex("\\(.*?\\)")
 private val LIVE_NAME_QUALITY = Regex("\\b(1080p|720p|fhd|uhd|hd|sd|4k)\\b")
 private val LIVE_NAME_NON_ALNUM = Regex("[^a-z0-9]")
 
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val TAG = "BizflixPlayer"
 

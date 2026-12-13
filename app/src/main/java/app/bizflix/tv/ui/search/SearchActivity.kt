@@ -59,7 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Search: small keyboard + suggestions/history on the left, results grid on the right. */
-class SearchActivity : ComponentActivity() {
+class SearchActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
 
