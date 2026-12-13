@@ -386,6 +386,16 @@ class PlayerActivity : ComponentActivity() {
             if (a != null) {
                 a.complete(false)
             } else if (phase.value == Phase.PLAYING) {
+                // A live HLS stream can drift past the end of its sliding window on slow Wi-Fi.
+                // Re-prepare at the live edge rather than ending a match someone is watching.
+                if (isLiveSession && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    player?.let { p ->
+                        p.seekToDefaultPosition()
+                        p.prepare()
+                        p.playWhenReady = true
+                    }
+                    return
+                }
                 // Sporty-style recovery: live and replay URLs expire. Re-sign/re-resolve once
                 // or twice before giving up, so a mid-match 403 doesn't end the stream.
                 if (tryRefreshStream()) return
