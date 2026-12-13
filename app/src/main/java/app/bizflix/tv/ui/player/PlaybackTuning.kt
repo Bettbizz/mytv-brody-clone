@@ -1,8 +1,11 @@
 package app.bizflix.tv.ui.player
 
 import android.content.Context
+import androidx.media3.common.AudioCapabilities
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
@@ -27,10 +30,30 @@ object PlaybackTuning {
         (vendor + rest).ifEmpty { infos }
     }
 
+    /**
+     * This set advertises AC3/EAC3 *passthrough*, so ExoPlayer bitstreams 5.1 audio (TNT Sports)
+     * to the TV's audio output instead of decoding it. With no receiver attached that path is
+     * silent. Declaring generic stereo capabilities forces a real decode to PCM, which the built-in
+     * speakers can play - and PCM also downmixes 5.1 correctly.
+     */
+    private class PcmOnlyRenderers(context: Context) : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean,
+            enableOffload: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setEnableOffload(false)
+            .build()
+    }
+
     fun builder(context: Context): ExoPlayer.Builder =
         ExoPlayer.Builder(
             context,
-            DefaultRenderersFactory(context)
+            PcmOnlyRenderers(context)
                 .setMediaCodecSelector(hwFirstCodecSelector)
                 .setEnableDecoderFallback(true),
         )
