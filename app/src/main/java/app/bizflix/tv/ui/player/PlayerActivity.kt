@@ -440,7 +440,10 @@ private data class SwitchFolder(val provider: String, val page: Int, val start: 
             // Episode switch: keep the current video playing and show only a small spinner.
             switching.value = true
         } else {
-            phase.value = Phase.RESOLVING
+            // A live channel handed over from the LiveTV preview already has a prepared URL:
+            // skip the resolving arc so going fullscreen feels like the video comes forward
+            // instead of the player restarting.
+            phase.value = if (isLiveSession && !directUrl.isNullOrBlank()) Phase.PLAYING else Phase.RESOLVING
             overlay.value = false
             panel.value = null
         }
