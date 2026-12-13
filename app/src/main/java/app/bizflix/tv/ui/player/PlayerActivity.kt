@@ -154,10 +154,20 @@ class PlayerActivity : app.bizflix.tv.ui.common.TvActivity() {
     private enum class Phase { RESOLVING, PLAYING, ERROR }
     private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH, REPLAY_MATCH, REPLAY_HALF }
 
-/** A group of ten channels in the in-player switcher, so nobody has to scroll 600 rows. */
-private data class SwitchFolder(val provider: String, val page: Int, val start: Int, val count: Int) {
-    val key: String get() = "$provider|$page"
-    val title: String get() = provider.replace('_', ' ')
+/** A group of channels in the in-player switcher, so nobody has to scroll 600 rows. */
+private data class SwitchFolder(
+    val provider: String,
+    val group: String,
+    val page: Int,
+    val start: Int,
+    val count: Int,
+) {
+    val key: String get() = "$provider|$group|$page"
+    val title: String
+        get() = buildString {
+            append(provider.replace('_', ' '))
+            if (group.isNotBlank()) append("  ·  ").append(group)
+        }
     val range: String get() = "${start + 1}–${start + count}"
 }
     private enum class LiveTab { CHANNELS, LIVE_SPORTS, FAVOURITES }
@@ -2379,11 +2389,13 @@ private data class SwitchFolder(val provider: String, val page: Int, val start: 
                                 } else {
                                     val openFolder = switchFolder.value
                                     if (openFolder == null) {
-                                        val folders = channels.groupBy { it.first }.flatMap { (provider, list) ->
-                                            list.chunked(10).mapIndexed { page, chunk ->
-                                                SwitchFolder(provider, page, chunk.first().second, chunk.size)
+                                        val folders = channels
+                                            .groupBy { it.first to (it.third.group ?: "") }
+                                            .flatMap { (key, list) ->
+                                                list.chunked(10).mapIndexed { page, chunk ->
+                                                    SwitchFolder(key.first, key.second, page, chunk.first().second, chunk.size)
+                                                }
                                             }
-                                        }
                                         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             items(folders, key = { it.key }) { folder ->
                                                 LiveRow(
@@ -2396,9 +2408,14 @@ private data class SwitchFolder(val provider: String, val page: Int, val start: 
                                             }
                                         }
                                     } else {
-                                        val provider = openFolder.substringBefore('|')
-                                        val page = openFolder.substringAfter('|').toIntOrNull() ?: 0
-                                        val list = channels.filter { it.first == provider }.drop(page * 10).take(10)
+                                        val parts = openFolder.split('|')
+                                        val provider = parts.getOrElse(0) { "" }
+                                        val group = parts.getOrElse(1) { "" }
+                                        val page = parts.getOrNull(2)?.toIntOrNull() ?: 0
+                                        val list = channels
+                                            .filter { it.first == provider && (it.third.group ?: "") == group }
+                                            .drop(page * 10)
+                                            .take(10)
                                         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             item(key = "back") {
                                                 LiveRow(
