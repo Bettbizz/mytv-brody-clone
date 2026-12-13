@@ -39,7 +39,6 @@ import app.bizflix.tv.ui.browse.toTile
 import app.bizflix.tv.ui.details.DetailsActivity
 import app.bizflix.tv.ui.catalog.CatalogActivity
 import app.bizflix.tv.ui.live.LiveChannelsActivity
-import app.bizflix.tv.ui.live.LiveTvHubActivity
 import app.bizflix.tv.ui.live.Channels247Activity
 import app.bizflix.tv.ui.live.SportsActivity
 import app.bizflix.tv.ui.player.PlayerActivity
@@ -73,7 +72,7 @@ class MainActivity : ComponentActivity() {
         val launchScreen = Library.lastScreen
         if (savedInstanceState == null && launchScreen != "home") {
             Handler(Looper.getMainLooper()).postDelayed({
-                startActivity(Intent(this, LiveTvHubActivity::class.java))
+                startActivity(Intent(this, Channels247Activity::class.java))
             }, 450)
         }
 
@@ -87,7 +86,7 @@ class MainActivity : ComponentActivity() {
             play = { title, season, episode -> playTitle(title, season, episode) },
             playLive = { provider, index, name -> playLive(provider, index, name) },
             search = { startActivity(Intent(this, SearchActivity::class.java)) },
-            openLiveHub = { startActivity(Intent(this, LiveTvHubActivity::class.java)) },
+            openLiveHub = { startActivity(Intent(this, Channels247Activity::class.java)) },
             openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
             openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
             openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) },

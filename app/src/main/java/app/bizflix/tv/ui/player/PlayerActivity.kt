@@ -153,6 +153,13 @@ class PlayerActivity : ComponentActivity() {
 
     private enum class Phase { RESOLVING, PLAYING, ERROR }
     private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH, REPLAY_MATCH, REPLAY_HALF }
+
+/** A group of ten channels in the in-player switcher, so nobody has to scroll 600 rows. */
+private data class SwitchFolder(val provider: String, val page: Int, val start: Int, val count: Int) {
+    val key: String get() = "$provider|$page"
+    val title: String get() = provider.replace('_', ' ')
+    val range: String get() = "${start + 1}–${start + count}"
+}
     private enum class LiveTab { CHANNELS, LIVE_SPORTS, FAVOURITES }
 
     private class TrackOpt(val label: String, val group: TrackGroup, val index: Int, val selected: Boolean)
@@ -191,6 +198,8 @@ class PlayerActivity : ComponentActivity() {
     private val subsOn = mutableStateOf(false)
 
     // ---- live switcher (channels / live sports / favourites)
+    /** null = show the folder list; otherwise "<provider>|<page>" of the open folder. */
+    private val switchFolder = mutableStateOf<String?>(null)
     private val liveChannels = mutableStateOf<List<Triple<String, Int, app.bizflix.tv.sources.LiveTvRepository.LiveChannel>>>(emptyList())
     private val liveMatches = mutableStateOf<List<SportsApi.Match>>(emptyList())
     private val liveTab = mutableStateOf(LiveTab.CHANNELS)
@@ -1509,14 +1518,14 @@ class PlayerActivity : ComponentActivity() {
         val handled = when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                 if (down) {
-                    if (isLiveSession) { loadLiveSwitcherData(); panel.value = Panel.LIVE_SWITCH }
+                    if (isLiveSession) { loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH }
                     else { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
                 }
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (down) {
-                    if (isLiveSession) { loadLiveSwitcherData(); panel.value = Panel.LIVE_SWITCH }
+                    if (isLiveSession) { loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH }
                     else { seekBy(-10_000); overlay.value = true }
                 }
                 true
@@ -2365,16 +2374,47 @@ class PlayerActivity : ComponentActivity() {
                                 if (channels.isEmpty()) {
                                     Text("Loading channels…", color = BX.Muted, fontSize = 14.sp)
                                 } else {
-                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        items(channels) { (p, i, ch) ->
-                                            val selected = queryOverride == "$p:$i"
-                                            LiveRow(
-                                                number = "${i + 1}",
-                                                name = ch.name,
-                                                sub = ch.group ?: "",
-                                                selected = selected,
-                                                onClick = { zapTo(p, i, ch.name) }
-                                            )
+                                    val openFolder = switchFolder.value
+                                    if (openFolder == null) {
+                                        val folders = channels.groupBy { it.first }.flatMap { (provider, list) ->
+                                            list.chunked(10).mapIndexed { page, chunk ->
+                                                SwitchFolder(provider, page, chunk.first().second, chunk.size)
+                                            }
+                                        }
+                                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            items(folders, key = { it.key }) { folder ->
+                                                LiveRow(
+                                                    number = "${folder.count}",
+                                                    name = "${folder.title}  ${folder.range}",
+                                                    sub = "Folder",
+                                                    selected = false,
+                                                    onClick = { switchFolder.value = folder.key }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val provider = openFolder.substringBefore('|')
+                                        val page = openFolder.substringAfter('|').toIntOrNull() ?: 0
+                                        val list = channels.filter { it.first == provider }.drop(page * 10).take(10)
+                                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            item(key = "back") {
+                                                LiveRow(
+                                                    number = "‹",
+                                                    name = "All folders",
+                                                    sub = provider.replace('_', ' '),
+                                                    selected = false,
+                                                    onClick = { switchFolder.value = null }
+                                                )
+                                            }
+                                            items(list) { (p, i, ch) ->
+                                                LiveRow(
+                                                    number = "${i + 1}",
+                                                    name = ch.name,
+                                                    sub = ch.group ?: "",
+                                                    selected = queryOverride == "$p:$i",
+                                                    onClick = { zapTo(p, i, ch.name) }
+                                                )
+                                            }
                                         }
                                     }
                                 }

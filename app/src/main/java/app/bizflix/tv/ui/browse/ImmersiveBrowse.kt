@@ -318,8 +318,7 @@ private fun Sidebar(
         NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
         NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
         NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
-        NavItem(Ic.Sports, "Sports", selected = false, compact = compact, onClick = onLiveHub)
-        NavItem(Ic.Episodes, "24/7", selected = false, compact = compact, onClick = onChannels247)
+        NavItem(Ic.Episodes, "LiveTV", selected = false, compact = compact, onClick = onChannels247)
         NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
 
         Spacer(Modifier.weight(1f))
