@@ -251,7 +251,7 @@ private fun LiveTvScreen(
                     .mapIndexed { i, ch -> Triple(p, i, ch) }
             }.let { all ->
                 if (tab == Tab247.ALWAYS_ON) all.filter { genreMatches(genre, it.third) } else all
-            }.take(400)
+            }.take(if (tab == Tab247.ALWAYS_ON) 240 else 400)
         }
         loading = false
     }
