@@ -32,6 +32,9 @@ object PlaybackTuning {
             context,
             DefaultRenderersFactory(context)
                 .setMediaCodecSelector(hwFirstCodecSelector)
-                .setEnableDecoderFallback(true),
+                .setEnableDecoderFallback(true)
+                // Use the bundled FFmpeg audio renderer only where the platform has no decoder
+                // (E-AC3 on this TV), never as the default path.
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
         )
 }

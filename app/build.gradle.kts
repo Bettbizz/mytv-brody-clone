@@ -122,6 +122,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-database:1.3.1")
+    // Software audio decoders (FFmpeg) so E-AC3/AC3 feeds still play on TVs whose firmware
+    // ships no E-AC3 codec. Same media3 version, prebuilt for armeabi-v7a.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2")
 
     // Network & Image loading
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
