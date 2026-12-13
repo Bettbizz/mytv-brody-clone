@@ -28,6 +28,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -174,6 +179,12 @@ private fun SettingsScreen(
 ) {
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
+    // Land on the first row instead of requiring the viewer to step down to it.
+    val firstRow = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(90)
+        runCatching { firstRow.requestFocus() }
+    }
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(horizontal = 56.dp, vertical = 32.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(48.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
@@ -188,7 +199,12 @@ private fun SettingsScreen(
 
         Column(Modifier.fillMaxWidth().width(900.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionLabel("Updates")
-            ActionRow("Check for updates", checkMsg.ifBlank { "Open the updater if a newer build is available" }, onCheckUpdates)
+            ActionRow(
+                "Check for updates",
+                checkMsg.ifBlank { "Open the updater if a newer build is available" },
+                onCheckUpdates,
+                Modifier.focusRequester(firstRow),
+            )
 
             SectionLabel("Playback")
             ValueRow("Default quality", Library.Settings.quality, onCycleQuality)
@@ -224,10 +240,10 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (focused) BX.Ink else BX.Panel)
             .border(if (focused) 0.dp else 1.dp, Color(0xFF26272C), RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
