@@ -441,6 +441,14 @@ private data class SwitchFolder(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // Android 12's auto-enter must know whether a video is actually playing
             updatePipParams()
+            // Tell Bizzfy TV's launcher (mirrored PiP card): heartbeat while playing, position when paused
+            if (isPlaying) {
+                playHandler.removeCallbacks(playInfoTick)
+                playHandler.post(playInfoTick)
+            } else {
+                playHandler.removeCallbacks(playInfoTick)
+                sendPlayInfo("paused")
+            }
         }
 
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -851,6 +859,10 @@ private data class SwitchFolder(
         }
         if (ok) {
             sourceLabel.value = playable.sourceName
+            currentPlayable = playable
+            currentMime = mime
+            playHandler.removeCallbacks(playInfoTick)
+            playHandler.post(playInfoTick)
             if (!isLiveSession) SourceHealth.success(playable.sourceName.substringBefore(':'))
             guardCache()
             return true
@@ -1588,24 +1600,75 @@ private data class SwitchFolder(
 
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_ENTER_PIP) return
-            Log.i(TAG, "pip receiver: playing=${player?.isPlaying == true} phase=${phase.value} pip=$isInPictureInPictureMode")
-            if (phase.value == Phase.PLAYING && player?.isPlaying == true && !isInPictureInPictureMode) {
-                overlay.value = false
-                panel.value = null
-                runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)!!) }
-                    .onFailure { Log.w(TAG, "enter pip (launcher): $it") }
+            when (intent?.action) {
+                ACTION_ENTER_PIP -> {
+                    Log.i(TAG, "pip receiver: playing=${player?.isPlaying == true} phase=${phase.value} pip=$isInPictureInPictureMode")
+                    if (phase.value == Phase.PLAYING && player?.isPlaying == true && !isInPictureInPictureMode) {
+                        overlay.value = false
+                        panel.value = null
+                        runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)!!) }
+                            .onFailure { Log.w(TAG, "enter pip (launcher): $it") }
+                    }
+                }
+                ACTION_SET_POSITION -> {
+                    // The launcher's PiP card played the mirrored stream; continue here from its position
+                    val pos = intent.getLongExtra("positionMs", -1L)
+                    if (pos >= 0L && phase.value == Phase.PLAYING) {
+                        runCatching {
+                            player?.seekTo(pos)
+                            player?.play()
+                        }
+                    }
+                }
             }
         }
     }
 
     private fun registerPipReceiver() {
         try {
-            val f = IntentFilter(ACTION_ENTER_PIP)
+            val f = IntentFilter().apply {
+                addAction(ACTION_ENTER_PIP)
+                addAction(ACTION_SET_POSITION)
+            }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, f, Context.RECEIVER_EXPORTED)
             else registerReceiver(pipReceiver, f)
         } catch (e: Exception) {
             Log.w(TAG, "pip receiver: $e")
+        }
+    }
+
+    // ---- Play info for Bizzfy TV's launcher (mirrored PiP card; this TV has no system PiP) ----
+    @Volatile private var currentPlayable: StreamUrl? = null
+    @Volatile private var currentMime: String? = null
+    private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val playInfoTick = object : Runnable {
+        override fun run() {
+            if (phase.value == Phase.PLAYING && player?.isPlaying == true) {
+                sendPlayInfo("playing")
+                playHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    private fun sendPlayInfo(state: String) {
+        val s = currentPlayable ?: return
+        try {
+            val p = player
+            val i = Intent("app.bizflix.tv.PLAY_INFO").setPackage("app.tvhome.launcher")
+            i.putExtra("url", s.url)
+            i.putExtra("mime", currentMime ?: s.mimeType ?: "")
+            i.putExtra("ua", s.userAgent ?: "")
+            i.putExtra("referer", s.referer ?: "")
+            i.putExtra("origin", s.origin ?: "")
+            i.putExtra("cookie", s.cookie ?: "")
+            i.putExtra("title", titleText.value.ifEmpty { name })
+            i.putExtra("isLive", isLiveSession)
+            i.putExtra("state", state)
+            i.putExtra("positionMs", p?.currentPosition ?: 0L)
+            i.putExtra("durationMs", if (isLiveSession) 0L else (p?.duration ?: 0L).coerceAtLeast(0L))
+            i.putExtra("ts", System.currentTimeMillis())
+            sendBroadcast(i)
+        } catch (_: Exception) {
         }
     }
 
@@ -1657,6 +1720,7 @@ private data class SwitchFolder(
     override fun onDestroy() {
         super.onDestroy()
         unregisterPipReceiver()
+        playHandler.removeCallbacks(playInfoTick)
         job?.cancel()
         sniffer.stop()
         player?.release()
@@ -2661,6 +2725,8 @@ private data class SwitchFolder(
         private var lastSessionSource: String? = null
         /** Sent by Bizzfy TV's launcher when Home is pressed over a playing video: shrink into PiP first. */
         const val ACTION_ENTER_PIP = "app.bizflix.tv.ENTER_PIP"
+        /** Sent by the launcher's mirrored PiP card on return: continue playing from this position. */
+        const val ACTION_SET_POSITION = "app.bizflix.tv.SET_POSITION"
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
     /** Live HLS needs far longer: at ~10 Mbps the 12 s live buffer alone takes ~12 s to fill. */
     private const val LIVE_ATTEMPT_TIMEOUT_MS = 30_000L
