@@ -1,6 +1,9 @@
 package app.bizflix.tv.ui.player
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.os.Build
@@ -357,6 +360,7 @@ private data class SwitchFolder(
             }
             BizflixPlayerUi()
         }
+        registerPipReceiver()
         start()
     }
 
@@ -1580,11 +1584,42 @@ private data class SwitchFolder(
 
     // ------------------------------------------------------------------ picture-in-picture
 
-    private fun pipParams(): PictureInPictureParams? {
+    companion object {
+        /** Sent by Bizzfy TV's launcher when Home is pressed over a playing video: shrink into PiP first. */
+        const val ACTION_ENTER_PIP = "app.bizflix.tv.ENTER_PIP"
+    }
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_ENTER_PIP) return
+            if (phase.value == Phase.PLAYING && player?.isPlaying == true && !isInPictureInPictureMode) {
+                overlay.value = false
+                panel.value = null
+                runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)!!) }
+                    .onFailure { Log.w(TAG, "enter pip (launcher): $it") }
+            }
+        }
+    }
+
+    private fun registerPipReceiver() {
+        try {
+            val f = IntentFilter(ACTION_ENTER_PIP)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, f, Context.RECEIVER_EXPORTED)
+            else registerReceiver(pipReceiver, f)
+        } catch (e: Exception) {
+            Log.w(TAG, "pip receiver: $e")
+        }
+    }
+
+    private fun unregisterPipReceiver() {
+        runCatching { unregisterReceiver(pipReceiver) }
+    }
+
+    private fun pipParams(autoEnter: Boolean = false): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.setAutoEnterEnabled(phase.value == Phase.PLAYING && player?.isPlaying == true)
+            b.setAutoEnterEnabled(autoEnter && phase.value == Phase.PLAYING && player?.isPlaying == true)
             b.setSeamlessResizeEnabled(true)
         }
         return b.build()
@@ -1593,7 +1628,7 @@ private data class SwitchFolder(
     /** Keep Android 12's auto-enter in step with playback, and keep the aspect ratio current. */
     private fun updatePipParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        runCatching { setPictureInPictureParams(pipParams() ?: return) }
+        runCatching { setPictureInPictureParams(pipParams(autoEnter = true) ?: return) }
             .onFailure { Log.w(TAG, "pip params: $it") }
     }
 
@@ -1603,7 +1638,7 @@ private data class SwitchFolder(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode &&
             phase.value == Phase.PLAYING && player?.isPlaying == true
         ) {
-            runCatching { enterPictureInPictureMode(pipParams()!!) }
+            runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)!!) }
                 .onFailure { Log.w(TAG, "enter pip: $it") }
         }
     }
@@ -1619,6 +1654,7 @@ private data class SwitchFolder(
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterPipReceiver()
         job?.cancel()
         sniffer.stop()
         player?.release()
