@@ -135,12 +135,17 @@ private const val READER = "https://r.jina.ai/"
 
     /** ESPN scoreboards (canonical, but unreachable on some networks). */
     private suspend fun fetchEspnMatches(): List<Match> = coroutineScope {
+        // The reader endpoint throttles bursts, so only a few scoreboards at a time; all 18 at once
+        // comes back mostly empty.
+        val gate = Semaphore(3)
         val jobs = scoreboards.map { (slug, league) ->
             async {
-                runCatching {
-                    val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
-                    parseScoreboard(get(url) ?: return@async emptyList<Match>(), league, slug.substringBefore('/'))
-                }.getOrDefault(emptyList())
+                gate.withPermit {
+                    runCatching {
+                        val url = "https://site.api.espn.com/apis/site/v2/sports/$slug/scoreboard"
+                        parseScoreboard(get(url) ?: return@withPermit emptyList<Match>(), league, slug.substringBefore('/'))
+                    }.getOrDefault(emptyList())
+                }
             }
         }
         jobs.flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
