@@ -1838,9 +1838,12 @@ private data class SwitchFolder(
     private fun ScoresTicker(modifier: Modifier) {
         var list by remember { mutableStateOf<List<SportsApi.Match>>(emptyList()) }
         LaunchedEffect(Unit) {
-            list = withContext(Dispatchers.IO) {
+            val all = withContext(Dispatchers.IO) {
                 runCatching { SportsApi.fetchMatches() }.getOrDefault(emptyList())
-            }.filter { it.state == "LIVE" }
+            }
+            // Live matches first; when nothing is in play, show the finished ones so the strip is never empty.
+            val live = all.filter { it.state == "LIVE" }
+            list = if (live.isNotEmpty()) live else all.filter { it.state == "FINAL" }
         }
         val state = rememberLazyListState()
         LaunchedEffect(list) {
