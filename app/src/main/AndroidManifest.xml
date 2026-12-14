@@ -50,6 +50,8 @@
         <activity
             android:name=".ui.player.PlayerActivity"
             android:exported="true"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|keyboard" />
 
         <activity

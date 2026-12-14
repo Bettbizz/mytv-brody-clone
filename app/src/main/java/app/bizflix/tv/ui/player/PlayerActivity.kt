@@ -1,8 +1,12 @@
 package app.bizflix.tv.ui.player
 
 import android.content.Intent
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.util.Rational
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -197,6 +201,7 @@ private data class SwitchFolder(
     private val episodeText = mutableStateOf("")
     private val sourceLabel = mutableStateOf("")
     private val overlay = mutableStateOf(false)
+    private val pipMode = mutableStateOf(false)
     private val seekBarFocused = mutableStateOf(false)
     private val panel = mutableStateOf<Panel?>(null)
     private val interaction = mutableStateOf(0L)
@@ -425,6 +430,11 @@ private data class SwitchFolder(
 
         override fun onTracksChanged(tracks: Tracks) {
             readTracks(tracks)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // Android 12's auto-enter must know whether a video is actually playing
+            updatePipParams()
         }
 
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -1563,8 +1573,45 @@ private data class SwitchFolder(
 
     override fun onStop() {
         super.onStop()
-        player?.pause()
+        // In picture-in-picture the video must keep playing; outside it, leaving pauses as before.
+        if (!isInPictureInPictureMode) player?.pause()
         guardCache()
+    }
+
+    // ------------------------------------------------------------------ picture-in-picture
+
+    private fun pipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            b.setAutoEnterEnabled(phase.value == Phase.PLAYING && player?.isPlaying == true)
+            b.setSeamlessResizeEnabled(true)
+        }
+        return b.build()
+    }
+
+    /** Keep Android 12's auto-enter in step with playback, and keep the aspect ratio current. */
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching { setPictureInPictureParams(pipParams() ?: return) }
+    }
+
+    /** Home on a remote (system Home, not the launcher's helper): shrink the playing video to PiP. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode &&
+            phase.value == Phase.PLAYING && player?.isPlaying == true
+        ) {
+            runCatching { enterPictureInPictureMode(pipParams()!!) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode.value = isInPictureInPictureMode
+        // Controls and panels belong to the full screen only
+        overlay.value = false
+        panel.value = null
     }
 
     override fun onDestroy() {
@@ -1609,20 +1656,22 @@ private data class SwitchFolder(
                 update = { it.player = this@PlayerActivity.player },
                 modifier = Modifier.fillMaxSize()
             )
-            when (ph) {
-                Phase.RESOLVING -> ResolvingScreen()
-                Phase.ERROR -> StatusScreen(true)
-                Phase.PLAYING -> PlayingLayer()
-            }
-            if (ph == Phase.PLAYING && tickerOn.value) {
-                ScoresTicker(Modifier.align(Alignment.BottomCenter))
-            }
-            if (ph == Phase.PLAYING && switching.value) {
-                ResolvingMini(Modifier.align(Alignment.BottomEnd).padding(28.dp))
-            }
-            if (ph == Phase.PLAYING) {
-                switchError.value?.let { msg ->
-                    SwitchErrorBox(msg, Modifier.align(Alignment.BottomEnd).padding(28.dp))
+            if (!pipMode.value) {
+                when (ph) {
+                    Phase.RESOLVING -> ResolvingScreen()
+                    Phase.ERROR -> StatusScreen(true)
+                    Phase.PLAYING -> PlayingLayer()
+                }
+                if (ph == Phase.PLAYING && tickerOn.value) {
+                    ScoresTicker(Modifier.align(Alignment.BottomCenter))
+                }
+                if (ph == Phase.PLAYING && switching.value) {
+                    ResolvingMini(Modifier.align(Alignment.BottomEnd).padding(28.dp))
+                }
+                if (ph == Phase.PLAYING) {
+                    switchError.value?.let { msg ->
+                        SwitchErrorBox(msg, Modifier.align(Alignment.BottomEnd).padding(28.dp))
+                    }
                 }
             }
         }
