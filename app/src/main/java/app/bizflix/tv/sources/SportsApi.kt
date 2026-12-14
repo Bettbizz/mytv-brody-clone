@@ -31,6 +31,9 @@ object SportsApi {
 /** Mirrors a blocked host: returns the same JSON when the ISP drops ESPN / the Livescore CDN. */
 private const val READER = "https://r.jina.ai/"
 
+/** When the direct hosts time out, skip them for a while instead of paying the timeout on every request. */
+@Volatile private var directBlockedUntil = 0L
+
     data class Match(
         val league: String,
         val sport: String,
@@ -422,7 +425,11 @@ private const val READER = "https://r.jina.ai/"
      * level, so a failed direct call is retried through the reader endpoint, which returns the same JSON.
      */
     private fun get(url: String): String? {
-        direct(url)?.let { return it }
+        if (System.currentTimeMillis() >= directBlockedUntil) {
+            direct(url)?.let { return it }
+            // ESPN/Livescore are dropped by this ISP: stop paying a 12 s timeout on every request.
+            directBlockedUntil = System.currentTimeMillis() + 10 * 60_000L
+        }
         // The reader caches pages, so an unchanging URL can answer with stale scores.
         val bust = url + (if (url.contains('?')) "&" else "?") + "_=" + System.currentTimeMillis()
         val viaReader = direct(READER + bust) ?: return null
