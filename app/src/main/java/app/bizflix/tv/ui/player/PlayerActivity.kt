@@ -406,6 +406,16 @@ private data class SwitchFolder(
                     // Playback is real now: let Android 12 auto-enter PiP when Home is pressed
                     updatePipParams()
                 }
+                // Late start (READY after the attempt timeout): still tell the launcher what plays,
+                // otherwise its mirrored PiP card never appears for slow sources.
+                if (currentPlayable == null) {
+                    attemptedStream?.let { late ->
+                        currentPlayable = late
+                        currentMime = attemptedMime
+                        playHandler.removeCallbacks(playInfoTick)
+                        playHandler.post(playInfoTick)
+                    }
+                }
             }
         }
 
@@ -735,7 +745,11 @@ private data class SwitchFolder(
         val winner = CompletableDeferred<StreamUrl>()
         val jobs = streams.map { stream ->
             launch(Dispatchers.IO) {
-                if (runCatching { probe(stream) }.getOrDefault(false) && !winner.isCompleted) {
+                // cdnlv:// entries are minted by the app itself and only become a URL on resolve;
+                // probing them can never succeed, so treat them as video.
+                val ok = app.bizflix.tv.sources.CdnLiveTv.isCdnLive(stream.url) ||
+                    runCatching { probe(stream) }.getOrDefault(false)
+                if (ok && !winner.isCompleted) {
                     winner.complete(stream)
                 }
             }
@@ -839,6 +853,10 @@ private data class SwitchFolder(
                 }
             }
             .build()
+        // Remember the stream being attempted: a slow source may become READY after the attempt
+        // timeout and start playing through the recovery path, which still has to report it.
+        attemptedStream = playable
+        attemptedMime = mime
         Log.i(TAG, "attempt ${playable.sourceName}: ${playable.url} mime=$mime")
 
         p.stop()
@@ -1640,6 +1658,8 @@ private data class SwitchFolder(
     // ---- Play info for Bizzfy TV's launcher (mirrored PiP card; this TV has no system PiP) ----
     @Volatile private var currentPlayable: StreamUrl? = null
     @Volatile private var currentMime: String? = null
+    @Volatile private var attemptedStream: StreamUrl? = null
+    @Volatile private var attemptedMime: String? = null
     private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val playInfoTick = object : Runnable {
         override fun run() {

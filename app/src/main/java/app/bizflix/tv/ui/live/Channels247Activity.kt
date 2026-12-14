@@ -84,6 +84,34 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
     private var previewUrl: String? = null
 
+    /** Tells Bizzfy TV's launcher which live channel the preview is playing, so Home can mirror it. */
+    private val infoHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val previewInfoTick = object : Runnable {
+        override fun run() {
+            if (previewPlayer?.isPlaying == true && !previewUrl.isNullOrBlank()) {
+                sendPreviewInfo("playing")
+                infoHandler.postDelayed(this, 1_000L)
+            }
+        }
+    }
+
+    private fun sendPreviewInfo(state: String) {
+        val url = previewUrl ?: return
+        try {
+            val i = Intent("app.bizflix.tv.PLAY_INFO").setPackage("app.tvhome.launcher")
+            i.putExtra("url", url)
+            i.putExtra("mime", "application/x-mpegURL")
+            i.putExtra("title", previewName)
+            i.putExtra("isLive", true)
+            i.putExtra("state", state)
+            i.putExtra("positionMs", 0L)
+            i.putExtra("durationMs", 0L)
+            i.putExtra("ts", System.currentTimeMillis())
+            sendBroadcast(i)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Library.init(this)
@@ -154,6 +182,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 playWhenReady = true
             }
             previewUrl = playable
+            infoHandler.removeCallbacks(previewInfoTick)
+            infoHandler.postDelayed(previewInfoTick, 1_500L)
         }
     }
 
@@ -192,9 +222,21 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         super.onResume()
         // Coming back from fullscreen: the preview was paused for the handoff, so resume it.
         if (previewKey.isNotBlank()) previewPlayer?.playWhenReady = true
+        infoHandler.removeCallbacks(previewInfoTick)
+        infoHandler.postDelayed(previewInfoTick, 1_000L)
+    }
+
+    override fun onStop() {
+        // Home pressed while a live channel is tuned: the launcher's Orbit card takes the stream over.
+        // Tell it the URL, then let the preview stop so only one decoder runs.
+        if (previewPlayer?.isPlaying == true) sendPreviewInfo("playing")
+        infoHandler.removeCallbacks(previewInfoTick)
+        previewPlayer?.pause()
+        super.onStop()
     }
 
     override fun onDestroy() {
+        infoHandler.removeCallbacks(previewInfoTick)
         previewPlayer?.release()
         previewPlayer = null
         super.onDestroy()
