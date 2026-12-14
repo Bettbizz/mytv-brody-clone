@@ -1584,11 +1584,6 @@ private data class SwitchFolder(
 
     // ------------------------------------------------------------------ picture-in-picture
 
-    companion object {
-        /** Sent by Bizzfy TV's launcher when Home is pressed over a playing video: shrink into PiP first. */
-        const val ACTION_ENTER_PIP = "app.bizflix.tv.ENTER_PIP"
-    }
-
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_ENTER_PIP) return
@@ -2657,6 +2652,8 @@ private data class SwitchFolder(
     companion object {
         /** Source that most recently played in this app session (any title). */
         private var lastSessionSource: String? = null
+        /** Sent by Bizzfy TV's launcher when Home is pressed over a playing video: shrink into PiP first. */
+        const val ACTION_ENTER_PIP = "app.bizflix.tv.ENTER_PIP"
         private const val ATTEMPT_TIMEOUT_MS = 10_000L
     /** Live HLS needs far longer: at ~10 Mbps the 12 s live buffer alone takes ~12 s to fill. */
     private const val LIVE_ATTEMPT_TIMEOUT_MS = 30_000L
