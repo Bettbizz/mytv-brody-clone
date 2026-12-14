@@ -403,6 +403,8 @@ private data class SwitchFolder(
                     interaction.value = System.currentTimeMillis()
                     if (tmdbId > 0) runCatching { Library.markWatched(buildTitle(), season, episode) }
                     if (isLiveSession) loadLiveSwitcherData()
+                    // Playback is real now: let Android 12 auto-enter PiP when Home is pressed
+                    updatePipParams()
                 }
             }
         }
@@ -1587,6 +1589,7 @@ private data class SwitchFolder(
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_ENTER_PIP) return
+            Log.i(TAG, "pip receiver: playing=${player?.isPlaying == true} phase=${phase.value} pip=$isInPictureInPictureMode")
             if (phase.value == Phase.PLAYING && player?.isPlaying == true && !isInPictureInPictureMode) {
                 overlay.value = false
                 panel.value = null
@@ -1623,7 +1626,11 @@ private data class SwitchFolder(
     /** Keep Android 12's auto-enter in step with playback, and keep the aspect ratio current. */
     private fun updatePipParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        runCatching { setPictureInPictureParams(pipParams(autoEnter = true) ?: return) }
+        val params = pipParams(autoEnter = true) ?: return
+        runCatching { setPictureInPictureParams(params) }
+            .onSuccess {
+                Log.i(TAG, "pip params set (playing=${player?.isPlaying == true}, phase=${phase.value}, sdk=${Build.VERSION.SDK_INT})")
+            }
             .onFailure { Log.w(TAG, "pip params: $it") }
     }
 
