@@ -1594,6 +1594,7 @@ private data class SwitchFolder(
     private fun updatePipParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching { setPictureInPictureParams(pipParams() ?: return) }
+            .onFailure { Log.w(TAG, "pip params: $it") }
     }
 
     /** Home on a remote (system Home, not the launcher's helper): shrink the playing video to PiP. */
@@ -1603,11 +1604,13 @@ private data class SwitchFolder(
             phase.value == Phase.PLAYING && player?.isPlaying == true
         ) {
             runCatching { enterPictureInPictureMode(pipParams()!!) }
+                .onFailure { Log.w(TAG, "enter pip: $it") }
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        Log.i(TAG, "pip mode=$isInPictureInPictureMode")
         pipMode.value = isInPictureInPictureMode
         // Controls and panels belong to the full screen only
         overlay.value = false
