@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 object SportsApi {
 
     private const val TAG = "SportsApi"
+/** Mirrors a blocked host: returns the same JSON when the ISP drops ESPN / the Livescore CDN. */
+private const val READER = "https://r.jina.ai/"
 
     data class Match(
         val league: String,
@@ -415,7 +417,19 @@ object SportsApi {
         emptyList()
     }
 
+    /**
+     * Reads a score feed. Some ISPs (this one included) drop ESPN and the Livescore CDN at the network
+     * level, so a failed direct call is retried through the reader endpoint, which returns the same JSON.
+     */
     private fun get(url: String): String? {
+        direct(url)?.let { return it }
+        val viaReader = direct(READER + url) ?: return null
+        val start = viaReader.indexOf('{')
+        Log.i(TAG, "direct feed blocked, reader used for ${url.take(50)}")
+        return if (start >= 0) viaReader.substring(start) else null
+    }
+
+    private fun direct(url: String): String? {
         try {
             val request = Request.Builder()
                 .url(url)
