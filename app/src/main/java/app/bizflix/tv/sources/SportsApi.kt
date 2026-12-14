@@ -107,16 +107,17 @@ private const val READER = "https://r.jina.ai/"
         if (matchesCache.isNotEmpty() && now - matchesCacheTime < 180_000L) {
             return@withContext matchesCache
         }
-        val livescore = runCatching {
-            withTimeoutOrNull(30_000) { fetchLivescoreMatches() }
+        val espn = runCatching {
+            withTimeoutOrNull(25_000) { fetchEspnMatches() }
         }.getOrNull().orEmpty()
-        val espn = if (livescore.isEmpty()) {
+        // Livescore only when ESPN gave nothing: its CDN is blocked on this ISP, so it is the slow path.
+        val livescore = if (espn.isEmpty()) {
             runCatching {
-                withTimeoutOrNull(10_000) { fetchEspnMatches() }
+                withTimeoutOrNull(30_000) { fetchLivescoreMatches() }
             }.getOrNull().orEmpty()
         } else emptyList()
-        val all = if (livescore.isNotEmpty()) livescore else espn
-        Log.i(TAG, "fetchMatches: livescore=${livescore.size} espn=${espn.size} using=${all.size}")
+        val all = if (espn.isNotEmpty()) espn else livescore
+        Log.i(TAG, "fetchMatches: espn=${espn.size} livescore=${livescore.size} using=${all.size}")
         val ordered = all.distinctBy { "${it.home}|${it.away}|${it.startTime}" }
             .sortedWith(
                 compareBy(
