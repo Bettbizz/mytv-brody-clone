@@ -52,6 +52,28 @@ object Library {
     var version by mutableStateOf(0)
         private set
 
+    // ---- Playback positions (resume) -------------------------------------------------------------
+
+    /** One saved position per movie, one per episode. */
+    fun positionKey(tmdbId: Int, isSeries: Boolean, season: Int, episode: Int): String =
+        if (isSeries) "pos_${tmdbId}_s${season}_e$episode" else "pos_${tmdbId}_movie"
+
+    fun savedPosition(key: String): Long = prefs.getLong(key, 0L)
+
+    /** Remembers where the viewer stopped; near the end counts as finished and is cleared. */
+    fun savePosition(key: String, positionMs: Long, durationMs: Long = 0L) {
+        if (positionMs <= 0L) return
+        if (durationMs > 0L && positionMs >= durationMs - 20_000L) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        prefs.edit().putLong(key, positionMs).apply()
+    }
+
+    fun clearPosition(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+
     fun init(context: Context) {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences("bizflix_library", Context.MODE_PRIVATE)

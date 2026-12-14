@@ -30,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -379,6 +381,7 @@ private data class SwitchFolder(
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                if (!isLiveSession) Library.clearPosition(resumeKey)
                 if (isChannel247) {
                     setResult(RESULT_OK)
                     finish()
@@ -395,6 +398,14 @@ private data class SwitchFolder(
             }
             if (playbackState == Player.STATE_READY) {
                 attempt?.complete(true)
+                // Resume where this title (or episode) was left off, once per player session.
+                if (!resumeApplied) {
+                    resumeApplied = true
+                    if (!isLiveSession && !isChannel247 && tmdbId > 0) {
+                        val saved = Library.savedPosition(resumeKey)
+                        if (saved > 5_000L) player?.seekTo(saved)
+                    }
+                }
                 // A stream that only started after our short attempt timeout: recover instead
                 // of leaving the error screen while audio plays underneath.
                 if (phase.value != Phase.PLAYING) {
@@ -1609,6 +1620,11 @@ private data class SwitchFolder(
 
     override fun onStop() {
         super.onStop()
+        // Save the exit position so reopening this title resumes here.
+        if (!isLiveSession && !isChannel247 && tmdbId > 0) {
+            val p = player
+            if (p != null) Library.savePosition(resumeKey, p.currentPosition, p.duration.coerceAtLeast(0L))
+        }
         // In picture-in-picture the video must keep playing; outside it, leaving pauses as before.
         if (!isInPictureInPictureMode) player?.pause()
         guardCache()
@@ -1660,11 +1676,25 @@ private data class SwitchFolder(
     @Volatile private var currentMime: String? = null
     @Volatile private var attemptedStream: StreamUrl? = null
     @Volatile private var attemptedMime: String? = null
+    /** Resume support: the saved position is applied once, and saved every few seconds while playing. */
+    private val resumeKey: String by lazy { Library.positionKey(tmdbId, isSeries, season, episode) }
+    @Volatile private var resumeApplied = false
+    private var saveTicks = 0
     private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val playInfoTick = object : Runnable {
         override fun run() {
             if (phase.value == Phase.PLAYING && player?.isPlaying == true) {
                 sendPlayInfo("playing")
+                // Remember the position so this title resumes where it was left (movies and episodes).
+                if (!isLiveSession && !isChannel247 && tmdbId > 0) {
+                    saveTicks++
+                    if (saveTicks % 5 == 0) {
+                        val p = player
+                        if (p != null) {
+                            Library.savePosition(resumeKey, p.currentPosition, p.duration.coerceAtLeast(0L))
+                        }
+                    }
+                }
                 playHandler.postDelayed(this, 1000L)
             }
         }
@@ -1845,13 +1875,18 @@ private data class SwitchFolder(
             val live = all.filter { it.state == "LIVE" }
             list = if (live.isNotEmpty()) live else all.filter { it.state == "FINAL" }
         }
+        // Two copies of the list give a seamless wrap: when the first copy has scrolled past, we jump back
+        // exactly one copy and the same matches continue under the eye without a visible reset.
+        val loop = remember(list) { if (list.isEmpty()) emptyList() else list + list }
         val state = rememberLazyListState()
-        LaunchedEffect(list) {
-            if (list.isEmpty()) return@LaunchedEffect
+        LaunchedEffect(loop) {
+            if (loop.isEmpty()) return@LaunchedEffect
             while (true) {
-                delay(3000)
-                val n = state.firstVisibleItemIndex + 1
-                if (n < list.size) state.animateScrollToItem(n) else state.animateScrollToItem(0)
+                withFrameNanos { }
+                state.scrollBy(1.6f)
+                if (state.firstVisibleItemIndex >= list.size) {
+                    state.scrollToItem(state.firstVisibleItemIndex - list.size, state.firstVisibleItemScrollOffset)
+                }
             }
         }
         Box(
@@ -1866,13 +1901,24 @@ private data class SwitchFolder(
             } else {
                 LazyRow(
                     state = state,
+                    userScrollEnabled = false,
                     modifier = Modifier.fillMaxHeight(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(28.dp)
                 ) {
-                    items(list, key = { "${it.home}|${it.away}|${it.league}" }) { m ->
+                    items(loop.size) { i ->
+                        val m = loop[i]
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!m.leagueLogo.isNullOrBlank()) {
+                                coil.compose.AsyncImage(
+                                    model = m.leagueLogo,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(m.league, color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
                             Text("${m.home} ${m.homeScore}-${m.awayScore} ${m.away}", color = BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)

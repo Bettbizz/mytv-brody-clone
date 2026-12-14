@@ -310,6 +310,9 @@ private const val READER = "https://r.jina.ai/"
         try {
             val root = gson.fromJson(body, Map::class.java)
             val events = root["events"] as? List<Map<String, Any>> ?: return emptyList()
+            // League badge for the ticker rows, straight from the scoreboard header.
+            val leagueLogo = ((root["leagues"] as? List<Map<String, Any>>)?.firstOrNull()
+                ?.get("logos") as? List<Map<String, Any>>)?.firstOrNull()?.get("href") as? String
             return events.mapNotNull { ev ->
                 try {
                     val status = ev["status"] as? Map<String, Any>
@@ -356,7 +359,8 @@ private const val READER = "https://r.jina.ai/"
                         startTime = ev["date"] as? String,
                         link = link,
                         homeLogo = home.third,
-                        awayLogo = away.third
+                        awayLogo = away.third,
+                        leagueLogo = leagueLogo
                     )
                 } catch (e: Exception) {
                     null
