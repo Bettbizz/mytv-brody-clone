@@ -423,7 +423,9 @@ private const val READER = "https://r.jina.ai/"
      */
     private fun get(url: String): String? {
         direct(url)?.let { return it }
-        val viaReader = direct(READER + url) ?: return null
+        // The reader caches pages, so an unchanging URL can answer with stale scores.
+        val bust = url + (if (url.contains('?')) "&" else "?") + "_=" + System.currentTimeMillis()
+        val viaReader = direct(READER + bust) ?: return null
         val start = viaReader.indexOf('{')
         Log.i(TAG, "direct feed blocked, reader used for ${url.take(50)}")
         return if (start >= 0) viaReader.substring(start) else null
