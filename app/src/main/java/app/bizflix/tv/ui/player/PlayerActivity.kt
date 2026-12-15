@@ -105,6 +105,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
@@ -347,7 +348,18 @@ private data class SwitchFolder(
         stallHandler.removeCallbacks(stallCheck)
         stallHandler.postDelayed(stallCheck, 2_000L)
 
-        trackSelector = DefaultTrackSelector(this)
+        // Adaptive (ABR) selection stays ON for video: on a multi-variant playlist (K24's Akamai
+        // master, PPP TV, BTL TV) ExoPlayer then drops to a lower rendition as the TV's Wi-Fi
+        // dips instead of stalling on one fixed bitrate. Single-rendition provider playlists have
+        // only one track to pick, so this changes nothing for them.
+        trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .build()
+            )
+        }
         val loadControl = DefaultLoadControl.Builder()
             // Large read-ahead for VOD, but the byte cap must be a hard cap: this TV only has
             // ~1 GB of RAM, and a time-prioritised 180 MB target caused GC thrash and stalls.
@@ -873,14 +885,12 @@ private data class SwitchFolder(
             .setUri(playable.url)
             .apply { mime?.let { setMimeType(it) } }
             .apply {
-                // Live: aim 6 s behind the edge instead of the 3-target-duration default, so the
-                // first frame arrives sooner on slow TV Wi-Fi without falling off the window.
+                // Live: sit a comfortable distance behind the edge. The 6 s target started faster
+                // but a single Wi-Fi dip pushed playback past the window and forced a rejoin from
+                // the live edge (a visible jump). 12 s behind with headroom to 30 s absorbs those
+                // dips; startup is a little later only because the buffer is filled that much more.
                 if (isLiveSession) {
-                    setLiveConfiguration(
-                        MediaItem.LiveConfiguration.Builder()
-                            .setTargetOffsetMs(6_000)
-                            .build()
-                    )
+                    setLiveConfiguration(liveConfig())
                 }
             }
             .build()
@@ -1018,6 +1028,19 @@ private data class SwitchFolder(
                 .distinctBy { it.first }
         }
     }
+
+    /**
+     * Live playout shape, shared by the main player and the channel-switch preflight: sit ~12 s
+     * behind the live edge (never closer than 6 s) and let playout drift up to 30 s back, so a
+     * bandwidth dip is absorbed instead of pushing playback off the live window and forcing a
+     * visible rejoin at the edge.
+     */
+    private fun liveConfig(): MediaItem.LiveConfiguration =
+        MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(12_000)
+            .setMinOffsetMs(6_000)
+            .setMaxOffsetMs(30_000)
+            .build()
 
     private fun chooseQuality(maxHeight: Int) {
         val p = player ?: return
@@ -1538,6 +1561,7 @@ private data class SwitchFolder(
         val item = MediaItem.Builder()
             .setUri(stream.url)
             .apply { mime?.let { setMimeType(it) } }
+            .setLiveConfiguration(liveConfig())
             .build()
         pre.setMediaItem(item)
         pre.prepare()
@@ -2875,6 +2899,9 @@ private data class SwitchFolder(
                                                     SwitchFolder(key.first, key.second, page, chunk.first().second, chunk.size)
                                                 }
                                             }
+                                            // SKY SPORTS -> TNT SPORTS -> BEIN SPORTS -> the rest, stable so
+                                            // the page order inside a folder is untouched.
+                                            .sortedBy { ChannelFilter.groupRank(it.group) }
                                         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             items(folders, key = { it.key }) { folder ->
                                                 LiveRow(

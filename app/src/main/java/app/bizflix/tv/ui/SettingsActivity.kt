@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.LiveTvRepository
@@ -64,6 +68,47 @@ class SettingsActivity : ComponentActivity() {
     private var playlistUrl by mutableStateOf(Library.Settings.playlistUrl)
     private var showUrlDialog by mutableStateOf(false)
 
+    // Settings -> "Channel groups": which Live TV folders and single channels are kept.
+    private var showGroups by mutableStateOf(false)
+    private var groupsLoading by mutableStateOf(false)
+    private var groupEntries by mutableStateOf<List<GroupEntry>>(emptyList())
+    private var channelEntries by mutableStateOf<List<ChannelEntry>>(emptyList())
+
+    /**
+     * Reads every playlist once and splits it into folders (with a tick) and the channels that have
+     * no group-title at all (ticked one by one). Runs off the UI thread: the playlists here are
+     * thousands of lines.
+     */
+    private fun loadChannelGroups() {
+        groupsLoading = true
+        lifecycleScope.launch {
+            val data = withContext(Dispatchers.IO) {
+                val groups = mutableListOf<GroupEntry>()
+                val singles = mutableListOf<ChannelEntry>()
+                runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList()).forEach { p ->
+                    val all = runCatching { LiveTvRepository.allChannels(p) }.getOrDefault(emptyList())
+                    all.groupBy { it.group?.takeIf { g -> g.isNotBlank() } }.forEach { (g, list) ->
+                        if (g == null) {
+                            list.forEach { ch ->
+                                singles += ChannelEntry(p, ch.name, ChannelFilter.isChannelOn(p, ch.name, null))
+                            }
+                        } else {
+                            groups += GroupEntry(p, g, list.size, ChannelFilter.isGroupOn(p, g))
+                        }
+                    }
+                }
+                groups.sortedWith(compareBy({ ChannelFilter.groupRank(it.group) }, { it.provider }, { it.group })) to singles
+            }
+            groupEntries = data.first
+            channelEntries = data.second
+            groupsLoading = false
+        }
+    }
+
+    private fun applyGroupFilter() {
+        LiveTvRepository.refreshFilter()
+    }
+
     private fun refreshCacheLabel() {
         lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) { MediaCache.sizeBytes(this@SettingsActivity) }
@@ -80,8 +125,51 @@ class SettingsActivity : ComponentActivity() {
         refreshCacheLabel()
 
         setContent {
-            BackHandler { finish() }
+            BackHandler {
+                if (showGroups) showGroups = false else finish()
+            }
             MaterialTheme {
+                if (showGroups) {
+                    ChannelGroupsScreen(
+                        loading = groupsLoading,
+                        groups = groupEntries,
+                        channels = channelEntries,
+                        onBack = { showGroups = false },
+                        onAll = {
+                            ChannelFilter.setAllOn()
+                            groupEntries = groupEntries.map { it.copy(on = true) }
+                            channelEntries = channelEntries.map { it.copy(on = true) }
+                            applyGroupFilter()
+                        },
+                        onNone = {
+                            ChannelFilter.setAllOff(
+                                groupEntries.map { it.provider to it.group },
+                                channelEntries.map { Triple(it.provider, it.name, null) }
+                            )
+                            groupEntries = groupEntries.map { it.copy(on = false) }
+                            channelEntries = channelEntries.map { it.copy(on = false) }
+                            applyGroupFilter()
+                        },
+                        onReset = {
+                            ChannelFilter.reset()
+                            groupEntries = groupEntries.map { it.copy(on = true) }
+                            channelEntries = channelEntries.map { it.copy(on = true) }
+                            applyGroupFilter()
+                        },
+                        onToggleGroup = { g ->
+                            val on = !g.on
+                            ChannelFilter.setGroup(g.provider, g.group, on)
+                            groupEntries = groupEntries.map { if (it.key == g.key) it.copy(on = on) else it }
+                            applyGroupFilter()
+                        },
+                        onToggleChannel = { c ->
+                            val on = !c.on
+                            ChannelFilter.setChannel(c.provider, c.name, on)
+                            channelEntries = channelEntries.map { if (it.key == c.key) it.copy(on = on) else it }
+                            applyGroupFilter()
+                        }
+                    )
+                } else {
                 SettingsScreen(
                     version = version,
                     checkMsg = checkMsg,
@@ -114,6 +202,10 @@ class SettingsActivity : ComponentActivity() {
                         Library.Settings.playlistUrl = ""
                         LiveTvRepository.refreshRemote()
                         playlistUrl = ""
+                    },
+                    onOpenGroups = {
+                        showGroups = true
+                        if (!groupsLoading && groupEntries.isEmpty() && channelEntries.isEmpty()) loadChannelGroups()
                     }
                 )
                 if (showUrlDialog) {
@@ -152,7 +244,147 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
             }
+        }
+    }
+}
+
+/** One selectable folder (a group-title) on the Channel groups screen. */
+private data class GroupEntry(
+    val provider: String,
+    val group: String,
+    val count: Int,
+    val on: Boolean
+) {
+    val key: String get() = "$provider|$group"
+}
+
+/** One channel that has no group-title, toggled on its own. */
+private data class ChannelEntry(
+    val provider: String,
+    val name: String,
+    val on: Boolean
+) {
+    val key: String get() = "$provider|$name"
+}
+
+/**
+ * Settings -> "Channel groups": tick what shows up in Live TV. Folders first (one tick hides the
+ * whole folder), then the channels that came without a group-title. Nothing here is destructive:
+ * an unticked group is only hidden, and re-ticking brings the channels straight back.
+ */
+@Composable
+private fun ChannelGroupsScreen(
+    loading: Boolean,
+    groups: List<GroupEntry>,
+    channels: List<ChannelEntry>,
+    onBack: () -> Unit,
+    onAll: () -> Unit,
+    onNone: () -> Unit,
+    onReset: () -> Unit,
+    onToggleGroup: (GroupEntry) -> Unit,
+    onToggleChannel: (ChannelEntry) -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(loading) {
+        if (!loading) {
+            kotlinx.coroutines.delay(90)
+            runCatching { first.requestFocus() }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(BX.Bg).padding(horizontal = 56.dp, vertical = 32.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(48.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                DrawIcon(Ic.Back, 26.dp, BX.Ink)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text("Channel groups", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.weight(1f))
+            val offCount = groups.count { !it.on }
+            Text(
+                if (offCount == 0) "Everything on" else "$offCount folder(s) hidden",
+                color = BX.Muted, fontSize = 15.sp
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Untick a folder to keep it out of Live TV, the channel grid and the fullscreen switcher. " +
+                "Reset puts everything back on.",
+            color = BX.Muted, fontSize = 13.sp
+        )
+        Spacer(Modifier.height(16.dp))
+
+        when {
+            loading -> Text("Reading playlists…", color = BX.Muted, fontSize = 16.sp)
+            groups.isEmpty() && channels.isEmpty() ->
+                Text("No playlists found. Add a playlist URL first.", color = BX.Muted, fontSize = 16.sp)
+            else -> LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 40.dp)
+            ) {
+                item(key = "bulk") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DialogButton("All on", if (groups.isNotEmpty()) Modifier.focusRequester(first) else Modifier, onAll)
+                        DialogButton("All off", onClick = onNone)
+                        DialogButton("Reset", onClick = onReset)
+                    }
+                }
+                if (groups.isNotEmpty()) {
+                    item(key = "hdr-groups") { SectionLabel("Folders") }
+                    items(groups, key = { it.key }) { g ->
+                        ChannelToggle(
+                            title = g.group,
+                            sub = "${g.provider.replace('_', ' ')} · ${g.count} channel${if (g.count == 1) "" else "s"}",
+                            on = g.on
+                        ) { onToggleGroup(g) }
+                    }
+                }
+                if (channels.isNotEmpty()) {
+                    item(key = "hdr-channels") { SectionLabel("Ungrouped channels") }
+                    items(channels, key = { it.key }) { c ->
+                        ChannelToggle(
+                            title = c.name,
+                            sub = c.provider.replace('_', ' '),
+                            on = c.on
+                        ) { onToggleChannel(c) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelToggle(
+    title: String,
+    sub: String,
+    on: Boolean,
+    focusRequester: FocusRequester? = null,
+    onToggle: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val mod = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+    Row(
+        mod
+            .background(if (focused) BX.Ink else BX.Panel)
+            .border(if (focused) 0.dp else 1.dp, Color(0xFF26272C), RoundedCornerShape(10.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (focused) BX.Black else BX.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(sub, color = if (focused) BX.Black.copy(alpha = 0.7f) else BX.Muted, fontSize = 12.sp, maxLines = 1)
+        }
+        Box(
+            Modifier.width(52.dp).height(28.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (on) BX.Red else Color(0xFF3A3A3E)),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
+        ) {
+            Box(Modifier.padding(horizontal = 4.dp).width(20.dp).height(20.dp).clip(RoundedCornerShape(10.dp)).background(Color.White))
         }
     }
 }
@@ -174,7 +406,8 @@ private fun SettingsScreen(
     onClearCache: () -> Unit,
     playlistUrl: String,
     onAddPlaylist: () -> Unit,
-    onClearPlaylist: () -> Unit
+    onClearPlaylist: () -> Unit,
+    onOpenGroups: () -> Unit
 ) {
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
@@ -221,6 +454,11 @@ private fun SettingsScreen(
             if (playlistUrl.isNotBlank()) {
                 ActionRow("Remove custom playlist", "Stops loading the MY PLAYLIST provider", onClearPlaylist)
             }
+            ActionRow(
+                "Channel groups",
+                "Tick which folders and channels show up in Live TV",
+                onOpenGroups
+            )
 
             SectionLabel("Data")
             ActionRow("Clear search history", "Removes recent searches", onClearHistory)
@@ -297,16 +535,15 @@ private fun ToggleRow(title: String, on: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun DialogButton(label: String, onClick: () -> Unit) {
+private fun DialogButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    Box(
-        Modifier.clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color.White else Color(0xFF2A2C33))
-            .border(if (focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 12.dp)
-    ) {
+    val base = modifier.clip(RoundedCornerShape(10.dp))
+        .background(if (focused) Color.White else Color(0xFF2A2C33))
+        .border(if (focused) 2.dp else 0.dp, BX.Red, RoundedCornerShape(10.dp))
+        .onFocusChanged { focused = it.isFocused }
+        .clickable(onClick = onClick)
+        .padding(horizontal = 22.dp, vertical = 12.dp)
+    Box(base) {
         Text(label, color = if (focused) Color.Black else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }

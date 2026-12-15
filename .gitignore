@@ -23,6 +23,7 @@ build/
 local.properties
 gradle-8.5-bin/
 gradle-8.5-bin.zip
+.ghome/
 *.keystore
 *.jks
 .DS_Store

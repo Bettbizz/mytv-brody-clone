@@ -48,6 +48,9 @@ object Library {
     private val gson = Gson()
     private lateinit var prefs: SharedPreferences
 
+    /** Same prefs file, for sibling stores that keep their own keys (e.g. [ChannelFilter]). */
+    fun prefsRef(): SharedPreferences = prefs
+
     /** Bumped on every change so Compose screens that read the list recompose. */
     var version by mutableStateOf(0)
         private set

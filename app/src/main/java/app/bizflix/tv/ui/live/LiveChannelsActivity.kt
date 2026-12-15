@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.ui.MainActivity
@@ -103,7 +104,8 @@ class LiveChannelsActivity : ComponentActivity() {
         return channels
             .groupBy { (_, _, ch) -> ch.group?.takeIf { g -> g.isNotBlank() } ?: "General" }
             .map { (genre, list) -> genre to list }
-            .sortedBy { it.first }
+            // Sports first (SKY / TNT / BEIN), then the rest alphabetically.
+            .sortedWith(compareBy({ ChannelFilter.groupRank(it.first) }, { it.first }))
     }
 }
 

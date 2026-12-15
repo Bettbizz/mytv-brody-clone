@@ -3,6 +3,7 @@ package app.bizflix.tv.sources
 import android.content.Context
 import android.content.res.AssetManager
 import android.util.Log
+import app.bizflix.tv.data.ChannelFilter
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -16,6 +17,9 @@ object LiveTvRepository {
 
     private var assetManager: AssetManager? = null
     private val playlists = ConcurrentHashMap<String, List<LiveChannel>>()
+
+    /** Playlist order minus the groups/channels hidden in Settings (see [ChannelFilter]). */
+    private val filtered = ConcurrentHashMap<String, List<LiveChannel>>()
     private val providerNames = mutableListOf<String>()
 
     /** Call once at app startup (e.g., in MainActivity.onCreate). */
@@ -67,14 +71,34 @@ object LiveTvRepository {
     /** Call after the Settings playlist URL changes so the next load re-fetches it. */
     fun refreshRemote() {
         playlists.remove(remoteProvider)
+        filtered.clear()
         ensureRemoteProvider()
+    }
+
+    /** Call after Settings -> "Channel groups" changes so the hidden groups drop out of every list. */
+    fun refreshFilter() {
+        filtered.clear()
     }
 
     /** Get all available provider names. */
     fun getProviders(): List<String> = providerNames.toList()
 
-    /** Get channels for a provider (loads on first access). */
+    /** Get channels for a provider (loads on first access). Hidden groups/channels are dropped. */
     fun getChannels(provider: String): List<LiveChannel> {
+        return filtered.computeIfAbsent(provider) { visible(provider, rawChannels(provider)) }
+    }
+
+    /**
+     * Everything in the playlist, ticks ignored. Only Settings -> "Channel groups" wants this; every
+     * other screen must use [getChannels] so the provider:index it stores matches what it displays.
+     */
+    fun allChannels(provider: String): List<LiveChannel> = rawChannels(provider)
+
+    private fun visible(provider: String, list: List<LiveChannel>): List<LiveChannel> = runCatching {
+        list.filter { ChannelFilter.isChannelOn(provider, it.name, it.group) }
+    }.getOrDefault(list)
+
+    private fun rawChannels(provider: String): List<LiveChannel> {
         Log.i("LiveTvRepo", "getChannels called for: $provider, assetManager=${assetManager != null}")
         return playlists.computeIfAbsent(provider) {
             Log.i("LiveTvRepo", "Loading playlist for: $provider")

@@ -64,6 +64,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
@@ -384,7 +385,8 @@ private fun LiveTvScreen(
     val firstTab = remember { FocusRequester() }
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
-    LaunchedEffect(tab, filter, genre) {
+    // ChannelFilter.version is a key so unticking a folder in Settings refreshes a live screen.
+    LaunchedEffect(tab, filter, genre, ChannelFilter.version) {
         loading = true
         channels = withContext(Dispatchers.IO) {
             val providers = when (tab) {

@@ -16,8 +16,8 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `bcf5b89` (tags up to **v204**) |
-| Installed on TV | **v185 = `0e80794`**. Owner confirmed **audio works**. Newer work (PiP/ticker/resume/scroll) is on `master` but **not confirmed installed**. |
+| Remote head | `67cc35b` + the #6/#7/#8 commit (tags up to **v208**) |
+| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 are on `master` (v209) but **not yet verified on TV**. |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
 
@@ -51,6 +51,11 @@ sustains ~10 Mbps. Already shipped mitigations:
 
 If it buffers *completely* (not just occasionally), capture logcat first - it may be a
 resolver/token failure or decode issue, not bandwidth. Tied to queue item **#8**.
+
+**#8 follow-up (this session):** the live offset is now 12 s behind the edge (floor 6 s, ceiling
+30 s) instead of a flat 6 s, and video adaptiveness is set explicitly on the track selector
+(see 5.8). Multi-variant sources now exist on K24 / PPP TV / BTL TV; the cdnlivetv sports feeds are
+still single-rendition ~9.7 Mbps, which is the remaining structural cause on this Wi-Fi.
 
 ### 2.3 Home rows: Trending first, Continue Watching second - FIXED in `025253d`
 `MainActivity` now assembles **Trending -> Continue Watching -> rest of remote -> live -> My List**
@@ -137,16 +142,19 @@ that the tile passes the same `season`/`episode` used when the position was save
 Done and removed from this list: audio/E-AC3 (v185), scroll regression (`025253d`), Home rows
 Trending-first (`025253d`), resume-at-minute (`9f1a728` + `bcf5b89`), matchday fallback (`f345a61`,
 `5848616`), subtitles-once + per-session scores switch + stall recovery (`bcf5b89`), Continue
-Watching visibility/artwork (`5f85195`), PiP screensaver guard (launcher side, `InputSwitchService`).
+Watching visibility/artwork (`5f85195`), PiP screensaver guard (launcher side, `InputSwitchService`),
+PLAY_INFO heartbeat (`2553c7b`, v208), seamless 24/7 fullscreen + zap hint (`2553c7b`),
+backdrop row gate (`67cc35b`), Recommended panel (`67cc35b`), channel groups + BeIN-first (#6),
+Kenyan mainstreams (#7), adaptive quality items 1+3 (#8).
 
 | # | Item | Status |
 |---|---|---|
 | 2 | Seamless preview -> fullscreen (same player, animated expand, no pause) | **DONE in `Channels247Activity`** - verify on TV |
 | 4 | "Switching to ..." feedback in the live player | **DONE** (LEFT/RIGHT zap in fullscreen) - verify |
-| 5 | Movie player -> Recommended panel with match % | queued |
-| 6 | BeIN to top + Settings -> Channel groups personalisation | queued (no `enabled_groups` yet) |
-| 7 | Kenyan mainstreams at top of Local Live | queued (`KENYA.m3u` has only Inooro + K24) |
-| 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | queued |
+| 5 | Movie player -> Recommended panel with match % | **DONE in `67cc35b`** - verify on TV |
+| 6 | BeIN to top + Settings -> Channel groups personalisation | **DONE** - verify on TV |
+| 7 | Kenyan mainstreams at top of Local Live | **DONE (partial)** - Citizen / Inooro / K24 / Kameme verified live and put on top; NTV, KTN News, KTN Home, TV47, KassTV have no direct HLS (see 5.7) |
+| 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | **DONE for items 1 + 3** - PC ladder (item 2) deliberately not built (see 5.8) |
 | 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | queued |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
@@ -177,34 +185,63 @@ When the user changes channel in the live player: show "Switching to X...", keep
 until the new stream is ready, name failures ("X isn't playing - still on Y"), clear on success.
 Lives in `PlayerActivity` (channel-switch folder / zap path).
 
-### #5 Movie player -> Recommended panel with match %
-When `!isSeries && tmdbId > 0`, replace the Episodes panel with a **Recommended** panel:
-- `tmdbApi.similar(tmdbId, false)`;
-- poster strip with `Name - Year - NN% Match` (reuse existing match function);
-- selecting one swaps it in place without reloading the player.
-Note: `PlayerActivity` already calls `similar(tmdbId, false)` (~line 334) but only to build a
-single end-of-playback "because you watched" card - not the panel.
+### #5 Movie player -> Recommended panel with match % - DONE (`67cc35b`)
+A movie session (`!isSeries && tmdbId > 0`) gets a **Recommended** panel where the Episodes panel
+used to be: `Panel.RECOMMENDED`, `tmdbApi.similar(tmdbId, false)` into `recommended` /
+`recommendedLoading`, poster + `Name - Year - NN% Match`. Picking one calls `playRecommended(t)`,
+which swaps the media item on the **same** `ExoPlayer` (`resumeKey` had to go from `by lazy` to a
+getter, otherwise the second title reused the first one's resume key). The panel button only shows
+for non-series, non-replay sessions with a real `tmdbId`.
 
-### #6 BeIN to top + Settings -> Channel groups personalisation
-- Order sports folders explicitly: **SKY SPORTS -> TNT SPORTS -> BEIN SPORTS -> ...**.
-- Settings: "Channel groups" - read playlists, list groups with ticks plus ungrouped channels
-  individually, All/None/Reset, persist `enabled_groups` / `enabled_channels` in
-  `Library.Settings`, default all-on. Consumed by the LiveTV screen and player folders.
-  (Nothing named `enabled_groups` exists in the code yet.)
+### #6 BeIN to top + Settings -> Channel groups personalisation - DONE
+- Sports folders are ordered explicitly: **SKY SPORTS -> TNT SPORTS -> BEIN SPORTS -> rest**
+  (`ChannelFilter.groupRank`, used by the `PlayerActivity` folder list and
+  `LiveChannelsActivity.loadGrouped()`).
+- Settings -> *Channel groups* lists **folders** first (one tick hides the whole folder) and then
+  the channels that arrived without a `group-title`, with **All on / All off / Reset**.
+- Storage is an **OFF set**, not an enabled set (`data/ChannelFilter.kt`): `channels_off_groups`
+  and `channels_off_items` in the `tvhome`-style prefs. New groups and new channels therefore
+  appear by default without anyone revisiting Settings. Keys: group = `provider|group`,
+  channel = `provider|name`.
+- `LiveTvRepository` keeps two caches: `allChannels()` (raw) and `getChannels()` (filtered), with
+  `refreshFilter()` / `refreshRemote()`. `ChannelFilter.version` is a `LaunchedEffect` key on the
+  LiveTV screen, so unticking a folder updates a screen that is already open.
 
-### #7 Kenyan mainstreams at top of Local Live
-`assets/livetv/KENYA.m3u` currently has only Inooro and K24 from the mainstream set. Probe and
-add at the top: NTV, KTN News, KTN Home, TV47, KassTV, Citizen TV, K24, Inooro. Drop dead ones.
+### #7 Kenyan mainstreams at top of Local Live - DONE (partial)
+`assets/livetv/KENYA.m3u` rebuilt, mainstreams first, every URL probed with ffprobe (browser UA)
+before being kept:
 
-### #8 Adaptive quality
-Provider playlists are single-rendition, so ExoPlayer ABR has nothing to switch between.
-Order of attack:
-1. **Prefer multi-bitrate sources** during the hunt (master playlist with 720p/1080p) - ABR then
-   works with zero code. Clean answer.
-2. If a channel only has one high bitrate, a **PC ladder**: ffmpeg publishes 720p/480p/360p + a
-   master playlist; the app plays the master. Costs CPU (video re-encode), PC-dependent.
-3. Belt-and-braces regardless: keep adaptive track selection on, hold a larger live offset so a
-   dip does not fall off the live window.
+| Channel | Result |
+|---|---|
+| **Citizen TV** (1080p, h264/aac) | added, `live-onesignal.royalmedia.co.ke` (needs a browser UA) |
+| **Inooro TV** (1080p) | added (was already there, moved up, same host) |
+| **K24** (576p/720p/1080p **multi-variant**) | added - switched to the Akamai master, so K24 now has real ABR |
+| **Kameme TV** (720p) | added |
+| Akili Kids (720p) / Morning Cloud (720p) / PPP TV (multi-variant) / BTL TV NL (multi-variant) | kept, all alive |
+
+**Not added, with evidence:** NTV Kenya, KTN News, KTN Home, TV47 and Kass TV have **no direct
+HLS** to point at.
+- NTV: `nation.africa/kenya/tv/live` 403s from this ISP; NTV's own live simulcast is its YouTube
+  channel. TV47 live is a YouTube embed (`youtube.com/embed/1Pqw_7uSIUs`). KTN News/Home are
+  Dacast embeds whose playlist is assembled in JavaScript (no `m3u8` in the page or the iframe).
+- iptv-org's `ke.m3u` carries none of these five either, for the same reason.
+- Kass TV: its `goliveafrica.media:9998` id (in iptv-org) now 404s and the site's stream key is
+  produced by its JS player, so there is nothing stable to paste in.
+Adding a YouTube/HLS extractor for those is a separate project, not a playlist edit - say the word
+before anyone builds one.
+
+### #8 Adaptive quality - DONE for 1 + 3
+1. **Multi-variant sourcing:** K24 now points at the Akamai master (576/720/1080), and PPP TV /
+   BTL TV were already multi-variant. Provider playlists (`cdnlivetv`, most M3U lists) are
+   single-rendition, which is a sourcing problem, not a code one.
+2. **PC ladder: not built.** It needs ffmpeg re-encoding on the PC plus the app pointing at a
+   LAN host, i.e. the TV stops being standalone for live. Report before building it.
+3. **Track selection / live offset:** `PlayerActivity` now builds its selector with video
+   adaptiveness explicitly on (`setAllowVideoMixedMimeTypeAdaptiveness`,
+   `setAllowVideoNonSeamlessAdaptiveness`), and both the main player and the channel-switch
+   preflight use one `liveConfig()`: **target 12 s** behind the edge, floor 6 s, ceiling 30 s
+   (was a flat 6 s). A Wi-Fi dip is now absorbed instead of falling off the live window and
+   rejoining at the edge.
 
 ### #9 Channel hunt
 Targets: **Sky Sports Main Event** (corrupt audio: AAC with `channels=0`, CDN 5xx),
