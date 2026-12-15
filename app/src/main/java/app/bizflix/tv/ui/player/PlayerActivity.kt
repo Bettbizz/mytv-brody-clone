@@ -1931,8 +1931,25 @@ private data class SwitchFolder(
                                     modifier = Modifier.size(20.dp),
                                     contentScale = ContentScale.Fit
                                 )
-                                Spacer(Modifier.width(6.dp))
+                            } else {
+                                // Leagues ESPN has no badge for (Kenya, Nigeria, NBA...): a tidy monogram keeps
+                                // every row anchored by a league mark instead of starting straight at the text.
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(BX.Red.copy(alpha = 0.85f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        m.league.take(2).uppercase(),
+                                        color = Color.White,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
+                            Spacer(Modifier.width(6.dp))
                             Text(m.league, color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
                             val label = when (m.state) {
