@@ -1715,25 +1715,29 @@ private data class SwitchFolder(
     private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val playInfoTick = object : Runnable {
         override fun run() {
-            if (phase.value == Phase.PLAYING && player?.isPlaying == true) {
+            val p = player
+            if (phase.value == Phase.PLAYING && p?.isPlaying == true) {
                 sendPlayInfo("playing")
                 // Remember the position so this title resumes where it was left (movies and episodes).
                 if (!isLiveSession && !isChannel247 && tmdbId > 0) {
                     saveTicks++
                     if (saveTicks % 5 == 0) {
-                        val p = player
-                        if (p != null) {
-                            val pos = p.currentPosition
-                            val target = resumeTarget()
-                            // A freshly switched source sits at 0 before the resume seek lands; never let
-                            // that overwrite the position the viewer actually stopped at.
-                            if (!(target > 30_000L && pos < 5_000L)) {
-                                Library.savePosition(resumeKey, pos, p.duration.coerceAtLeast(0L))
-                            }
+                        val pos = p.currentPosition
+                        val target = resumeTarget()
+                        // A freshly switched source sits at 0 before the resume seek lands; never let
+                        // that overwrite the position the viewer actually stopped at.
+                        if (!(target > 30_000L && pos < 5_000L)) {
+                            Library.savePosition(resumeKey, pos, p.duration.coerceAtLeast(0L))
                         }
                     }
                 }
-                playHandler.postDelayed(this, 1000L)
+            }
+            // Keep ticking while the player is still working on the stream. The old code re-posted
+            // itself only from inside the "is playing" branch, so the first tick - which can land
+            // while the player is still buffering, a moment before isPlaying flips true - killed the
+            // heartbeat for the rest of the session and Home's PiP card never received a stream.
+            if (p != null && (phase.value == Phase.PLAYING || p.playbackState == Player.STATE_BUFFERING)) {
+                playHandler.postDelayed(this, 1_000L)
             }
         }
     }

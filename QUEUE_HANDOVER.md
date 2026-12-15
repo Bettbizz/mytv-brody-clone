@@ -32,25 +32,12 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 
 ## 2. Open right now (owner report, 2026-12-15)
 
-### 2.1 Scroll smoothness regressed - ROOT CAUSE FOUND
-Owner: "the issue we had with scrolling is back."
+### 2.1 Scroll smoothness regressed - FIXED in `025253d`
+`TvActivity.dispatchKeyEvent` now throttles auto-repeat at 110 ms instead of dropping it, so hold still
+glides and one tap is still one step. **Verify on TV: hold DOWN on Home and in the Apps grid.**
 
-**Cause:** commit `12165ce` ("TvActivity: ignore D-pad auto-repeat bursts so one press is one
-step") changed `ui/common/TvActivity.kt` to **drop every auto-repeat**:
-
-```kotlin
-if (event.action != KeyEvent.ACTION_DOWN) return true
-if (event.repeatCount > 0) return true          // <-- kills hold-to-scroll
-```
-
-That means holding a direction no longer scrolls at all - one press = one step. The owner wants
-**hold = continuous/fast scroll** (the earlier approved behaviour). The `110 ms` throttle that
-the owner explicitly approved ("The scroll feels much better") allowed repeats at a capped rate.
-
-**Fix:** in `TvActivity.dispatchKeyEvent`, keep the 110 ms debounce but **remove the
-`repeatCount > 0` early return** (and the `action != ACTION_DOWN` early return) so held keys
-continue to step at `MIN_INTERVAL_MS`. Verify on Home: hold DOWN - it should glide through
-tiles, no stall, no overshoot, and stop where released.
+The owner's original report for the record: "the issue we had with scrolling is back" - caused by
+`12165ce` dropping every repeat (`if (event.repeatCount > 0) return true`).
 
 ### 2.2 Sources buffering
 Owner: "my sources are buffering at all." Structural cause: cdnlivetv playlists are
@@ -65,19 +52,52 @@ sustains ~10 Mbps. Already shipped mitigations:
 If it buffers *completely* (not just occasionally), capture logcat first - it may be a
 resolver/token failure or decode issue, not bandwidth. Tied to queue item **#8**.
 
-### 2.3 Home rows: Trending first, Continue Watching second - STILL OPEN
-Owner wants Trending to be the first row and the app to open focused on it.
-`MainActivity.kt` still assembles (~line 227):
+### 2.3 Home rows: Trending first, Continue Watching second - FIXED in `025253d`
+`MainActivity` now assembles **Trending -> Continue Watching -> rest of remote -> live -> My List**
+and initial focus lands on the first tile of the first row. **Verify on TV: Home opens on Trending,
+Continue is the second row.**
 
-```kotlin
-continueRow + remoteRows + liveRows + mine
-```
+### 2.7 The launcher's PiP card never appeared (PLAY_INFO heartbeat died) - FIXED (owner report, 2026-12-15)
+Owner had asked that the clock screensaver never cover the Orbit PiP card. While verifying that
+guard, the launcher log showed **zero** `app.bizflix.tv.PLAY_INFO` broadcasts even with live video
+running full screen (TNT Sports), so the card had nothing to mirror and the guard could never fire.
 
-`buildTmdbRows()` already returns `trending` first inside `remoteRows`, but the whole continue
-row is prepended. **Change the assembly** so order is:
-**Trending -> Continue Watching -> rest of remote -> live -> My List.**
-Then ensure initial focus lands on the first tile of the first row (hero/billboard focus and the
-"DOWN from Play -> first tile" `focusRequester`).
+Root cause in both players: the heartbeat runnable re-posted itself *from inside* the
+`isPlaying` branch. `onIsPlayingChanged(true)` posts the first tick immediately, and that tick can
+land while the player is still buffering, a moment before `phase` reaches PLAYING - the branch is
+false, no `postDelayed`, and the heartbeat is dead for the rest of the session. Only the
+`sendPlayInfo("paused")` on pause, or the single send in `Channels247Activity.onStop`, ever fired.
+- `PlayerActivity.playInfoTick`: re-post moved out of the branch and gated on
+  `phase == PLAYING || playbackState == STATE_BUFFERING`.
+- `Channels247Activity.previewInfoTick`: same shape (`isPlaying || STATE_BUFFERING`), so the
+  24/7 preview keeps reporting while the channel is still spinning up.
+**Verify on TV: play any title (or tune a 24/7 channel), press Home - the Orbit card shows the
+same stream, and the screensaver never covers it.**
+
+### 2.5 Continue Watching dropped a title opened from the launcher - FIXED in `5f85195`
+Khumba was saved but had no artwork, and the Continue row filtered art-less entries out, so it
+vanished. The filter is gone (a plain tile is drawn instead) and `markWatched` now keeps the
+existing poster/backdrop/overview/year/vote when an opener passes only `tmdb_id` + `name`
+(the launcher does exactly that). **Verify on TV: open a title from the launcher, Back to Home -
+it is first in Continue Watching with its artwork.**
+
+### 2.6 Backdrop re-loaded while scrolling - FIXED (owner report, 2026-12-15)
+Owner: "whenever I scroll everywhere ... the backdrop changes with the scrolling, which makes it
+heavy. The backdrop should only be for Trending and Continue Watching, and should only change if
+the cursor stops on a movie, not as soon as it touches it."
+
+`ImmersiveBrowse.kt` now keeps two pieces of state:
+- `focusedHero` - the billboard (match line, title logo, overview, buttons). Still follows every
+  row, swapped only after `FOCUS_SETTLE_MS` (700 ms) of rest.
+- `backdropUrl` - the full-screen `Crossfade` bitmap. Only re-pointed when the settled hero is one
+  of `BACKDROP_ROWS = setOf("trending", "continue")`. Every other row leaves the picture alone,
+  so scrolling Top Rated / Popular / Live rows no longer fetches a w1280 image per tile.
+
+The 700 ms settle already existed; the win is that the bitmap now only ever moves on those two
+rows. **Verify on TV: scroll Popular Movies - the billboard text changes, the picture does not;
+scroll Trending - the picture follows once you stop.** Open question for the owner: on the
+Movies / Series tabs (no Trending, no Continue row) the backdrop now stays on the landing row's
+title - extend `BACKDROP_ROWS` per section if that reads as frozen.
 
 ### 2.4 Continue Watching resumes at the exact minute - ALREADY IMPLEMENTED
 Landed in `9f1a728` + `bcf5b89`. Do **not** rebuild it. What exists:
@@ -112,23 +132,23 @@ that the tile passes the same `season`/`episode` used when the position was save
 
 ---
 
-## 4. Queue (ordered)
+## 4. Queue (ordered) - trimmed 2026-12-15
+
+Done and removed from this list: audio/E-AC3 (v185), scroll regression (`025253d`), Home rows
+Trending-first (`025253d`), resume-at-minute (`9f1a728` + `bcf5b89`), matchday fallback (`f345a61`,
+`5848616`), subtitles-once + per-session scores switch + stall recovery (`bcf5b89`), Continue
+Watching visibility/artwork (`5f85195`), PiP screensaver guard (launcher side, `InputSwitchService`).
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Audio: E-AC3 via bundled FFmpeg decoder (no PC) | **DONE** - owner confirmed sound on v185 |
-| 2 | Seamless preview -> fullscreen (same player, animated expand) | **NEXT / HIGH** |
-| 3 | Live-scores strip -> matchday fallback | **DONE** (`f345a61`, `5848616`) - verify on TV |
-| 4 | "Switching to ..." feedback in live player | queued |
-| 5 | Movie player -> Recommended panel with match % | queued (only an end-card `similar()` exists today) |
+| 2 | Seamless preview -> fullscreen (same player, animated expand, no pause) | **DONE in `Channels247Activity`** - verify on TV |
+| 4 | "Switching to ..." feedback in the live player | **DONE** (LEFT/RIGHT zap in fullscreen) - verify |
+| 5 | Movie player -> Recommended panel with match % | queued |
 | 6 | BeIN to top + Settings -> Channel groups personalisation | queued (no `enabled_groups` yet) |
-| 7 | Kenyan mainstreams at top of Local Live | queued (KENYA.m3u lacks NTV/KTN/TV47/KassTV/Citizen) |
+| 7 | Kenyan mainstreams at top of Local Live | queued (`KENYA.m3u` has only Inooro + K24) |
 | 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | queued |
 | 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | queued |
-| A | Home rows swap (2.3) | **open** |
-| B | Continue Watching resume position (2.4) | **done** - verify |
-| C | Scroll regression (2.1) | **open - cause known** |
-| D | Buffering investigation (2.2) | **open** |
+| C | Buffering investigation (2.2) | open - capture logcat first |
 
 ---
 
@@ -278,8 +298,9 @@ adb -s 192.168.3.9:5555 shell "am force-stop app.bizflix.tv"
 
 ## 10. Suggested first moves
 
-1. Fix the scroll regression (2.1) - one-line change in `TvActivity`, owner-facing.
-2. Home row swap + Trending-first focus (2.3).
-3. Verify resume-at-minute on the TV (2.4) - already coded.
-4. Capture logcat for the buffering report (2.2) before assuming bandwidth.
-5. Then resume the queue at **#2 seamless fullscreen**.
+1. **#2 seamless preview -> fullscreen** - the next real item.
+2. Verify on the TV: hold-to-scroll, Trending-first Home, Continue Watching artwork after a
+   launcher open, resume-at-minute.
+3. Capture logcat for the buffering report (2.2) before assuming bandwidth.
+4. Then #4 "Switching to ...", #5 Recommended panel, #6 channel groups, #7 Kenyan mainstreams,
+   #8 adaptive quality, #9 channel hunt.

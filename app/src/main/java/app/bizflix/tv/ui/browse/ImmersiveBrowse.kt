@@ -75,6 +75,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Only these rows are allowed to re-point the full-screen backdrop. The backdrop is a w1280
+ * bitmap (TMDB fetch + decode + a full-screen Crossfade), and moving it for every row made
+ * browsing feel like the picture never stopped changing. Trending and Continue Watching are the
+ * two rows the viewer browses by art, so they keep the cinematic effect; everywhere else the
+ * backdrop stays put while the billboard text still follows focus.
+ */
+private val BACKDROP_ROWS = setOf("trending", "continue")
+
+/** How long focus must rest before anything is swapped (one D-pad press is ~110 ms). */
+private const val FOCUS_SETTLE_MS = 700L
+
+/**
  * The immersive home screen: a pinned billboard that follows tile focus, Netflix-style
  * rows underneath, and a left icon rail that switches between Home / Movies / Series /
  * Live TV / My List.
@@ -106,6 +118,15 @@ fun ImmersiveBrowseScreen(
 
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
     var pendingHero by remember { mutableStateOf<Hero?>(null) }
+    // The full-screen backdrop image, kept apart from the billboard: it only follows the rows in
+    // BACKDROP_ROWS, so scrolling the other rows never re-loads a full-screen bitmap.
+    var backdropUrl by remember { mutableStateOf<String?>(null) }
+    val backdropKeys = remember(visibleRows) {
+        visibleRows.asSequence()
+            .filter { it.id in BACKDROP_ROWS }
+            .flatMap { row -> row.tiles.asSequence().map { it.hero.key } }
+            .toSet()
+    }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val firstTileRequester = remember { FocusRequester() }
@@ -113,7 +134,9 @@ fun ImmersiveBrowseScreen(
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
     LaunchedEffect(pendingHero?.key) {
         val h = pendingHero ?: return@LaunchedEffect
-        if (focusedHero == null) focusedHero = h else { delay(700); focusedHero = h }
+        if (focusedHero == null) focusedHero = h else { delay(FOCUS_SETTLE_MS); focusedHero = h }
+        // The backdrop follows the same settle, but only for the art-browsing rows.
+        if (h.key in backdropKeys) backdropUrl = h.backdropUrl
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -125,6 +148,7 @@ fun ImmersiveBrowseScreen(
         val default = trendingHeroes.firstOrNull()
         focusedHero = default
         pendingHero = default
+        backdropUrl = default?.backdropUrl
         val first = visibleRows.firstOrNull()?.tiles?.firstOrNull()
         if (first != null) {
             settleUntil = System.currentTimeMillis() + 500
@@ -141,6 +165,7 @@ fun ImmersiveBrowseScreen(
             delay(9_000)
             autoIndex = (autoIndex + 1) % trendingHeroes.size
             focusedHero = trendingHeroes[autoIndex]
+            backdropUrl = trendingHeroes[autoIndex].backdropUrl
         }
     }
 
@@ -155,9 +180,10 @@ fun ImmersiveBrowseScreen(
 
         // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
-        // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now.
+        // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now,
+        // and only the Trending / Continue Watching rows are allowed to move it at all.
         Crossfade(
-            targetState = focusedHero?.backdropUrl,
+            targetState = backdropUrl,
             animationSpec = tween(120),
             label = "backdrop"
         ) { url ->

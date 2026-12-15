@@ -2,14 +2,20 @@ package app.bizflix.tv.ui.live
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -84,12 +92,26 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
     private var previewUrl: String? = null
 
+    /**
+     * Fullscreen is the same preview stretched over the whole screen (queue #2): no second activity, no
+     * pause, no re-prepare - the picture just grows, so there is no black frame, spinner or audio gap.
+     */
+    private var expanded by mutableStateOf(false)
+    /** "Switching to X ..." while a zap is resolving (queue #4). */
+    private var zapHint by mutableStateOf("")
+    private val zapHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clearZap = Runnable { zapHint = "" }
+
     /** Tells Bizzfy TV's launcher which live channel the preview is playing, so Home can mirror it. */
     private val infoHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val previewInfoTick = object : Runnable {
         override fun run() {
-            if (previewPlayer?.isPlaying == true && !previewUrl.isNullOrBlank()) {
-                sendPreviewInfo("playing")
+            val p = previewPlayer
+            if (p == null || previewUrl.isNullOrBlank()) return
+            if (p.isPlaying) sendPreviewInfo("playing")
+            // Same trap as the movie player: re-post from outside the "is playing" branch, otherwise
+            // a tick that lands during the first buffer ends the heartbeat before the channel starts.
+            if (p.isPlaying || p.playbackState == Player.STATE_BUFFERING) {
                 infoHandler.postDelayed(this, 1_000L)
             }
         }
@@ -132,23 +154,85 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
         setContent {
             BackHandler {
-                if (isTaskRoot) startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
-                finish()
+                when {
+                    // Fullscreen: Back shrinks the same picture back into the preview, grid and all.
+                    expanded -> expanded = false
+                    isTaskRoot -> {
+                        startActivity(Intent(this, app.bizflix.tv.ui.MainActivity::class.java))
+                        finish()
+                    }
+                    else -> finish()
+                }
             }
             MaterialTheme {
                 LiveTvScreen(
                     onBack = { finish() },
                     onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
-                    onFullScreen = { openFullScreen() },
+                    onFullScreen = { expanded = true },
                     player = previewPlayer,
                     sceneName = previewName,
                     muted = previewMuted,
+                    expanded = expanded,
+                    zapHint = zapHint,
                     onToggleMute = {
                         previewMuted = !previewMuted
                         previewPlayer?.volume = if (previewMuted) 0f else 1f
                     }
                 )
             }
+        }
+    }
+
+    /**
+     * Fullscreen keys, handled here so the (invisible) grid never sees them:
+     *   LEFT / RIGHT  zap to the previous / next channel in the same line-up
+     *   OK            mute / unmute
+     *   BACK          shrink back to the grid (nothing is re-created)
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!expanded) return super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            // Swallow the ups of the keys we handled so nothing double-fires.
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU -> true
+                else -> super.dispatchKeyEvent(event)
+            }
+        }
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK -> { expanded = false; true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                previewMuted = !previewMuted
+                previewPlayer?.volume = if (previewMuted) 0f else 1f
+                true
+            }
+            // The rich player (subtitles, scores ticker, channel folders, live sports) is still one key away.
+            KeyEvent.KEYCODE_MENU -> { openFullScreen(); true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> true
+            else -> super.dispatchKeyEvent(event)
+        }
+    }
+
+    /** Next / previous channel inside the current line-up, with the "Switching to ..." notice. */
+    private fun zap(delta: Int) {
+        val key = previewKey.ifBlank { Library.lastWatchedChannel ?: return }
+        val provider = key.substringBefore(':')
+        val index = key.substringAfter(':', "").toIntOrNull() ?: return
+        lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                val list = runCatching { LiveTvRepository.getChannels(provider) }.getOrNull() ?: return@withContext null
+                if (list.isEmpty()) null else {
+                    val i = ((index + delta) % list.size + list.size) % list.size
+                    i to list[i]
+                }
+            } ?: return@launch
+            val (i, ch) = next
+            zapHint = "Switching to ${ch.name} ..."
+            zapHandler.removeCallbacks(clearZap)
+            zapHandler.postDelayed(clearZap, 3_000L)
+            tunePreview(provider, i, ch.name)
         }
     }
 
@@ -288,6 +372,8 @@ private fun LiveTvScreen(
     player: ExoPlayer?,
     sceneName: String,
     muted: Boolean,
+    expanded: Boolean,
+    zapHint: String,
     onToggleMute: () -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab247.ALWAYS_ON) }
@@ -316,18 +402,36 @@ private fun LiveTvScreen(
         loading = false
     }
     LaunchedEffect(Unit) { delay(120); runCatching { firstTab.requestFocus() } }
+    // Coming back from fullscreen: the grid has to take the keys again.
+    LaunchedEffect(expanded) {
+        if (!expanded) { delay(140); runCatching { firstTab.requestFocus() } }
+    }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
+        // Fullscreen is the same PlayerView growing to the whole screen: one player, one surface, no reload.
+        val fullH = maxHeight
+        val previewH by animateDpAsState(
+            targetValue = if (expanded) fullH else 400.dp,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "previewHeight"
+        )
+        val restAlpha by animateFloatAsState(
+            targetValue = if (expanded) 0f else 1f,
+            animationSpec = tween(durationMillis = 180),
+            label = "restAlpha"
+        )
         Column(Modifier.fillMaxSize()) {
             Preview247(
-                Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(0.dp)),
+                Modifier.fillMaxWidth().height(previewH).clip(RoundedCornerShape(0.dp)),
                 player = player,
                 sceneName = sceneName,
                 muted = muted,
+                expanded = expanded,
+                zapHint = zapHint,
                 onToggleMute = onToggleMute,
                 onFullScreen = onFullScreen
             )
-            Column(Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp)) {
+            Column(Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp).alpha(restAlpha)) {
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -498,6 +602,8 @@ private fun Preview247(
     player: ExoPlayer?,
     sceneName: String,
     muted: Boolean,
+    expanded: Boolean,
+    zapHint: String,
     onToggleMute: () -> Unit,
     onFullScreen: () -> Unit
 ) {
@@ -538,13 +644,37 @@ private fun Preview247(
             }
             Spacer(Modifier.width(12.dp))
             Text(sceneName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (muted) {
+                Spacer(Modifier.width(12.dp))
+                Text("· muted", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
         }
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PreviewAct(if (muted) "Muted" else "Sound on", onToggleMute)
-            PreviewAct("Fullscreen", onFullScreen)
+        if (expanded) {
+            // No buttons in fullscreen: the picture is the screen. The keys do the rest.
+            if (zapHint.isNotEmpty()) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(zapHint, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text(
+                "← →  channel   ·   OK  sound   ·   MENU  player   ·   BACK  back",
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)
+            )
+        } else {
+            Row(
+                Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PreviewAct(if (muted) "Muted" else "Sound on", onToggleMute)
+                PreviewAct("Fullscreen", onFullScreen)
+            }
         }
     }
 }
