@@ -224,7 +224,11 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
     val rows = remember(localRows, remoteRows, liveRows) {
         val continueRow = localRows.filter { it.id == "continue" }
         val mine = localRows.filter { it.id == "mylist" }
-        continueRow + remoteRows + liveRows + mine
+        val trending = remoteRows.filter { it.id == "trending" }
+        val rest = remoteRows.filter { it.id != "trending" }
+        // Trending is the landing row (the app opens focused on its first tile and the billboard
+        // rotates through it). Continue Watching sits directly beneath so resuming is one press away.
+        trending + continueRow + rest + liveRows + mine
     }
 
     if (loading && rows.isEmpty()) {

@@ -21,12 +21,10 @@ open class TvActivity : ComponentActivity() {
     private var lastDirectionAt = 0L
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (isDirection(event.keyCode)) {
-            // Brody's TV ignores the auto-repeat burst as well: one press = one step. Its dex filters
-            // `getRepeatCount()` before moving focus, and this does the same plus a small debounce for
-            // remotes that emit a couple of "first" downs for a single press.
-            if (event.action != KeyEvent.ACTION_DOWN) return true
-            if (event.repeatCount > 0) return true
+        // Throttle repeats, but never block them: a held direction must keep stepping so
+        // hold-to-scroll works (dropping every repeat made scrolling feel dead). Capping the
+        // rate keeps the cursor and viewport in step: no stall, no jump, no overshoot.
+        if (event.action == KeyEvent.ACTION_DOWN && isDirection(event.keyCode)) {
             val now = SystemClock.uptimeMillis()
             if (now - lastDirectionAt < MIN_INTERVAL_MS) return true
             lastDirectionAt = now
