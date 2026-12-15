@@ -309,10 +309,14 @@ private const val READER = "https://r.jina.ai/"
     private fun parseScoreboard(body: String, league: String, sport: String): List<Match> {
         try {
             val root = gson.fromJson(body, Map::class.java)
-            val events = root["events"] as? List<Map<String, Any>> ?: return emptyList()
+            val events = root["events"] as? List<Map<String, Any>> ?: run {
+                android.util.Log.w(TAG, "espn $league: no events in ${body.length} chars")
+                return emptyList()
+            }
             // League badge for the ticker rows, straight from the scoreboard header.
             val leagueLogo = ((root["leagues"] as? List<Map<String, Any>>)?.firstOrNull()
                 ?.get("logos") as? List<Map<String, Any>>)?.firstOrNull()?.get("href") as? String
+            android.util.Log.i(TAG, "espn $league: ${events.size} events, badge=${leagueLogo ?: "none"}")
             return events.mapNotNull { ev ->
                 try {
                     val status = ev["status"] as? Map<String, Any>

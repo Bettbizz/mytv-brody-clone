@@ -1883,7 +1883,7 @@ private data class SwitchFolder(
             if (loop.isEmpty()) return@LaunchedEffect
             while (true) {
                 withFrameNanos { }
-                state.scrollBy(1.6f)
+                state.scrollBy(3.2f)
                 if (state.firstVisibleItemIndex >= list.size) {
                     state.scrollToItem(state.firstVisibleItemIndex - list.size, state.firstVisibleItemScrollOffset)
                 }
@@ -1914,7 +1914,7 @@ private data class SwitchFolder(
                                 coil.compose.AsyncImage(
                                     model = m.leagueLogo,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(20.dp),
                                     contentScale = ContentScale.Fit
                                 )
                                 Spacer(Modifier.width(6.dp))
