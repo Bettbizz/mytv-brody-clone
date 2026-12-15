@@ -16,8 +16,8 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `67cc35b` + the #6/#7/#8 commit (tags up to **v208**) |
-| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 are on `master` (v209) but **not yet verified on TV**. |
+| Remote head | `6d7be07` (#5/#6/#7/#8), tags up to **v210** |
+| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 are built as **v210** (`6d7be07`, APK already at `E:\tvhome-build\bizflix-debug.apk`) but **not yet installed or verified on TV**. |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
 
@@ -243,12 +243,36 @@ before anyone builds one.
    (was a flat 6 s). A Wi-Fi dip is now absorbed instead of falling off the live window and
    rejoining at the edge.
 
-### #9 Channel hunt
+### #9 Channel hunt - PARTIAL (probed 2026-12-15 ~12:00Z, PC ffprobe)
 Targets: **Sky Sports Main Event** (corrupt audio: AAC with `channels=0`, CDN 5xx),
 **Sky Sports News** (CDN 5xx), **SuperSport ZA** (DaddyLive relay 403, obfuscated token).
 Criteria before adding: **decodable audio** (AAC/MP2/AC-3; 5.1 fine now that FFmpeg decodes),
 **multi-variant if possible**, bitrate this TV can hold. Probe with ffprobe first; never add a
 silent or corrupt feed.
+
+Probe method: `cdnlv://` names are resolved by `sources/CdnLiveTv.kt`; the PC probe re-implements that
+resolve (`E:\tvhome-build\probe-cdnlv.ps1`) then copies 5 s with `ffmpeg -extension_picky 0`
+(the playlist uses extension-less `/stream-segment/...` URLs, which ffmpeg >= 7 rejects unless that
+flag is off - **ExoPlayer is unaffected**, it fetched the same playlist fine).
+
+| Channel | Result |
+|---|---|
+| Sky Sports Main Event FHD UK | **OK** - 1080p h264 + AAC stereo (was the reported "corrupt audio") |
+| Sky Sports Arena FHD UK | **OK** - 1080p h264 |
+| Sky Sports Mix FHD UK | **OK** - 1080p h264 + E-AC3 (added) |
+| Sky Sports Racing FHD UK | **OK** - 720p h264 + AAC (added) |
+| Sky Sports Tennis FHD UK | **OK** - 1080p h264 + AAC (added) |
+| Premier Sports 2 FHD UK | OK - 1080p h264 |
+| Sky Sports News FHD UK | **DOWN** - playlist URL 503 |
+| Sky Sports Action FHD UK | DOWN - segments fail |
+| TNT Sports 6 / 8 UK, Eurosport 1 / 2 UK, Premier Sports 1, Viaplay Sports 1 / 2 | DOWN - not in the cdnlivetv catalogue under those names (404) or segments fail |
+| SuperSport ZA | **not carried** - `cdnlivetv.tv/api/v1/channels/` (405 channels, free plan) has **no** SuperSport entry; `/channels/list|search` need an API key (401) |
+
+`UK_SPORTS.m3u` now carries the three newly verified channels (Mix / Racing / Tennis), sorted inside
+their `SKY SPORTS` group. Sky News / Action stay in the list as they were - they failed this probe but
+are long-standing entries and can come back; **not** silently kept, this note is the record.
+The catalogue endpoint `https://cdnlivetv.tv/api/v1/channels/?user=cdnlivetv&plan=free` returns the
+full 405-channel list (name + status) and is the place to look for future additions.
 
 ---
 
@@ -318,6 +342,9 @@ adb -s 192.168.3.9:5555 shell "am force-stop app.bizflix.tv"
 - `$pid` / `$HOME` are read-only in PowerShell.
 - Device shell quoting: push a `.sh` script instead of inlining.
 - Docs-only commits (`*.md`) do **not** trigger the build (workflow watches `app/**` etc.).
+- GitHub Actions sometimes dies in *Install dependencies* with `429 Too Many Requests` from
+  `repo.maven.apache.org` (seen on the `67cc35b` run). That is Maven rate-limiting, **not** a code
+  error - re-run the job (`gh run rerun <id> --failed`) or push a trivial follow-up commit.
 
 ---
 

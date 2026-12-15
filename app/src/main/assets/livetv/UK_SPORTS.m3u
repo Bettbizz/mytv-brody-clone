@@ -15,6 +15,12 @@ cdnlv://Sky%20Sports%20Golf%20FHD%20UK
 cdnlv://Sky%20Sports%20Arena%20FHD%20UK
 #EXTINF:-1 tvg-name="Sky Sports News" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-news-uk.png" group-title="SKY SPORTS",Sky Sports News
 cdnlv://Sky%20Sports%20News%20FHD%20UK
+#EXTINF:-1 tvg-name="Sky Sports Mix" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-mix-uk.png" group-title="SKY SPORTS",Sky Sports Mix
+cdnlv://Sky%20Sports%20Mix%20FHD%20UK
+#EXTINF:-1 tvg-name="Sky Sports Racing" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-racing-uk.png" group-title="SKY SPORTS",Sky Sports Racing
+cdnlv://Sky%20Sports%20Racing%20FHD%20UK
+#EXTINF:-1 tvg-name="Sky Sports Tennis" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-tennis-uk.png" group-title="SKY SPORTS",Sky Sports Tennis
+cdnlv://Sky%20Sports%20Tennis%20FHD%20UK
 #EXTINF:-1 tvg-name="TNT Sports 1" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-1-uk.png" group-title="TNT SPORTS",TNT Sports 1
 cdnlv://TNT%20Sports%201%20FHD%20UK
 #EXTINF:-1 tvg-name="TNT Sports 2" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-2-uk.png" group-title="TNT SPORTS",TNT Sports 2
