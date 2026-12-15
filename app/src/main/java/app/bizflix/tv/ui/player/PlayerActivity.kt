@@ -104,6 +104,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
@@ -162,7 +163,7 @@ class PlayerActivity : app.bizflix.tv.ui.common.TvActivity() {
     private val TAG = "BizflixPlayer"
 
     private enum class Phase { RESOLVING, PLAYING, ERROR }
-    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, LIVE_SWITCH, REPLAY_MATCH, REPLAY_HALF }
+    private enum class Panel { QUALITY, AUDIO_SUBS, EPISODES, RECOMMENDED, LIVE_SWITCH, REPLAY_MATCH, REPLAY_HALF }
 
 /** A group of channels in the in-player switcher, so nobody has to scroll 600 rows. */
 private data class SwitchFolder(
@@ -238,6 +239,10 @@ private data class SwitchFolder(
     /** Cache key (the media URL) currently playing, protected from the disk-cache trim. */
     private var currentCacheKey: String? = null
     private val suggestion = mutableStateOf<Title?>(null)
+    // The Recommended panel: the same TMDB recommendations the end card uses, as a list the viewer
+    // can switch into without leaving the player.
+    private val recommended = mutableStateOf<List<Title>>(emptyList())
+    private val recommendedLoading = mutableStateOf(false)
     private val skipSegments = mutableStateOf<IntroDb.Segments?>(null)
     private var skipPrefetched = false
     private val tmdbApi = app.bizflix.tv.tmdb.TmdbApi()
@@ -327,12 +332,15 @@ private data class SwitchFolder(
         tickerOn.value = PlayerSession.tickerOverride ?: Library.Settings.scoresTicker
         // Open the disk cache off the main thread so the first play doesn't hitch.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { MediaCache.get(this@PlayerActivity) } }
-        // For movies, prepare a "because you watched" suggestion for the end-of-playback card.
+        // For movies, fetch the whole recommendation list once: the end-of-playback card uses the
+        // first entry, and the Recommended panel shows the rest without a second request.
         if (!isSeries && tmdbId > 0) {
             lifecycleScope.launch {
-                suggestion.value = withContext(Dispatchers.IO) {
-                    runCatching { tmdbApi.similar(tmdbId, false).firstOrNull() }.getOrNull()
+                val list = withContext(Dispatchers.IO) {
+                    runCatching { tmdbApi.similar(tmdbId, false) }.getOrDefault(emptyList())
                 }
+                recommended.value = list
+                suggestion.value = list.firstOrNull()
             }
         }
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
@@ -1043,6 +1051,65 @@ private data class SwitchFolder(
         start()
     }
 
+    /**
+     * Switch to a recommended title in place: the same ExoPlayer, surface and on-screen controls are
+     * reused and only the request changes, so there is no activity restart, no black frame and no
+     * second decoder. The resume point, the position bookkeeping and the recommendation list all
+     * follow the new title.
+     */
+    private fun playRecommended(t: Title) {
+        if (t.id <= 0) return
+        if (t.id == tmdbId && t.isTv == isSeries) return
+        panel.value = null
+        switching.value = true
+        tmdbId = t.id
+        name = t.name
+        isSeries = t.isTv
+        isChannel247 = false
+        season = 1
+        episode = 1
+        posterPath = t.posterPath
+        backdropPath = t.backdropPath
+        overview = t.overview
+        year = t.year ?: 0
+        vote = t.voteAverage ?: 0.0
+        onlySource = null
+        queryOverride = null
+        directUrl = null
+        directMime = null
+        directUa = null
+        directReferer = null
+        directOrigin = null
+        directCookie = null
+        sportsGoSlug = null
+        lastSessionSource = null
+        prefetchUrl = null
+        prefetchEp = -1
+        episodeList.value = null
+        // The saved position belongs to the title, so read it fresh for the one we just opened.
+        resumeTargetMs = -1L
+        resumeApplied = false
+        start()
+        // Load what the new title needs in the background: its recommendations (panel + end card)
+        // and, if it is a series, its first season so the Episodes panel is ready.
+        lifecycleScope.launch {
+            recommended.value = emptyList()
+            if (t.isTv) {
+                val eps = withContext(Dispatchers.IO) {
+                    runCatching { tmdbApi.seasonEpisodes(t.id, 1) }.getOrDefault(emptyList())
+                }
+                if (eps.isNotEmpty() && tmdbId == t.id) episodeList.value = eps
+            }
+            val list = withContext(Dispatchers.IO) {
+                runCatching { tmdbApi.similar(t.id, t.isTv) }.getOrDefault(emptyList())
+            }
+            if (tmdbId == t.id) {
+                recommended.value = list
+                suggestion.value = list.firstOrNull()
+            }
+        }
+    }
+
     /** Move to the next episode (next in the list, else S+1E1). Uses the prefetched link if ready. */
     private fun nextEpisode() {
         if (!isSeries) return
@@ -1703,7 +1770,9 @@ private data class SwitchFolder(
     @Volatile private var attemptedStream: StreamUrl? = null
     @Volatile private var attemptedMime: String? = null
     /** Resume support: the saved position is applied once, and saved every few seconds while playing. */
-    private val resumeKey: String by lazy { Library.positionKey(tmdbId, isSeries, season, episode) }
+    // Rebuilt from the current request: playRecommended swaps the title inside this same activity,
+    // so a cached key would keep saving the previous title's position.
+    private val resumeKey: String get() = Library.positionKey(tmdbId, isSeries, season, episode)
     @Volatile private var resumeApplied = false
     /** The position to resume from, captured once so a source switch cannot lose it. */
     private var resumeTargetMs = -1L
@@ -2433,6 +2502,9 @@ private data class SwitchFolder(
                         }
                         CtrlButton(Ic.Episodes, "Matches") { panel.value = Panel.REPLAY_MATCH }
                         CtrlButton(Ic.Play, "Halves") { panel.value = Panel.REPLAY_HALF }
+                    } else if (tmdbId > 0) {
+                        // Movies: a real title, so offer what to watch next without leaving the player.
+                        CtrlButton(Ic.Episodes, "Recommended") { panel.value = Panel.RECOMMENDED }
                     }
                     Spacer(Modifier.weight(1f))
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
@@ -2594,6 +2666,78 @@ private data class SwitchFolder(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Panel.RECOMMENDED -> {
+                        Text("Recommended", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        val list = recommended.value
+                        // Opened before the background fetch finished (or after a title swap): fill in.
+                        LaunchedEffect(tmdbId) {
+                            if (list.isNotEmpty() || tmdbId <= 0) return@LaunchedEffect
+                            recommendedLoading.value = true
+                            recommended.value = withContext(Dispatchers.IO) {
+                                runCatching { tmdbApi.similar(tmdbId, false) }.getOrDefault(emptyList())
+                            }
+                            recommendedLoading.value = false
+                        }
+                        when {
+                            list.isEmpty() && recommendedLoading.value ->
+                                Text("Finding titles like this…", color = BX.Muted, fontSize = 14.sp)
+                            list.isEmpty() ->
+                                Text("Nothing to recommend yet.", color = BX.Muted, fontSize = 14.sp)
+                            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(list) { rec ->
+                                    val mod = if (rec === list.first()) Modifier.focusRequester(first) else Modifier
+                                    var focused by remember { mutableStateOf(false) }
+                                    Row(
+                                        mod
+                                            .fillMaxWidth()
+                                            .heightIn(min = 62.dp)
+                                            .background(
+                                                if (focused) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .border(
+                                                width = if (focused) 3.dp else 0.dp,
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .onFocusChanged { focused = it.isFocused }
+                                            .clickable { playRecommended(rec) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = rec.posterUrl,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .width(40.dp)
+                                                .height(58.dp)
+                                                .clip(RoundedCornerShape(6.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                rec.name,
+                                                color = BX.Ink,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val meta = buildString {
+                                                rec.year?.let { append(it).append("  ·  ") }
+                                                (Library.matchScore(rec) ?: rec.matchPercent)?.let { append("$it% Match") }
+                                            }
+                                            if (meta.isNotEmpty()) {
+                                                Text(meta, color = BX.Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }

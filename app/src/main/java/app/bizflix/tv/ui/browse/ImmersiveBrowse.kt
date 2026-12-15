@@ -121,22 +121,18 @@ fun ImmersiveBrowseScreen(
     // The full-screen backdrop image, kept apart from the billboard: it only follows the rows in
     // BACKDROP_ROWS, so scrolling the other rows never re-loads a full-screen bitmap.
     var backdropUrl by remember { mutableStateOf<String?>(null) }
-    val backdropKeys = remember(visibleRows) {
-        visibleRows.asSequence()
-            .filter { it.id in BACKDROP_ROWS }
-            .flatMap { row -> row.tiles.asSequence().map { it.hero.key } }
-            .toSet()
-    }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val firstTileRequester = remember { FocusRequester() }
 
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
-    LaunchedEffect(pendingHero?.key) {
+    LaunchedEffect(pendingHero?.key, focusedRowId) {
         val h = pendingHero ?: return@LaunchedEffect
         if (focusedHero == null) focusedHero = h else { delay(FOCUS_SETTLE_MS); focusedHero = h }
-        // The backdrop follows the same settle, but only for the art-browsing rows.
-        if (h.key in backdropKeys) backdropUrl = h.backdropUrl
+        // The backdrop follows the ROW the viewer is browsing, not the tile: only Trending and
+        // Continue Watching move it, so stepping through the other rows leaves the last Trending /
+        // Continue artwork frozen on screen - even when the same title also sits in those rows.
+        if (focusedRowId in BACKDROP_ROWS) backdropUrl = h.backdropUrl
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
