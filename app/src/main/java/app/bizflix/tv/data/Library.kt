@@ -238,14 +238,19 @@ object Library {
 
     /** Record that the user watched this title at the given episode. */
     fun markWatched(title: Title, season: Int = 1, episode: Int = 1) {
+        // An opener that only passes id + name (the launcher does this) must not wipe the artwork and
+        // metadata the same title already has from an earlier Bizflix visit.
+        val existing = runCatching {
+            continueWatching.firstOrNull { it.id == title.id && it.isTv == title.isTv }
+        }.getOrNull()
         val saved = Saved(
             id = title.id,
             name = title.name,
-            posterPath = title.posterPath,
-            backdropPath = title.backdropPath,
-            overview = title.overview,
-            year = title.year,
-            vote = title.voteAverage,
+            posterPath = title.posterPath ?: existing?.posterPath,
+            backdropPath = title.backdropPath ?: existing?.backdropPath,
+            overview = title.overview ?: existing?.overview,
+            year = title.year ?: existing?.year,
+            vote = title.voteAverage ?: existing?.vote,
             isTv = title.isTv,
             season = if (title.isTv) season else 1,
             episode = if (title.isTv) episode else 1,

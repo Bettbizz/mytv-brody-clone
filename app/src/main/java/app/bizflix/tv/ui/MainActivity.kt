@@ -255,7 +255,8 @@ private fun buildLocalRows(actions: Actions): List<RowSpec> {
     val rows = mutableListOf<RowSpec>()
 
     val resume = Library.continueWatching
-        .filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+        // Keep entries even when the opener gave us no artwork: hiding them made a title the viewer had
+        // just watched disappear from Continue Watching (it is still playable, with a plain tile).
         .map { saved ->
             saved.toTitle().toTile(
                 kind = TileKind.LANDSCAPE,
