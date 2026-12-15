@@ -8,6 +8,7 @@ import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import android.view.KeyEvent
@@ -224,6 +225,12 @@ private data class SwitchFolder(
     private val liveMatches = mutableStateOf<List<SportsApi.Match>>(emptyList())
     private val liveTab = mutableStateOf(LiveTab.CHANNELS)
     private val tickerOn = mutableStateOf(false)
+    // Session-only scores switch: cleared when the app process restarts, then the app setting rules again.
+    @Volatile private var subsDefaultApplied = false
+    // Stall watchdog: after a bad buffering episode the player can keep start-stopping on a stale segment;
+    // a fresh prepare at the same position fixes it without making the viewer restart the player.
+    private var bufferingSince = 0L
+    private var stallRecoveries = 0
     // True while switching to another episode of the SAME series without a full-screen loader.
     private val switching = mutableStateOf(false)
     private var prefetchEp = -1
@@ -317,7 +324,7 @@ private data class SwitchFolder(
         }
         Library.init(this)
         SourceHealth.init(this)
-        tickerOn.value = Library.Settings.scoresTicker
+        tickerOn.value = PlayerSession.tickerOverride ?: Library.Settings.scoresTicker
         // Open the disk cache off the main thread so the first play doesn't hitch.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { MediaCache.get(this@PlayerActivity) } }
         // For movies, prepare a "because you watched" suggestion for the end-of-playback card.
@@ -329,6 +336,8 @@ private data class SwitchFolder(
             }
         }
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
+        stallHandler.removeCallbacks(stallCheck)
+        stallHandler.postDelayed(stallCheck, 2_000L)
 
         trackSelector = DefaultTrackSelector(this)
         val loadControl = DefaultLoadControl.Builder()
@@ -402,7 +411,7 @@ private data class SwitchFolder(
                 if (!resumeApplied) {
                     resumeApplied = true
                     if (!isLiveSession && !isChannel247 && tmdbId > 0) {
-                        val saved = Library.savedPosition(resumeKey)
+                        val saved = resumeTarget()
                         if (saved > 5_000L) player?.seekTo(saved)
                     }
                 }
@@ -481,6 +490,9 @@ private data class SwitchFolder(
 
     private fun start() {
         refreshBudget = 2
+        subsDefaultApplied = false
+        stallRecoveries = 0
+        bufferingSince = 0L
         if (isReplaySession) {
             startReplay()
             return
@@ -877,6 +889,8 @@ private data class SwitchFolder(
         currentCacheKey = if (useCache) playable.url else null
         val factory = if (useCache) cachedFactory() else httpFactory
         p.setMediaSource(DefaultMediaSourceFactory(factory).createMediaSource(item))
+        // Every source switch is a fresh start: let the READY handler seek back to the saved spot again.
+        resumeApplied = false
         p.prepare()
         p.playWhenReady = true
         if (sniffer.isAttached()) sniffer.stop()
@@ -970,11 +984,17 @@ private data class SwitchFolder(
         audioTracks.value = audio
         textTracks.value = text
         subsOn.value = anyTextSelected
-        // Honour the "subtitles on by default" setting when the stream has text tracks.
-        if (!anyTextSelected && text.isNotEmpty() && runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)) {
+        // Honour the "subtitles on by default" setting when the stream has text tracks — once per playback.
+        // Applying it on every track update is what made "Off" impossible: switching subtitles off changes
+        // the track selection, which fires onTracksChanged again, which used to switch them straight back on.
+        if (!anyTextSelected && text.isNotEmpty() && !subsDefaultApplied &&
+            runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)
+        ) {
+            subsDefaultApplied = true
             chooseSubs(text.first())
             subsOn.value = true
         }
+        android.util.Log.i("BizflixPlayer", "subs: tracks=${text.size} selected=$anyTextSelected default=$subsDefaultApplied")
         if (heights.isNotEmpty() && qualityChoice.value == 0) {
             qualityOptions.value = heights.distinct().sortedDescending()
                 .map { h ->
@@ -1623,7 +1643,13 @@ private data class SwitchFolder(
         // Save the exit position so reopening this title resumes here.
         if (!isLiveSession && !isChannel247 && tmdbId > 0) {
             val p = player
-            if (p != null) Library.savePosition(resumeKey, p.currentPosition, p.duration.coerceAtLeast(0L))
+            if (p != null) {
+                val pos = p.currentPosition
+                val target = resumeTarget()
+                if (!(target > 30_000L && pos < 5_000L)) {
+                    Library.savePosition(resumeKey, pos, p.duration.coerceAtLeast(0L))
+                }
+            }
         }
         // In picture-in-picture the video must keep playing; outside it, leaving pauses as before.
         if (!isInPictureInPictureMode) player?.pause()
@@ -1679,6 +1705,12 @@ private data class SwitchFolder(
     /** Resume support: the saved position is applied once, and saved every few seconds while playing. */
     private val resumeKey: String by lazy { Library.positionKey(tmdbId, isSeries, season, episode) }
     @Volatile private var resumeApplied = false
+    /** The position to resume from, captured once so a source switch cannot lose it. */
+    private var resumeTargetMs = -1L
+    private fun resumeTarget(): Long {
+        if (resumeTargetMs < 0L) resumeTargetMs = Library.savedPosition(resumeKey)
+        return resumeTargetMs
+    }
     private var saveTicks = 0
     private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val playInfoTick = object : Runnable {
@@ -1691,7 +1723,13 @@ private data class SwitchFolder(
                     if (saveTicks % 5 == 0) {
                         val p = player
                         if (p != null) {
-                            Library.savePosition(resumeKey, p.currentPosition, p.duration.coerceAtLeast(0L))
+                            val pos = p.currentPosition
+                            val target = resumeTarget()
+                            // A freshly switched source sits at 0 before the resume seek lands; never let
+                            // that overwrite the position the viewer actually stopped at.
+                            if (!(target > 30_000L && pos < 5_000L)) {
+                                Library.savePosition(resumeKey, pos, p.duration.coerceAtLeast(0L))
+                            }
                         }
                     }
                 }
@@ -1699,6 +1737,38 @@ private data class SwitchFolder(
             }
         }
     }
+
+    /**
+     * Stall watchdog: after a bad buffering episode the player can keep start-stopping on a stale segment
+     * even when the network recovers. Re-preparing at the same position fixes it without a player restart.
+     */
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null && phase.value == Phase.PLAYING) {
+                if (p.playbackState == Player.STATE_BUFFERING) {
+                    if (bufferingSince == 0L) bufferingSince = SystemClock.elapsedRealtime()
+                    val stuckFor = SystemClock.elapsedRealtime() - bufferingSince
+                    if (stuckFor > 12_000L && stallRecoveries < 2) {
+                        stallRecoveries++
+                        val pos = p.currentPosition.coerceAtLeast(0L)
+                        Log.i(TAG, "stall recovery #$stallRecoveries at ${pos}ms")
+                        runCatching {
+                            p.stop()
+                            p.prepare()
+                            p.seekTo(pos)
+                            p.playWhenReady = true
+                        }
+                        bufferingSince = SystemClock.elapsedRealtime()
+                    }
+                } else {
+                    bufferingSince = 0L
+                }
+            }
+            stallHandler.postDelayed(this, 2_000L)
+        }
+    }
+    private val stallHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun sendPlayInfo(state: String) {
         val s = currentPlayable ?: return
@@ -1771,6 +1841,7 @@ private data class SwitchFolder(
         super.onDestroy()
         unregisterPipReceiver()
         playHandler.removeCallbacks(playInfoTick)
+        stallHandler.removeCallbacks(stallCheck)
         job?.cancel()
         sniffer.stop()
         player?.release()
@@ -2363,10 +2434,12 @@ private data class SwitchFolder(
                     if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
                     if (isLiveSession) {
                         CtrlButton(Ic.Next, "Channels") { panel.value = Panel.LIVE_SWITCH }
-                        CtrlButton(Ic.Info, if (tickerOn.value) "Scores on" else "Scores") {
-                            tickerOn.value = !tickerOn.value
-                            Library.Settings.scoresTicker = tickerOn.value
-                        }
+                    }
+                    // Scores strip: available in every player. This switch is session-scoped — it holds until
+                    // the app is restarted, then the Settings toggle takes over again.
+                    CtrlButton(Ic.Info, if (tickerOn.value) "Scores on" else "Scores") {
+                        tickerOn.value = !tickerOn.value
+                        PlayerSession.tickerOverride = tickerOn.value
                     }
                     CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
                     CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }
@@ -2842,4 +2915,12 @@ private data class SwitchFolder(
         private const val SNIFF_BUDGET_MS = 20_000L
         private const val RESOLVE_TIMEOUT_MS = 12_000L
     }
+}
+
+/**
+ * Per-session player switches. They hold for as long as the app process lives (so the switch in one player
+ * carries to the next), and vanish on restart — then the persisted Settings values take over again.
+ */
+object PlayerSession {
+    @Volatile var tickerOverride: Boolean? = null
 }
