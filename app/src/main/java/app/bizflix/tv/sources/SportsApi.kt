@@ -94,6 +94,20 @@ private const val READER = "https://r.jina.ai/"
         scoreboards.mapIndexed { i, (_, name) -> name to i }.toMap()
 
     /**
+     * ESPN badge URLs for the leagues we surface. Livescore rows arrive without a usable badge (its image
+     * CDN is blocked on this ISP), so the ticker borrows the ESPN logo for the same competition.
+     */
+    private val leagueBadges: Map<String, String> = mapOf(
+        "Premier League" to "https://a.espncdn.com/i/leaguelogos/soccer/500/23.png",
+        "La Liga" to "https://a.espncdn.com/i/leaguelogos/soccer/500/15.png",
+        "Serie A" to "https://a.espncdn.com/i/leaguelogos/soccer/500/12.png",
+        "Bundesliga" to "https://a.espncdn.com/i/leaguelogos/soccer/500/10.png",
+        "Ligue 1" to "https://a.espncdn.com/i/leaguelogos/soccer/500/9.png",
+        "Champions League" to "https://a.espncdn.com/i/leaguelogos/soccer/500/2.png",
+        "CAF Champions League" to "https://a.espncdn.com/i/leaguelogos/soccer/500/2391.png"
+    )
+
+    /**
      * Live + upcoming + recent matches, ordered: preferred leagues first, then LIVE, then upcoming.
      * ESPN's scoreboard is canonical but is blocked on some ISPs (notably in East Africa), so we
      * try the reachable Livescore public CDN feed first and fall back to ESPN when needed.
@@ -229,7 +243,7 @@ private const val READER = "https://r.jina.ai/"
                         link = null,
                         homeLogo = (t1?.get("Img") as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" },
                         awayLogo = (t2?.get("Img") as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" },
-                        leagueLogo = (stage["badgeUrl"] as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" }
+                        leagueLogo = leagueBadges[league] ?: (stage["badgeUrl"] as? String)?.let { "https://lsm-static-prod.livescore.com/medium/$it" }
                     )
                 } catch (_: Exception) {
                     // skip malformed event
