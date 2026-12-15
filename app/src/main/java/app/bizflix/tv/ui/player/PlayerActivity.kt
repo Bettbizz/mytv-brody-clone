@@ -1864,6 +1864,16 @@ private data class SwitchFolder(
         }
     }
 
+    /** Kickoff clock for scheduled ticker rows ("15:00"), from ESPN's ISO start time. */
+    private fun kickoff(iso: String?): String? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching {
+            java.time.OffsetDateTime.parse(iso)
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        }.getOrNull()
+    }
+
     @Composable
     private fun ScoresTicker(modifier: Modifier) {
         var list by remember { mutableStateOf<List<SportsApi.Match>>(emptyList()) }
@@ -1873,7 +1883,11 @@ private data class SwitchFolder(
             }
             // Live matches first; when nothing is in play, show the finished ones so the strip is never empty.
             val live = all.filter { it.state == "LIVE" }
-            list = if (live.isNotEmpty()) live else all.filter { it.state == "FINAL" }
+            val finished = all.filter { it.state == "FINAL" }
+            val next = all.filter { it.state == "SCHEDULED" }
+            // Live first, then results, then today's fixtures — so the strip always has something and
+            // keeps the ESPN rows (with their league badges) instead of dropping to the logo-less feed.
+            list = live.ifEmpty { finished }.ifEmpty { next }
         }
         // Two copies of the list give a seamless wrap: when the first copy has scrolled past, we jump back
         // exactly one copy and the same matches continue under the eye without a visible reset.
@@ -1921,7 +1935,11 @@ private data class SwitchFolder(
                             }
                             Text(m.league, color = BX.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
-                            Text("${m.home} ${m.homeScore}-${m.awayScore} ${m.away}", color = BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            val label = when (m.state) {
+                                "SCHEDULED" -> "${m.home} v ${m.away}" + (kickoff(m.startTime)?.let { "  $it" } ?: "")
+                                else -> "${m.home} ${m.homeScore}-${m.awayScore} ${m.away}"
+                            }
+                            Text(label, color = BX.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
