@@ -93,6 +93,8 @@ private val SIDEBAR_ACCENTS = mapOf(
     "My List" to Color(0xFFFFD166),
     "Exit" to Color(0xFFB7BBC7)
 )
+private val MOTION_VIOLET = Color(0xFFB57CFF)
+private val MOTION_CYAN = Color(0xFF36D9FF)
 
 /** How long focus must rest before anything is swapped (one D-pad press is ~110 ms). */
 private const val FOCUS_SETTLE_MS = 700L
@@ -186,7 +188,13 @@ fun ImmersiveBrowseScreen(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(BX.Bg)) {
+    val motion = section == Section.ANIMATION
+    BoxWithConstraints(
+        modifier.fillMaxSize().background(
+            if (motion) Brush.linearGradient(listOf(Color(0xFF100B2C), Color(0xFF171638), Color(0xFF070A18)))
+            else Brush.linearGradient(listOf(BX.Bg, BX.Bg))
+        )
+    ) {
         val compact = maxHeight < 620.dp
         val rail = if (compact) 74.dp else 90.dp
         val rowEdge = if (compact) 20.dp else 32.dp
@@ -245,6 +253,7 @@ fun ImmersiveBrowseScreen(
             hero = focusedHero,
             compact = compact,
             firstTileRequester = firstTileRequester,
+            motion = motion,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
@@ -443,18 +452,22 @@ private fun NavItem(
 // ---------------------------------------------------------------------------- billboard
 
 @Composable
-private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, modifier: Modifier = Modifier) {
+private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
         } else {
-            BillboardBody(hero, compact, firstTileRequester)
+            BillboardBody(hero, compact, firstTileRequester, motion)
         }
     }
 }
 
 @Composable
-private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null) {
+private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false) {
+        if (motion) {
+            Text("MOTION GALLERY  •  ANIMATION SPOTLIGHT", color = MOTION_CYAN,
+                fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+        }
         // Origin country for the focused title (cached TMDB detail), shown with its flag.
         var countries by remember(hero.key) {
             mutableStateOf<List<TmdbApi.CountryInfo>>(emptyList())
@@ -534,6 +547,22 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
             )
         }
 
+        if (motion) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS").forEachIndexed { i, label ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(14.dp)).background(
+                            if (i == 0) Brush.horizontalGradient(listOf(MOTION_VIOLET, MOTION_CYAN))
+                            else Brush.horizontalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .06f)))
+                        ).padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(label, color = if (i == 0) Color(0xFF100B2C) else BX.Ink2,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val req = firstTileRequester
             val downMod = if (req != null) Modifier.focusProperties { down = req } else Modifier
