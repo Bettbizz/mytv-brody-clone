@@ -500,7 +500,12 @@ private fun LiveTvScreen(
                     Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
                     val tabRowFocus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { delay(200); tabRowFocus.requestFocus() }
+                    LaunchedEffect(Unit) {
+                        repeat(20) {
+                            delay(100)
+                            tabRowFocus.requestFocus()
+                        }
+                    }
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(24.dp))
