@@ -92,6 +92,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private var previewKey: String = ""
     /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
     private var previewUrl: String? = null
+    private var kidsOnly = false
 
     /**
      * Fullscreen is the same preview stretched over the whole screen (queue #2): no second activity, no
@@ -139,6 +140,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         super.onCreate(savedInstanceState)
         Library.init(this)
         LiveTvRepository.ensureInit(this)
+        kidsOnly = intent.getBooleanExtra("kidsOnly", false)
 
         val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
@@ -154,7 +156,6 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         startPreview()
 
         val initialGenre = intent.getStringExtra("genre").orEmpty()
-        val kidsOnly = intent.getBooleanExtra("kidsOnly", false)
 
         setContent {
             BackHandler {
@@ -223,7 +224,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
     /** Next / previous channel inside the current line-up, with the "Switching to ..." notice. */
     private fun zap(delta: Int) {
-        val key = previewKey.ifBlank { Library.lastWatchedChannel ?: return }
+        val key = previewKey.ifBlank {
+            if (kidsOnly) Library.lastWatchedKids247 else Library.lastWatchedChannel247
+        } ?: return
         val provider = key.substringBefore(':')
         val index = key.substringAfter(':', "").toIntOrNull() ?: return
         lifecycleScope.launch {
@@ -247,8 +250,13 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val key = "$provider:$index"
         previewKey = key
         previewName = name
-        Library.lastWatchedChannel = key
-        Library.lastWatchedChannelName = name
+        if (kidsOnly) {
+            Library.lastWatchedKids247 = key
+            Library.lastWatchedKids247Name = name
+        } else {
+            Library.lastWatchedChannel247 = key
+            Library.lastWatchedChannel247Name = name
+        }
         loadPreview(key, name)
     }
 
@@ -279,7 +287,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
     /** Fullscreen button on the preview: open the tuned channel in the full player. */
     private fun openFullScreen() {
-        val key = previewKey.ifBlank { Library.lastWatchedChannel ?: return }
+        val key = previewKey.ifBlank {
+            if (kidsOnly) Library.lastWatchedKids247 else Library.lastWatchedChannel247
+        } ?: return
         // Stop the preview before handing off: otherwise the same channel plays twice (preview
         // audio/video underneath, player on top) and both decoders fight for bandwidth.
         previewPlayer?.pause()
@@ -301,8 +311,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     }
 
     private fun startPreview() {
-        val key = Library.lastWatchedChannel ?: return
-        val name = Library.lastWatchedChannelName
+        val key = if (kidsOnly) Library.lastWatchedKids247 else Library.lastWatchedChannel247
+        val name = if (kidsOnly) Library.lastWatchedKids247Name else Library.lastWatchedChannel247Name
+        if (key == null) return
         previewKey = key
         previewName = name ?: "Select a channel"
         loadPreview(key, name)

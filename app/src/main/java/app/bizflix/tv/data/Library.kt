@@ -211,6 +211,23 @@ object Library {
         get() = prefs.getString("last_watched_channel_name", null)
         set(v) { prefs.edit().putString("last_watched_channel_name", v).apply() }
 
+    /** Separate resume slots for the normal 24/7 hub and the Kids-only 24/7 hub. */
+    var lastWatchedChannel247: String?
+        get() = prefs.getString("last_watched_channel_247", null)
+        set(v) { prefs.edit().putString("last_watched_channel_247", v).apply(); version++ }
+
+    var lastWatchedChannel247Name: String?
+        get() = prefs.getString("last_watched_channel_247_name", null)
+        set(v) { prefs.edit().putString("last_watched_channel_247_name", v).apply() }
+
+    var lastWatchedKids247: String?
+        get() = prefs.getString("last_watched_kids_247", null)
+        set(v) { prefs.edit().putString("last_watched_kids_247", v).apply(); version++ }
+
+    var lastWatchedKids247Name: String?
+        get() = prefs.getString("last_watched_kids_247_name", null)
+        set(v) { prefs.edit().putString("last_watched_kids_247_name", v).apply() }
+
     /**
      * The screen the user was last on: "home", "live_hub" (Live TV hub) or "live_player"
      * (full-screen live channel). On a cold start we reopen Live TV — and the channel itself
