@@ -16,8 +16,8 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `c6d2445` (the Dossier paused screen). Earlier tags: **v214** = `4acbc3b` (skip highlight + subtitles Off). |
-| Installed on TV | **v212** (`48fb8ee`, live-sports retry, verified live). v210 = #5/#6/#7/#8. v213 (`2a4039f`) and v214 (`4acbc3b`) are built and downloaded but **not installed yet**; v215 is the Dossier. |
+| Remote head | `dd08b86` (v216 backdrop race fix + ARMv7 APK slimming), with newer local unpushed fixes for frozen billboard state and D-pad gating. |
+| Installed on TV | **v216** (`dd08b86`, installed and verified). v216 starts normally and the ARMv7-only APK runs on the target TV. v215 carried the Dossier; v216 includes it. |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
 
@@ -359,6 +359,38 @@ thread and is optional - the screen renders with whatever has arrived.
 bright frame, that the facts line doesn't overflow at TV width, focus landing on `Resume` every time,
 and that pausing a live channel (media play/pause key) shows the live variant.
 
+### 2.12 Backdrop and billboard focus contract (v216 verified; follow-up local fix)
+
+The intended behavior is stricter than “freeze only the backdrop.” The billboard title, synopsis,
+metadata, and backdrop are one frozen selection:
+
+- While focus is in **Trending** or **Continue Watching**, the focused tile may replace all three.
+- When focus moves to any other row, only the tile focus ring moves. The billboard selection and its
+  backdrop do not change at all.
+- OK on a non-eligible tile still opens that tile's details/player.
+- Returning to Trending or Continue Watching resumes selection updates.
+
+v216 was installed and tested on the TV. It confirmed the backdrop stayed frozen when focus moved
+into `My List`, but the billboard still followed `Wildwood`; that was not the requested behavior.
+The local follow-up changes separate `focusedHero` from row focus and only submit a new billboard
+candidate for `trending` / `continue`. This follow-up is not yet pushed or installed.
+
+### 2.13 D-pad overshoot / extra navigation steps (local follow-up, not shipped)
+
+The owner reports that three fast steps can sometimes produce an extra step or more. The existing
+110 ms throttle was still admitting roughly nine directional events per second, faster than this
+1 GB TV can keep Compose focus and LazyRow layout in sync.
+
+Local fix in `ui/common/TvActivity.kt`:
+
+- first DOWN for a direction is admitted immediately as one step;
+- duplicate DOWN repeats from the same held press are blocked for 360 ms;
+- sustained hold repeats are admitted at most every 190 ms;
+- matching UP clears that direction's press state.
+
+The local source compiles successfully, but this has not yet been pushed, built as a release, or
+tested on the TV. The next TV test must cover three quick RIGHT/DOWN presses and a one-second hold.
+
 ---
 
 ## 3. What landed while the session was paused (do not redo)
@@ -403,7 +435,9 @@ recovery (`48fb8ee`, see 2.2b).
 | 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b). Investigated: the **Sky pack has no cross-provider alternates** (see 2.10) - the real failover is re-mint + retry, which already ships |
 | 12 | Player: Skip Recap / Intro / Credits should be highlighted when they appear | **DONE (code)** - the skip offer takes focus on arrival and OK runs it instead of opening the controls (see 2.8) |
 | 13 | Subtitles: switching them off "still malfunctions" (owner report, 2026-12-16) | **FIXED (code)** - a stale text override was left behind and "on by default" re-applied it on every retry/re-resolve (see 2.8) |
-| 14 | **Paused screen: the Dossier** (owner picked the design, 2026-12-16) | **DONE (code, `c6d2445`)** - pausing now swaps in a different screen: info on the left, the paused frame framed and stamped on the right; live gets the red behind-live window and "Back to live". See 2.11 |
+| 14 | **Paused screen: the Dossier** (owner picked the design, 2026-12-16) | **DONE (code, `c6d2445`)** - pausing now swaps in a different screen: info on the left, the paused frame framed and stamped on the right; live gets the red behind-live window and "Back to live". See 2.11; TV visual verification still pending because the tested title did not resolve to a frame |
+| 15 | **Backdrop + billboard freeze outside Trending/Continue** | **LOCAL FIX READY** - v216 proved backdrop-only freezing but billboard still changed on My List; local candidate gating now freezes both until focus returns to Trending/Continue. Not pushed/installed. See 2.12 |
+| 16 | **D-pad extra-step / overshoot** | **LOCAL FIX READY** - replace 110 ms throttle with per-press gating and slower hold-repeat (360 ms initial delay, 190 ms interval). Compile passes; TV test pending. See 2.13 |
 | T | **Remote-press trace** - owner asked to be reminded | **CAPTURED** - see 2.9; 27 presses in the player for one movie. Captures still live in case the owner wants another session |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
