@@ -20,18 +20,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -425,6 +429,7 @@ private fun LiveTvScreen(
     var sports by remember { mutableStateOf<List<NuvioSportsApi.Match>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val firstTab = remember { FocusRequester() }
+    val listFocus = remember { FocusRequester() }
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
     // ChannelFilter.version is a key so unticking a folder in Settings refreshes a live screen.
@@ -456,7 +461,6 @@ private fun LiveTvScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
-        // Fullscreen is the same PlayerView growing to the whole screen: one player, one surface, no reload.
         val fullH = maxHeight
         val previewH by animateDpAsState(
             targetValue = if (expanded) fullH else 400.dp,
@@ -512,78 +516,193 @@ private fun LiveTvScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(if (loading) "Loading..." else "${channels.size} channels", color = BX.Ink2, fontSize = 13.sp)
+                    Text(if (loading) "Loading..." else if (tab == Tab247.SPORTS) "${sports.size} matches" else "${channels.size} channels", color = BX.Ink2, fontSize = 13.sp)
                 }
 
                 Spacer(Modifier.height(12.dp))
 
                 when (tab) {
-                    Tab247.ALWAYS_ON -> {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            lazyItems(genres, key = { it }) { g ->
-                                var f by remember(g) { mutableStateOf(false) }
-                                Box(
-                                    Modifier
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(if (g == genre) BX.Ink else Color.White.copy(alpha = 0.07f))
-                                        .border(2.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(18.dp))
-                                        .onFocusChanged { f = it.isFocused }
-                                        .clickable { genre = g }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(g, color = if (g == genre) BX.Black else BX.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                    Tab247.LIVE -> {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            lazyItems(LiveFilter.entries, key = { it.name }) { option ->
-                                var f by remember(option) { mutableStateOf(false) }
-                                Box(
-                                    Modifier
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(if (filter == option) BX.Ink else Color.White.copy(alpha = 0.07f))
-                                        .border(2.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(18.dp))
-                                        .onFocusChanged { f = it.isFocused }
-                                        .clickable { filter = option }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(option.label, color = if (filter == option) BX.Black else BX.Ink2, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
                     Tab247.SPORTS -> {
+                        // Sports tab: vertical match list
                         Spacer(Modifier.height(4.dp))
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                LazyVerticalGrid(
-                    modifier = Modifier.weight(1f),
-                    columns = GridCells.Adaptive(196.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(bottom = 40.dp)
-                ) {
-                    if (loading) {
-                        gridItems((0 until 18).toList()) {
-                            Box(Modifier.height(118.dp).clip(RoundedCornerShape(12.dp)).background(BX.Panel))
-                        }
-                    } else {
-                        if (tab == Tab247.SPORTS) {
-                            gridItems(sports, key = { m -> m.id }) { match ->
-                                SportsMatchCard(match) { onMatch(match) }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 40.dp)
+                        ) {
+                            if (loading) {
+                                repeat(12) { idx ->
+                                    item(key = idx) {
+                                        Box(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(8.dp)).background(BX.Panel))
+                                    }
+                                }
+                            } else {
+                                sports.forEachIndexed { index, match ->
+                                    item(key = match.id) {
+                                        SportsMatchCard(match) { onMatch(match) }
+                                    }
+                                }
                             }
-                        } else {
-                            gridItems(channels, key = { ch -> "${ch.first}:${ch.second}" }) { c ->
-                                ChannelTile(c) { onPreview(c) }
+                        }
+                    }
+                    else -> {
+                        // Option 2 Compact Guide: two-pane layout
+                        Row(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // LEFT: Channel/Match List (30% width)
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.3f)
+                                    .fillMaxHeight()
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Genre/Filter chips
+                                if (tab == Tab247.ALWAYS_ON) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        lazyItems(genres, key = { it }) { g ->
+                                            var f by remember(g) { mutableStateOf(false) }
+                                            Box(
+                                                Modifier
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(if (g == genre) BX.Ink else Color.White.copy(alpha = 0.06f))
+                                                    .border(1.5.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(16.dp))
+                                                    .onFocusChanged { f = it.isFocused }
+                                                    .clickable { genre = g }
+                                                    .padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(g, color = if (g == genre) BX.Black else BX.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        lazyItems(LiveFilter.entries, key = { it.name }) { option ->
+                                            var f by remember(option) { mutableStateOf(false) }
+                                            Box(
+                                                Modifier
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(if (filter == option) BX.Ink else Color.White.copy(alpha = 0.06f))
+                                                    .border(1.5.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(16.dp))
+                                                    .onFocusChanged { f = it.isFocused }
+                                                    .clickable { filter = option }
+                                                    .padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(option.label, color = if (filter == option) BX.Black else BX.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+
+                                // Channel list - vertical, compact
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (loading) {
+                                        repeat(10) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .height(56.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(BX.Panel)
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else {
+                                        channels.forEachIndexed { idx, (provider, index, ch) ->
+                                            CompactChannelRow(
+                                                channel = ch,
+                                                provider = provider,
+                                                index = index,
+                                                selected = false,
+                                                onClick = { onPreview(Triple(provider, index, ch)) },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(if (idx == 0) Modifier.focusRequester(listFocus) else Modifier)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // RIGHT: Preview Panel (70% width)
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.7f)
+                                    .fillMaxHeight()
+                                    .background(Color(0xFF0E1016).copy(alpha = 0.85f))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Preview header
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        sceneName,
+                                        color = Color.White,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (muted) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(BX.Red)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text("MUTED", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                        }
+                                    }
+                                }
+
+                                // Preview video
+                                Preview247(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    player = player,
+                                    sceneName = sceneName,
+                                    muted = muted,
+                                    expanded = false,
+                                    zapHint = zapHint,
+                                    onToggleMute = onToggleMute,
+                                    onFullScreen = onFullScreen
+                                )
+
+                                // Quick info
+                                if (!channels.isEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("PROVIDER", color = BX.Ink2, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                                        Text(
+                                            channels.firstOrNull()?.first ?: "—",
+                                            color = BX.Ink,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (channels.size > 1) {
+                                            Text("${channels.size} channels available", color = BX.Ink2, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -650,6 +769,86 @@ private fun ChannelTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun CompactChannelRow(
+    channel: LiveChannel,
+    provider: String,
+    index: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember("${provider}:${index}") { mutableStateOf(false) }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                when {
+                    focused -> Color.White.copy(alpha = 0.18f)
+                    selected -> BX.Ink.copy(alpha = 0.12f)
+                    else -> Color(0xFF1A1D24)
+                }
+            )
+            .border(
+                if (focused) 2.dp else 1.dp,
+                if (focused) BX.Red else Color.White.copy(alpha = 0.05f),
+                RoundedCornerShape(8.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Logo
+            channel.logo?.let { logo ->
+                AsyncImage(
+                    model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                        .data(logo)
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            // Name and source
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    channel.name,
+                    color = if (focused) Color.White else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    provider.replace("_", " ").uppercase(),
+                    color = if (focused) Color.White.copy(alpha = 0.7f) else BX.Ink2,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            // Selected indicator
+            if (selected) {
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(BX.Red)
+                )
+            }
+        }
     }
 }
 
