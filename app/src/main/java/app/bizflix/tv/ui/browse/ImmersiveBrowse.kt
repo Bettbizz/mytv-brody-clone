@@ -42,8 +42,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -61,8 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.request.ImageRequest
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -128,11 +124,12 @@ fun ImmersiveBrowseScreen(
     // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
     LaunchedEffect(pendingHero?.key, focusedRowId) {
         val h = pendingHero ?: return@LaunchedEffect
+        val rowId = focusedRowId
         if (focusedHero == null) focusedHero = h else { delay(FOCUS_SETTLE_MS); focusedHero = h }
         // The backdrop follows the ROW the viewer is browsing, not the tile: only Trending and
         // Continue Watching move it, so stepping through the other rows leaves the last Trending /
         // Continue artwork frozen on screen - even when the same title also sits in those rows.
-        if (focusedRowId in BACKDROP_ROWS) backdropUrl = h.backdropUrl
+        if (rowId in BACKDROP_ROWS) backdropUrl = h.backdropUrl
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -247,12 +244,17 @@ fun ImmersiveBrowseScreen(
                     edge = rowEdge,
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
-                    onFocusHero = { h ->
+                    onFocusHero = { rowId, h ->
                         // Ignore the auto/programmatic focus at load so the default Trending
                         // billboard stays until the user actually navigates the rows.
-                        if (System.currentTimeMillis() >= settleUntil) pendingHero = h
+                        if (System.currentTimeMillis() >= settleUntil) {
+                            // Set the row and tile as one state transition. Separate parent/child
+                            // focus callbacks race on Android TV and could apply a tile's
+                            // backdrop using the row that was focused just before it.
+                            focusedRowId = rowId
+                            pendingHero = h
+                        }
                     },
-                    onRowFocused = { focusedRowId = row.id },
                     onTitleClick = if (row.id == "mylist") ({ onSection(Section.LIST) }) else null
                 )
             }
@@ -535,33 +537,12 @@ private fun BrowseRow(
     edge: Dp,
     compact: Boolean,
     firstTileRequester: FocusRequester?,
-    onFocusHero: (Hero) -> Unit,
-    onRowFocused: () -> Unit,
+    onFocusHero: (String, Hero) -> Unit,
     onTitleClick: (() -> Unit)? = null
 ) {
     Column(
-        Modifier.onFocusChanged { if (it.hasFocus) onRowFocused() },
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Start decoding this row's posters as soon as Compose prefetches the row, so they are
-        // ready by the time it scrolls into view (Brody-style ahead-of-scroll loading).
-        val ctx = LocalContext.current
-        val density = LocalDensity.current
-        LaunchedEffect(row.id) {
-            val loader = ctx.imageLoader
-            row.tiles.asSequence()
-                .filter { it.kind != TileKind.HUB }
-                .take(12)
-                .forEach { t ->
-                    val url = t.imageUrl ?: return@forEach
-                    val size = tileSize(t.kind)
-                    val w = with(density) { size.first.roundToPx() }
-                    val h = with(density) { size.second.roundToPx() }
-                    loader.enqueue(
-                        ImageRequest.Builder(ctx).data(url).size(w, h).build()
-                    )
-                }
-        }
         if (onTitleClick == null) {
             Text(
                 text = row.title,
@@ -613,7 +594,7 @@ private fun BrowseRow(
                 TileView(
                     tile = tile,
                     requester = if (index == 0) firstTileRequester else null,
-                    onFocusHero = onFocusHero
+                 onFocusHero = { hero -> onFocusHero(row.id, hero) }
                 )
             }
         }

@@ -42,6 +42,12 @@ android {
         applicationId = "app.bizflix.tv"
         minSdk = 26
         targetSdk = 34
+        // The owner's Vitron TV is ARMv7. Do not ship unused arm64/x86 FFmpeg
+        // binaries in the sideload APK (about 4 MB saved); this app is not a
+        // Play multi-ABI package and the target hardware is fixed.
+        ndk {
+            abiFilters += "armeabi-v7a"
+        }
         // CI passes -PbuildNumber=<run number>; keep versionName in sync with the release tag (vNN).
         val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
         versionCode = buildNumber
