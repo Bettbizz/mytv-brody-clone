@@ -85,7 +85,7 @@ fun KidsStoryScreen(
     val heroTile = trailStories.firstOrNull { it.key == selectedStoryKey } ?: trailStories.firstOrNull()
 
     val readRequester = remember { FocusRequester() }
-    val firstTrailRequester = remember { FocusRequester() }
+    val selectedTrailRequester = remember { FocusRequester() }
     val hasTrails = trails.isNotEmpty()
 
     // Start on Read, the primary action. All other navigation is explicit below so
@@ -174,7 +174,7 @@ fun KidsStoryScreen(
                         compact = compact,
                         modifier = Modifier
                             .focusRequester(readRequester)
-                            .focusProperties { if (hasTrails) down = firstTrailRequester },
+                            .focusProperties { if (hasTrails) down = selectedTrailRequester },
                         onClick = { heroTile?.hero?.onPlay?.invoke() }
                     )
                     StoryButton(
@@ -182,7 +182,7 @@ fun KidsStoryScreen(
                         icon = Ic.Info,
                         filled = false,
                         compact = compact,
-                        modifier = Modifier.focusProperties { if (hasTrails) down = firstTrailRequester },
+                        modifier = Modifier.focusProperties { if (hasTrails) down = selectedTrailRequester },
                         onClick = { heroTile?.hero?.onInfo?.invoke() }
                     )
                 }
@@ -212,7 +212,7 @@ fun KidsStoryScreen(
                             selected = row.id == activeRow?.id,
                             compact = compact,
                             modifier = Modifier
-                                .then(if (index == 0) Modifier.focusRequester(firstTrailRequester) else Modifier)
+                                .then(if (row.id == activeRow?.id) Modifier.focusRequester(selectedTrailRequester) else Modifier)
                                 .focusProperties { up = readRequester },
                             onClick = {
                                 selectedTrailId = row.id
@@ -237,7 +237,7 @@ fun KidsStoryScreen(
                         StoryCard(
                             tile = story,
                             compact = compact,
-                            modifier = Modifier.focusProperties { up = firstTrailRequester },
+                            modifier = Modifier.focusProperties { up = selectedTrailRequester },
                             onFocus = {
                                 selectedStoryKey = story.key
                                 selectedTrailId = activeRow?.id
