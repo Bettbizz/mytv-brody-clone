@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -237,7 +238,10 @@ fun ImmersiveBrowseScreen(
         val edge = rail + rowEdge
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-        val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.40f
+    val special = motion || kids
+    val rowsTop = if (special) {
+        if (compact) maxHeight * 0.68f else maxHeight * 0.52f
+    } else if (compact) maxHeight * 0.56f else maxHeight * 0.40f
 
         if (kids) {
             // Quiet night-sky detail: decorative only, no animation or input surface.
@@ -310,6 +314,18 @@ fun ImmersiveBrowseScreen(
                 .height(rowsTop - billboardTop - 8.dp)
         )
 
+        if (filterLabels.isNotEmpty()) {
+            FilterStrip(
+                labels = filterLabels,
+                selected = selectedFilter,
+                motion = motion,
+                onSelect = { selectedFilter = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = edge, top = rowsTop - 54.dp)
+            )
+        }
+
         // ---------- rows ----------
         LazyColumn(
             state = listState,
@@ -371,6 +387,48 @@ fun ImmersiveBrowseScreen(
             onSettings = actions.openSettings,
             onExit = onExit
         )
+    }
+}
+
+@Composable
+private fun FilterStrip(
+    labels: List<String>,
+    selected: String,
+    motion: Boolean,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        labels.forEach { label ->
+            val active = label == selected
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        when {
+                            active && motion -> Brush.horizontalGradient(listOf(MOTION_VIOLET, MOTION_CYAN))
+                            active -> Brush.horizontalGradient(listOf(KIDS_MINT, KIDS_GOLD))
+                            else -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = .16f), Color.White.copy(alpha = .07f)))
+                        }
+                    )
+                    .border(if (active) 1.dp else 0.dp, if (motion) MOTION_CYAN else KIDS_MINT, RoundedCornerShape(16.dp))
+                    .clickable { onSelect(label) }
+                    .focusable()
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    label,
+                    color = if (active) Color(0xFF071A35) else BX.Ink2,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+            }
+        }
     }
 }
 
