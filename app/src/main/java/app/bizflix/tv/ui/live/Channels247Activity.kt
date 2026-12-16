@@ -663,12 +663,6 @@ private fun Preview247(
                     Text(zapHint, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Text(
-                "← →  channel   ·   OK  sound   ·   MENU  player   ·   BACK  back",
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)
-            )
         } else {
             Row(
                 Modifier.align(Alignment.BottomEnd).padding(16.dp),

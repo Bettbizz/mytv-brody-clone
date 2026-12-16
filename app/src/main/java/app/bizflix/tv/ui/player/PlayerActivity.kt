@@ -1758,7 +1758,7 @@ private data class SwitchFolder(
                         // Recap / Credits) instead of toggling play and opening the controls.
                         skip()
                     } else if (isLiveSession) {
-                        loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH
+                        overlay.value = true
                     } else {
                         if (p.isPlaying) p.pause() else p.play(); overlay.value = true
                     }
@@ -1767,8 +1767,7 @@ private data class SwitchFolder(
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (down) {
-                    if (isLiveSession) { loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH }
-                    else { seekBy(-10_000); overlay.value = true }
+                    overlay.value = true
                 }
                 true
             }
@@ -1921,7 +1920,12 @@ private data class SwitchFolder(
                     // A re-resolve / source swap is already running. Give it a clean window instead of
                     // escalating on top of it.
                     bufferingSince = 0L
-                } else if (p.playbackState == Player.STATE_BUFFERING) {
+                } else if (p.playbackState == Player.STATE_BUFFERING ||
+                    // Some live HLS providers leave Media3 in READY/isPlaying while the last
+                    // decoded frame is frozen. Treat an unchanged live position as a stall too;
+                    // otherwise the watchdog kept resetting forever and the viewer got no error.
+                    (isLiveSession && p.isPlaying)
+                ) {
                     if (bufferingSince == 0L) bufferingSince = SystemClock.elapsedRealtime()
                     if (SystemClock.elapsedRealtime() - bufferingSince > 12_000L) {
                         bufferingSince = SystemClock.elapsedRealtime()

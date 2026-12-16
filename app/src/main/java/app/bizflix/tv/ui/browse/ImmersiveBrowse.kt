@@ -51,6 +51,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +87,8 @@ private val BACKDROP_ROWS = setOf("trending", "continue")
 private const val FOCUS_SETTLE_MS = 700L
 
 private data class FocusCandidate(val rowId: String, val hero: Hero)
+
+private enum class RowMove { LEFT, RIGHT }
 
 /**
  * The immersive home screen: a pinned billboard that follows tile focus, Netflix-style
@@ -549,6 +555,11 @@ private fun BrowseRow(
     onFocusHero: (String, Hero) -> Unit,
     onTitleClick: (() -> Unit)? = null
 ) {
+    var focusedIndex by remember(row.id) { mutableStateOf<Int?>(null) }
+    var movePending by remember(row.id) { mutableStateOf(false) }
+    val tileRequesters = remember(row.id, row.tiles.size) {
+        List(row.tiles.size) { FocusRequester() }
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -594,7 +605,25 @@ private fun BrowseRow(
             }
         }
         LazyRow(
-            modifier = Modifier.height(if (compact) 156.dp else 170.dp),
+            modifier = Modifier
+                .height(if (compact) 156.dp else 170.dp)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val move = when (event.key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> RowMove.LEFT
+                        androidx.compose.ui.input.key.Key.DirectionRight -> RowMove.RIGHT
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (movePending) return@onPreviewKeyEvent true
+                    val current = focusedIndex ?: return@onPreviewKeyEvent false
+                    val target = if (move == RowMove.LEFT) current - 1 else current + 1
+                    if (target !in row.tiles.indices) return@onPreviewKeyEvent false
+                    movePending = true
+                    runCatching { tileRequesters[target].requestFocus() }
+                    // The explicit requester is the one and only navigation operation. Do not
+                    // also let Compose's default focus search process this same event.
+                    true
+                },
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge),
             verticalAlignment = Alignment.CenterVertically
@@ -602,8 +631,13 @@ private fun BrowseRow(
             itemsIndexed(row.tiles, key = { _, tile -> tile.key }) { index, tile ->
                 TileView(
                     tile = tile,
-                    requester = if (index == 0) firstTileRequester else null,
-                 onFocusHero = { hero -> onFocusHero(row.id, hero) }
+                    requester = if (index == 0 && firstTileRequester != null) firstTileRequester
+                    else tileRequesters[index],
+                 onFocusHero = { hero ->
+                     focusedIndex = index
+                     movePending = false
+                     onFocusHero(row.id, hero)
+                 }
                 )
             }
         }
