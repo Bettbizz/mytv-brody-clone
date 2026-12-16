@@ -2,7 +2,7 @@ package app.bizflix.tv.ui.live
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.KeyEvent
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -60,6 +60,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -203,28 +208,28 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
      *   OK            mute / unmute
      *   BACK          shrink back to the grid (nothing is re-created)
      */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         if (!expanded) return super.dispatchKeyEvent(event)
-        if (event.action != KeyEvent.ACTION_DOWN) {
+        if (event.action != AndroidKeyEvent.ACTION_DOWN) {
             // Swallow the ups of the keys we handled so nothing double-fires.
             return when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU -> true
+                AndroidKeyEvent.KEYCODE_BACK, AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_MENU -> true
                 else -> super.dispatchKeyEvent(event)
             }
         }
         return when (event.keyCode) {
-            KeyEvent.KEYCODE_BACK -> { expanded = false; true }
-            KeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+            AndroidKeyEvent.KEYCODE_BACK -> { expanded = false; true }
+            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
+            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
+            AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
                 previewMuted = !previewMuted
                 previewPlayer?.volume = if (previewMuted) 0f else 1f
                 true
             }
             // The rich player (subtitles, scores ticker, channel folders, live sports) is still one key away.
-            KeyEvent.KEYCODE_MENU -> { openFullScreen(); true }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> true
+            AndroidKeyEvent.KEYCODE_MENU -> { openFullScreen(); true }
+            AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN -> true
             else -> super.dispatchKeyEvent(event)
         }
     }
@@ -507,6 +512,14 @@ private fun LiveTvScreen(
                                     .background(if (tab == t) BX.Ink else Color.Transparent)
                                     .border(if (f) 2.dp else 0.dp, BX.Red, RoundedCornerShape(20.dp))
                                     .onFocusChanged { f = it.isFocused }
+                                    .onKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                                        ) {
+                                            tab = t
+                                            true
+                                        } else false
+                                    }
                                     .clickable { tab = t }
                                     .padding(horizontal = 18.dp),
                                 contentAlignment = Alignment.Center
