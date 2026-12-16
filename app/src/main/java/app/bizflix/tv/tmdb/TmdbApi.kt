@@ -82,7 +82,8 @@ class TmdbApi {
         val voteAverage: Double? = null,
         val genreIds: List<Int>? = null,
         val mediaType: String? = null,
-        val popularity: Double? = null
+        val popularity: Double? = null,
+        val originalLanguage: String? = null
     ) {
         val posterUrl: String? get() = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" }
         val year: Int? get() = releaseDate?.take(4)?.toIntOrNull() ?: firstAirDate?.take(4)?.toIntOrNull()
@@ -199,7 +200,8 @@ class TmdbApi {
                     voteAverage = (map["vote_average"] as? Number)?.toDouble(),
                     genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
                     mediaType = forceType ?: (map["media_type"] as? String),
-                    popularity = (map["popularity"] as? Number)?.toDouble()
+                    popularity = (map["popularity"] as? Number)?.toDouble(),
+                    originalLanguage = map["original_language"] as? String
                 )
             } catch (e: Exception) { null }
         }
@@ -217,6 +219,23 @@ class TmdbApi {
     fun upcoming(): List<Title> = fetchList("/movie/upcoming?api_key=$apiKey", "movie")
     fun moviesByGenre(genreId: Int): List<Title> = fetchList("/discover/movie?api_key=$apiKey&with_genres=$genreId", "movie")
     fun seriesByGenre(genreId: Int): List<Title> = fetchList("/discover/tv?api_key=$apiKey&with_genres=$genreId", "tv")
+
+    /** Family/Animation movies with a G or PG US certificate and no mature genres. */
+    fun kidsMovies(): List<Title> = fetchList(
+        "/discover/movie?api_key=$apiKey&with_genres=10751%7C16" +
+            "&certification_country=US&certification.lte=PG" +
+            "&without_genres=28,80,27,53,10752,10749,10759" +
+            "&include_adult=false&sort_by=popularity.desc",
+        "movie"
+    )
+
+    /** Series carrying TMDB's dedicated Kids genre, excluding mature/action genres. */
+    fun kidsSeries(): List<Title> = fetchList(
+        "/discover/tv?api_key=$apiKey&with_genres=10762" +
+            "&without_genres=80,27,53,10752,10759,10768" +
+            "&include_adult=false&sort_by=popularity.desc",
+        "tv"
+    )
     fun similar(id: Int, isTv: Boolean): List<Title> =
         fetchList("/${if (isTv) "tv" else "movie"}/$id/recommendations?api_key=$apiKey", if (isTv) "tv" else "movie")
 
@@ -409,7 +428,8 @@ class TmdbApi {
                 voteAverage = (map["vote_average"] as? Number)?.toDouble(),
                 genreIds = (map["genre_ids"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() },
                 mediaType = forceType ?: (map["media_type"] as? String),
-                popularity = (map["popularity"] as? Number)?.toDouble()
+                popularity = (map["popularity"] as? Number)?.toDouble(),
+                originalLanguage = map["original_language"] as? String
             )
         } catch (e: Exception) {
             null

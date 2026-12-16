@@ -25,7 +25,8 @@ data class Hero(
     val onInfo: (() -> Unit)? = null,
     val saved: Library.Saved? = null,
     val year: Int? = null,
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val originalLanguage: String? = null
 )
 
 data class Tile(
@@ -80,7 +81,8 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
         tmdbId = id,
         isTv = isTv,
         year = year,
-        genres = genreNames.take(2),
+        genres = genreNames,
+        originalLanguage = originalLanguage,
         onPlay = { actions.play(title, season, episode) },
         onInfo = { actions.openDetails(title) },
         saved = Library.savedFrom(title)
