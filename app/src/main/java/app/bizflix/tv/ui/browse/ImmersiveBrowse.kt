@@ -128,6 +128,12 @@ fun ImmersiveBrowseScreen(
     modifier: Modifier = Modifier
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
+    if (section == Section.KIDS) {
+        KidsStoryScreen(rows = visibleRows, onSection = onSection, onSearch = actions.search,
+            onChannels247 = actions.openChannels247, onSettings = actions.openSettings, onExit = onExit,
+            modifier = modifier)
+        return
+    }
     val filterLabels = when (section) {
         Section.ANIMATION -> listOf("ALL", "FILMS", "SERIES", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS")
         Section.KIDS -> listOf("ALL", "MOVIES", "SERIES", "FAMILY", "ADVENTURE", "COMEDY", "LEARNING", "BEDTIME")
@@ -454,7 +460,7 @@ private fun FilterStrip(
 // ---------------------------------------------------------------------------- sidebar
 
 @Composable
-private fun Sidebar(
+internal fun Sidebar(
     section: Section,
     compact: Boolean,
     topPad: Dp,
