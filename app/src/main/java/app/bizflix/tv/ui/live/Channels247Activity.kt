@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -498,11 +499,15 @@ private fun LiveTvScreen(
                     Spacer(Modifier.width(14.dp))
                     Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
+                    val tabRowFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { delay(200); tabRowFocus.requestFocus() }
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color.White.copy(alpha = 0.07f))
                             .padding(3.dp)
+                            .focusable()
+                            .focusRequester(tabRowFocus)
                             .onKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown) {
                                     when (event.key) {
