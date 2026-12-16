@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +69,7 @@ import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
+import app.bizflix.tv.sources.NuvioSportsApi
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -175,6 +177,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                     initialGenre = initialGenre,
                     kidsOnly = kidsOnly,
                     onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
+                    onMatch = { playNuvioMatch(it) },
                     onFullScreen = { expanded = true },
                     player = previewPlayer,
                     sceneName = previewName,
@@ -258,6 +261,20 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             Library.lastWatchedChannel247Name = name
         }
         loadPreview(key, name)
+    }
+
+    private fun playNuvioMatch(match: NuvioSportsApi.Match) {
+        lifecycleScope.launch {
+            val stream = NuvioSportsApi.resolveMatch(match.id) ?: return@launch
+            startActivity(Intent(this@Channels247Activity, PlayerActivity::class.java).apply {
+                putExtra("tmdb_id", -1)
+                putExtra("name", match.title)
+                putExtra("is_series", false)
+                putExtra("channel247", true)
+                putExtra("directUrl", stream.url)
+                stream.mimeType?.let { putExtra("mime", it) }
+            })
+        }
     }
 
     private fun loadPreview(key: String, name: String?) {
@@ -372,7 +389,7 @@ private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
     }
 }
 
-private enum class Tab247(val label: String) { ALWAYS_ON("24/7"), LIVE("LiveTV") }
+private enum class Tab247(val label: String) { ALWAYS_ON("24/7"), LIVE("LiveTV"), SPORTS("Sports") }
 
 private enum class LiveFilter(val label: String, val providers: List<String>) {
     SPORTS("Sports", listOf("UK_SPORTS", "WORLD_SPORTS", "SPORTS_WORLD", "FREE_SPORTS")),
@@ -389,6 +406,7 @@ private fun LiveTvScreen(
     initialGenre: String = "",
     kidsOnly: Boolean = false,
     onPreview: (Triple<String, Int, LiveChannel>) -> Unit,
+    onMatch: (NuvioSportsApi.Match) -> Unit,
     onFullScreen: () -> Unit,
     player: ExoPlayer?,
     sceneName: String,
@@ -404,6 +422,7 @@ private fun LiveTvScreen(
     var filter by remember { mutableStateOf(LiveFilter.SPORTS) }
     var genre by remember { mutableStateOf(initial) }
     var channels by remember { mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList()) }
+    var sports by remember { mutableStateOf<List<NuvioSportsApi.Match>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val firstTab = remember { FocusRequester() }
 
@@ -411,10 +430,14 @@ private fun LiveTvScreen(
     // ChannelFilter.version is a key so unticking a folder in Settings refreshes a live screen.
     LaunchedEffect(tab, filter, genre, ChannelFilter.version) {
         loading = true
-        channels = withContext(Dispatchers.IO) {
+        if (tab == Tab247.SPORTS) {
+            sports = NuvioSportsApi.fetchMatches()
+            channels = emptyList()
+        } else channels = withContext(Dispatchers.IO) {
             val providers = when (tab) {
                 Tab247.ALWAYS_ON -> listOf("PLUTO_TV")
                 Tab247.LIVE -> filter.providers
+                Tab247.SPORTS -> emptyList()
             }
             providers.flatMap { p ->
                 runCatching { LiveTvRepository.getChannels(p) }
@@ -535,6 +558,9 @@ private fun LiveTvScreen(
                             }
                         }
                     }
+                    Tab247.SPORTS -> {
+                        Spacer(Modifier.height(4.dp))
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -551,8 +577,14 @@ private fun LiveTvScreen(
                             Box(Modifier.height(118.dp).clip(RoundedCornerShape(12.dp)).background(BX.Panel))
                         }
                     } else {
-                        gridItems(channels, key = { "${it.first}:${it.second}" }) { c ->
-                            ChannelTile(c) { onPreview(c) }
+                        if (tab == Tab247.SPORTS) {
+                            gridItems(sports, key = { m -> m.id }) { match ->
+                                SportsMatchCard(match) { onMatch(match) }
+                            }
+                        } else {
+                            gridItems(channels, key = { ch -> "${ch.first}:${ch.second}" }) { c ->
+                                ChannelTile(c) { onPreview(c) }
+                            }
                         }
                     }
                 }
@@ -711,5 +743,113 @@ private fun PreviewAct(label: String, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(label, color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SportsMatchCard(
+    match: NuvioSportsApi.Match,
+    onClick: () -> Unit
+) {
+    var focused by remember(match.id) { mutableStateOf(false) }
+    val live = match.isLive
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (live) Color(0xFF1A3A1A) else Color(0xFF20222A),
+                            if (live) Color(0xFF0D220D) else Color(0xFF121319)
+                        )
+                    )
+                )
+                .border(
+                    if (focused) 3.dp else 1.dp,
+                    if (focused) BX.Red else (if (live) Color(0xFF4CAF50).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.08f)),
+                    RoundedCornerShape(12.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (live) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "● LIVE",
+                            color = Color(0xFF4CAF50),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        match.clock?.let { clock ->
+                            Text(
+                                clock,
+                                color = Color(0xFF4CAF50),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(
+                    match.title,
+                    color = if (focused) Color.White else (if (live) Color(0xFF81C784) else Color(0xFFE8E8EA)),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                match.league?.let { league ->
+                    if (league.isNotBlank()) {
+                        Text(
+                            league,
+                            color = if (focused) Color.White.copy(alpha = 0.8f) else Color(0xFFB0BEC5),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                match.score?.let { score ->
+                    if (score.isNotBlank()) {
+                        Text(
+                            score,
+                            color = if (focused) Color.White else Color(0xFFFFC107),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            match.title.take(30) + (if (match.title.length > 30) "…" else ""),
+            color = if (focused) Color.White else Color(0xFFE8E8EA),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
