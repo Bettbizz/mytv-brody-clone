@@ -130,7 +130,7 @@ fun ImmersiveBrowseScreen(
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
     if (section == Section.KIDS) {
-        KidsStoryScreen(rows = visibleRows, onSection = onSection, onSearch = actions.search,
+        KidsStoryScreen(rows = visibleRows, loading = loading, onSection = onSection, onSearch = actions.search,
             onChannels247 = actions.openChannels247, onKids247 = actions.openKids247,
             onSettings = actions.openSettings, onExit = onExit, locked = kidsLocked,
             modifier = modifier)

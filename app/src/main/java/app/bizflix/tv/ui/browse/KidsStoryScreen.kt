@@ -97,6 +97,7 @@ private val TrailColors = listOf(
 @Composable
 fun KidsStoryScreen(
     rows: List<RowSpec>,
+    loading: Boolean = false,
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
     onChannels247: () -> Unit,
@@ -354,7 +355,7 @@ fun KidsStoryScreen(
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                 if (!hasTrails) {
                     Text(
-                        "No stories in this filter yet.",
+                        if (loading && allTrails.isEmpty()) "Loading stories..." else "No stories in this filter yet.",
                         color = Color(0xFFE9CDAF),
                         fontSize = if (compact) 14.sp else 17.sp,
                         fontWeight = FontWeight.Medium
@@ -582,9 +583,9 @@ private fun ParentPinDialog(
     var error by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        repeat(12) {
+        repeat(40) {
             if (runCatching { firstKey.requestFocus() }.isSuccess) return@LaunchedEffect
-            kotlinx.coroutines.delay(70)
+            kotlinx.coroutines.delay(100)
         }
     }
 

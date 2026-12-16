@@ -343,7 +343,8 @@ private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
     val s = "${ch.name} ${ch.group.orEmpty()}".lowercase()
     if (listOf("sport", "espn", "news", "cnn", "msnbc", "fox news", "weather").any { s.contains(it) }) return false
     return when (genre) {
-        "Kids" -> listOf("kids", "cartoon", "junior", "family", "children").any { s.contains(it) }
+        "Kids" -> ch.group.orEmpty().lowercase().contains("kids") ||
+            listOf("kids", "cartoon", "junior", "paw patrol", "peppa", "sesame", "mister rogers", "nick jr", "disney junior").any { s.contains(it) }
         "Action" -> listOf("action", "adrenaline", "adventure").any { s.contains(it) }
         "Comedy" -> listOf("comedy", "laugh", "sitcom").any { s.contains(it) }
         "Drama" -> listOf("drama", "love").any { s.contains(it) }
@@ -477,7 +478,7 @@ private fun LiveTvScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("${channels.size} channels", color = BX.Ink2, fontSize = 13.sp)
+                    Text(if (loading) "Loading..." else "${channels.size} channels", color = BX.Ink2, fontSize = 13.sp)
                 }
 
                 Spacer(Modifier.height(12.dp))
