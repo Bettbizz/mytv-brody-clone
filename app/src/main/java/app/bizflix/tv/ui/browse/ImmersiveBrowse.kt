@@ -242,7 +242,10 @@ fun ImmersiveBrowseScreen(
         val billboardTop = topPad
     val special = motion || kids
     val rowsTop = if (special) {
-        if (compact) maxHeight * 0.68f else maxHeight * 0.52f
+        // Reserve a real band below the hero actions for the filter strip. Previously the strip
+        // was positioned over the Play / More Info buttons because it shared their billboard
+        // vertical space.
+        if (compact) maxHeight * 0.79f else maxHeight * 0.63f
     } else if (compact) maxHeight * 0.56f else maxHeight * 0.40f
 
         if (kids) {
@@ -324,7 +327,7 @@ fun ImmersiveBrowseScreen(
                 onSelect = { selectedFilter = it },
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = edge, top = rowsTop - 54.dp)
+                    .padding(start = edge, top = rowsTop - 58.dp)
             )
         }
 
