@@ -671,40 +671,6 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
             )
         }
 
-        if (filterLabels.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                filterLabels.forEach { label ->
-                    val active = label == selectedFilter
-                    Box(
-                        Modifier.clip(RoundedCornerShape(14.dp)).background(
-                            if (active && motion) Brush.horizontalGradient(listOf(MOTION_VIOLET, MOTION_CYAN))
-                            else if (active) Brush.horizontalGradient(listOf(KIDS_MINT, KIDS_GOLD))
-                            else Brush.horizontalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .06f)))
-                        ).clickable { onFilter(label) }.padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(label, color = if (active) Color(0xFF100B2C) else BX.Ink2,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        if (kids) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ALL AGES", "FUNNY", "ADVENTURE", "CALM", "LEARN").forEachIndexed { i, label ->
-                    Box(
-                        Modifier.clip(RoundedCornerShape(14.dp)).background(
-                            if (i == 0) Brush.horizontalGradient(listOf(KIDS_MINT, KIDS_GOLD))
-                            else Brush.horizontalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .06f)))
-                        ).padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(label, color = if (i == 0) Color(0xFF071A35) else BX.Ink2,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val req = firstTileRequester
             val downMod = if (req != null) Modifier.focusProperties { down = req } else Modifier
