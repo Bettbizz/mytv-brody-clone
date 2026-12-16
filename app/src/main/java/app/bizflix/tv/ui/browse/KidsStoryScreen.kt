@@ -91,7 +91,10 @@ fun KidsStoryScreen(
     // Start on Read, the primary action. All other navigation is explicit below so
     // Down/Up stays inside the content column instead of jumping to the sidebar.
     LaunchedEffect(Unit) {
-        runCatching { readRequester.requestFocus() }
+        repeat(12) {
+            if (runCatching { readRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+            kotlinx.coroutines.delay(80)
+        }
     }
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF17100D))) {
