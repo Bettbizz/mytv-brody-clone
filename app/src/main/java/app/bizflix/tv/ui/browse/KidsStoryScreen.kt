@@ -1,5 +1,6 @@
 package app.bizflix.tv.ui.browse
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,6 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -54,6 +60,9 @@ import coil.compose.AsyncImage
 
 private val StoryCream = Color(0xFFFFEAC2)
 private val StoryMint = Color(0xFF71E0B1)
+private val BedLavender = Color(0xFFC5C2FF)
+private val BedGold = Color(0xFFFFE29A)
+private val BedText = Color(0xFFF4F1FF)
 private val TrailColors = listOf(
     Color(0xFF6FAF68),
     Color(0xFF48B9D2),
@@ -78,6 +87,19 @@ fun KidsStoryScreen(
     modifier: Modifier = Modifier
 ) {
     val trails = rows.filter { it.tiles.isNotEmpty() }
+    val mode = rememberKidsMode()
+    if (mode == KidsMode.BEDTIME) {
+        KidsBedtimeScreen(
+            trails = trails,
+            onSection = onSection,
+            onSearch = onSearch,
+            onChannels247 = onChannels247,
+            onSettings = onSettings,
+            onExit = onExit,
+            modifier = modifier
+        )
+        return
+    }
     var selectedTrailId by remember { mutableStateOf(trails.firstOrNull()?.id) }
     val activeRow = trails.firstOrNull { it.id == selectedTrailId } ?: trails.firstOrNull()
     val trailStories = activeRow?.tiles.orEmpty()
@@ -250,6 +272,257 @@ fun KidsStoryScreen(
     }
 }
 
+/**
+ * Evening version of the Kids home: a calmer midnight composition with the wind-down
+ * timer, Bedtime Story picks only, and no rotation/autoplay. Reverts to [KidsStoryScreen]
+ * automatically once the clock leaves the bedtime window.
+ */
+@Composable
+private fun KidsBedtimeScreen(
+    trails: List<RowSpec>,
+    onSection: (Section) -> Unit,
+    onSearch: () -> Unit,
+    onChannels247: () -> Unit,
+    onSettings: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val calmRow = trails.firstOrNull { it.id == "kids_bedtime" } ?: trails.firstOrNull()
+    val stories = calmRow?.tiles.orEmpty()
+    var selectedStoryKey by remember { mutableStateOf<String?>(null) }
+    val heroTile = stories.firstOrNull { it.key == selectedStoryKey } ?: stories.firstOrNull()
+    val readRequester = remember { FocusRequester() }
+    val firstStoryRequester = remember { FocusRequester() }
+    val hasStories = stories.isNotEmpty()
+
+    LaunchedEffect(Unit) {
+        repeat(12) {
+            if (runCatching { readRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+            kotlinx.coroutines.delay(80)
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF080D22))) {
+        val compact = maxHeight < 620.dp
+        val rail = if (compact) 74.dp else 90.dp
+        val topPad = if (compact) 18.dp else 30.dp
+
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.linearGradient(listOf(Color(0xFF171F4D), Color(0xFF070A18)))
+            )
+        )
+        Box(
+            Modifier.fillMaxWidth().height(maxHeight * .55f).background(
+                Brush.verticalGradient(listOf(Color(0xFF343C8C).copy(alpha = .58f), Color.Transparent))
+            )
+        )
+        Canvas(Modifier.fillMaxSize()) {
+            val stars = listOf(
+                0.34f to 0.10f, 0.48f to 0.18f, 0.62f to 0.08f, 0.73f to 0.22f,
+                0.86f to 0.12f, 0.94f to 0.30f, 0.41f to 0.30f, 0.68f to 0.34f
+            )
+            val radius = if (compact) 2f else 3f
+            stars.forEachIndexed { i, (x, y) ->
+                drawCircle(
+                    color = Color(0xFFFFF3C4).copy(alpha = if (i % 2 == 0) .65f else .38f),
+                    radius = if (i % 3 == 0) radius * 1.3f else radius,
+                    center = Offset(size.width * x, size.height * y)
+                )
+            }
+        }
+
+        Row(Modifier.fillMaxSize()) {
+            Sidebar(
+                section = Section.KIDS,
+                compact = compact,
+                topPad = if (compact) 22.dp else 34.dp,
+                rail = rail,
+                onSection = onSection,
+                onSearch = onSearch,
+                onLiveHub = {},
+                onChannels247 = onChannels247,
+                onSettings = onSettings,
+                onExit = onExit
+            )
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(start = if (compact) 22.dp else 32.dp, end = 28.dp, top = topPad, bottom = 14.dp)
+            ) {
+                SectionWordmark(word = "KIDS", motion = false, compact = compact)
+                Text(
+                    "WIND DOWN · SHORT STORIES",
+                    color = BedLavender,
+                    fontSize = if (compact) 11.sp else 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
+                )
+                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                Text(
+                    text = heroTile?.title ?: "Bedtime Stories",
+                    color = BedText,
+                    fontSize = if (compact) 28.sp else 42.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = heroTile?.hero?.overview?.takeIf { it.isNotBlank() }
+                        ?: "A calm story to wind down, then lights out.",
+                    color = Color(0xFFD8D5F5),
+                    fontSize = if (compact) 13.sp else 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${stories.size} BEDTIME STORIES",
+                        color = BedLavender,
+                        fontSize = if (compact) 11.sp else 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    heroTile?.hero?.meta?.take(2)?.forEach { tag ->
+                        Text(tag, color = BedText, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StoryButton(
+                        label = "Read",
+                        icon = Ic.Play,
+                        filled = true,
+                        compact = compact,
+                        filledColor = BedGold,
+                        contentColor = Color(0xFF1B1730),
+                        modifier = Modifier
+                            .focusRequester(readRequester)
+                            .focusProperties { if (hasStories) down = firstStoryRequester },
+                        onClick = { heroTile?.hero?.onPlay?.invoke() }
+                    )
+                    StoryButton(
+                        label = "More",
+                        icon = Ic.Info,
+                        filled = false,
+                        compact = compact,
+                        modifier = Modifier.focusProperties { if (hasStories) down = firstStoryRequester },
+                        onClick = { heroTile?.hero?.onInfo?.invoke() }
+                    )
+                    Spacer(Modifier.width(if (compact) 2.dp else 8.dp))
+                    BedtimeTimerCard(compact)
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Text(
+                    "Bedtime Stories",
+                    color = BedText,
+                    fontSize = if (compact) 19.sp else 23.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    "Quiet picks at a gentle pace",
+                    color = BedLavender.copy(alpha = .85f),
+                    fontSize = if (compact) 11.sp else 13.sp
+                )
+                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
+                ) {
+                    stories.forEachIndexed { index, story ->
+                        StoryCard(
+                            tile = story,
+                            compact = compact,
+                            focusColor = BedLavender,
+                            idleColor = Color(0xFF343C70),
+                            modifier = Modifier
+                                .then(if (index == 0) Modifier.focusRequester(firstStoryRequester) else Modifier)
+                                .focusProperties { up = readRequester },
+                            onFocus = { selectedStoryKey = story.key }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BedtimeTimerCard(compact: Boolean) {
+    val context = LocalContext.current
+    val remaining = rememberBedtimeRemaining()
+    val total = KidsBedtime.sessionTotalMs(context).coerceAtLeast(1L)
+    val fraction = (remaining.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    val minutes = ((remaining + 59_999L) / 60_000L).toInt().coerceAtLeast(0)
+    val status = if (remaining > 0L) "$minutes min left tonight" else "Lights out"
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF1B2356).copy(alpha = .88f))
+            .border(1.dp, BedLavender.copy(alpha = .5f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(if (compact) 40.dp else 48.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val width = if (compact) 4f else 5f
+                val stroke = Stroke(width = width)
+                val inset = width / 2f
+                val arcSize = Size(size.width - width, size.height - width)
+                val topLeft = Offset(inset, inset)
+                drawArc(
+                    color = Color(0xFF3B458C),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = stroke
+                )
+                if (fraction > 0f) {
+                    drawArc(
+                        color = BedGold,
+                        startAngle = -90f,
+                        sweepAngle = 360f * fraction,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke
+                    )
+                }
+            }
+            Text(
+                "${minutes}m",
+                color = BedText,
+                fontSize = if (compact) 11.sp else 13.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(
+                "WIND-DOWN TIMER",
+                color = BedLavender,
+                fontSize = if (compact) 9.sp else 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp
+            )
+            Text(
+                status,
+                color = BedText,
+                fontSize = if (compact) 13.sp else 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
 @Composable
 private fun StoryTrailCard(
     label: String,
@@ -298,6 +571,8 @@ private fun StoryCard(
     tile: Tile,
     compact: Boolean,
     modifier: Modifier = Modifier,
+    focusColor: Color = StoryMint,
+    idleColor: Color = Color(0xFF684329),
     onFocus: () -> Unit
 ) {
     var focused by remember(tile.key) { mutableStateOf(false) }
@@ -309,7 +584,7 @@ private fun StoryCard(
             .background(BX.Panel)
             .border(
                 width = if (focused) (if (compact) 4.dp else 5.dp) else 1.dp,
-                color = if (focused) StoryMint else Color(0xFF684329),
+                color = if (focused) focusColor else idleColor,
                 shape = RoundedCornerShape(10.dp)
             )
             .onFocusChanged {
@@ -348,6 +623,8 @@ private fun StoryButton(
     filled: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
+    filledColor: Color = Color(0xFFFFD166),
+    contentColor: Color = Color(0xFF251509),
     onClick: () -> Unit
 ) {
     var focused by remember(label) { mutableStateOf(false) }
@@ -357,7 +634,7 @@ private fun StoryButton(
             .clip(RoundedCornerShape(24.dp))
             .background(
                 when {
-                    filled -> Color(0xFFFFD166)
+                    filled -> filledColor
                     focused -> Color.White.copy(alpha = .35f)
                     else -> Color.White.copy(alpha = .2f)
                 }
@@ -380,11 +657,11 @@ private fun StoryButton(
             .padding(horizontal = if (compact) 16.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DrawIcon(icon, if (compact) 18.dp else 20.dp, if (filled) Color(0xFF251509) else Color.White)
+        DrawIcon(icon, if (compact) 18.dp else 20.dp, if (filled) contentColor else Color.White)
         Spacer(Modifier.width(8.dp))
         Text(
             label,
-            color = if (filled) Color(0xFF251509) else Color.White,
+            color = if (filled) contentColor else Color.White,
             fontSize = if (compact) 14.sp else 16.sp,
             fontWeight = FontWeight.Bold
         )

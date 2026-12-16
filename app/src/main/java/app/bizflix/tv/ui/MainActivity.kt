@@ -1,6 +1,9 @@
 package app.bizflix.tv.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.player.MediaCache
@@ -31,6 +35,7 @@ import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.browse.Actions
 import app.bizflix.tv.ui.browse.Hero
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
+import app.bizflix.tv.ui.browse.KidsBedtime
 import app.bizflix.tv.ui.browse.RowSpec
 import app.bizflix.tv.ui.browse.Section
 import app.bizflix.tv.ui.browse.Tile
@@ -54,6 +59,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
+    private var kidsDebugReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,6 +67,8 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         // Init on-device library and the bundled Live TV playlists.
         Library.init(this)
         LiveTvRepository.init(this)
+        KidsBedtime.init(this)
+        registerKidsDebugReceiver()
 
         // Trim stale playback cache on entry; the currently playing title is never open here.
         lifecycleScope.launch(Dispatchers.IO) {
@@ -118,6 +126,32 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         // Home is on screen again (fresh launch, or the user backed out of a section). Live TV
         // and its player set their own marker when they resume.
         Library.lastScreen = "home"
+    }
+
+    override fun onDestroy() {
+        kidsDebugReceiver?.let { runCatching { unregisterReceiver(it) } }
+        kidsDebugReceiver = null
+        super.onDestroy()
+    }
+
+    /** Receives `am broadcast -a app.bizflix.tv.DEBUG_KIDS_BEDTIME ...` for bedtime testing. */
+    private fun registerKidsDebugReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == KidsBedtime.ACTION_DEBUG) {
+                    KidsBedtime.onDebugBroadcast(this@MainActivity, intent)
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(KidsBedtime.ACTION_DEBUG),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }.onSuccess { kidsDebugReceiver = receiver }
+            .onFailure { Log.w("BizflixKids", "kids debug receiver NOT registered", it) }
     }
 
     private fun openDetails(title: Title) {
