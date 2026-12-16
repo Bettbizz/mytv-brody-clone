@@ -60,6 +60,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -124,6 +125,33 @@ fun ImmersiveBrowseScreen(
     modifier: Modifier = Modifier
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
+    val filterLabels = when (section) {
+        Section.ANIMATION -> listOf("ALL", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS")
+        Section.KIDS -> listOf("ALL AGES", "FUNNY", "ADVENTURE", "CALM", "LEARN")
+        else -> emptyList()
+    }
+    var selectedFilter by remember(section) { mutableStateOf(filterLabels.firstOrNull().orEmpty()) }
+    val screenRows = remember(visibleRows, selectedFilter) {
+        if (selectedFilter.isBlank() || selectedFilter == "ALL" || selectedFilter == "ALL AGES") visibleRows
+        else visibleRows.map { row ->
+            val matching = row.tiles.filter { tile ->
+                val text = (tile.title + " " + tile.hero.overview + " " + tile.hero.genres.joinToString(" ")).lowercase()
+                when (selectedFilter) {
+                    "ANIME" -> "anime" in text || "japan" in text
+                    "2D" -> "2d" in text || "traditional" in text || "hand drawn" in text
+                    "3D" -> "3d" in text || "computer animation" in text
+                    "STOP MOTION" -> "stop motion" in text || "clay" in text
+                    "SHORTS" -> "short" in text
+                    "FUNNY" -> listOf("comedy", "funny", "humor").any { it in text }
+                    "ADVENTURE" -> listOf("adventure", "action", "fantasy").any { it in text }
+                    "CALM" -> listOf("family", "music", "nature", "calm").any { it in text }
+                    "LEARN" -> listOf("education", "educational", "science", "documentary").any { it in text }
+                    else -> false
+                }
+            }
+            row.copy(tiles = if (matching.isEmpty()) row.tiles else matching)
+        }
+    }
 
     // Default billboard art = a Trending title (not Continue Watching). The billboard slowly
     // rotates through trending titles until the user starts scrolling the rows.
@@ -272,6 +300,9 @@ fun ImmersiveBrowseScreen(
             firstTileRequester = firstTileRequester,
             motion = motion,
             kids = kids,
+            filterLabels = filterLabels,
+            selectedFilter = selectedFilter,
+            onFilter = { selectedFilter = it },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
@@ -289,7 +320,7 @@ fun ImmersiveBrowseScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = maxHeight),
             verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp)
         ) {
-            itemsIndexed(visibleRows, key = { _, row -> row.id }) { rowIndex, row ->
+            itemsIndexed(screenRows, key = { _, row -> row.id }) { rowIndex, row ->
                 BrowseRow(
                     row = row,
                     edge = rowEdge,
@@ -470,18 +501,25 @@ private fun NavItem(
 // ---------------------------------------------------------------------------- billboard
 
 @Composable
-private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, modifier: Modifier = Modifier) {
+private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, filterLabels: List<String> = emptyList(), selectedFilter: String = "", onFilter: (String) -> Unit = {}, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
         } else {
-            BillboardBody(hero, compact, firstTileRequester, motion, kids)
+            BillboardBody(hero, compact, firstTileRequester, motion, kids, filterLabels, selectedFilter, onFilter)
         }
     }
 }
 
 @Composable
-private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false) {
+private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, filterLabels: List<String> = emptyList(), selectedFilter: String = "", onFilter: (String) -> Unit = {}) {
+        if (motion || kids) {
+            Text(if (motion) "ANIMATION" else "KIDS",
+                color = if (motion) MOTION_CYAN else KIDS_MINT,
+                fontSize = if (compact) 26.sp else 34.sp,
+                fontFamily = if (motion) FontFamily.Monospace else FontFamily.SansSerif,
+                fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+        }
         if (motion) {
             Text("MOTION GALLERY  •  ANIMATION SPOTLIGHT", color = MOTION_CYAN,
                 fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
@@ -574,16 +612,18 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
             )
         }
 
-        if (motion) {
+        if (filterLabels.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ALL", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS").forEachIndexed { i, label ->
+                filterLabels.forEach { label ->
+                    val active = label == selectedFilter
                     Box(
                         Modifier.clip(RoundedCornerShape(14.dp)).background(
-                            if (i == 0) Brush.horizontalGradient(listOf(MOTION_VIOLET, MOTION_CYAN))
+                            if (active && motion) Brush.horizontalGradient(listOf(MOTION_VIOLET, MOTION_CYAN))
+                            else if (active) Brush.horizontalGradient(listOf(KIDS_MINT, KIDS_GOLD))
                             else Brush.horizontalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .06f)))
-                        ).padding(horizontal = 10.dp, vertical = 5.dp)
+                        ).clickable { onFilter(label) }.padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Text(label, color = if (i == 0) Color(0xFF100B2C) else BX.Ink2,
+                        Text(label, color = if (active) Color(0xFF100B2C) else BX.Ink2,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
                 }
@@ -640,6 +680,8 @@ private fun BrowseRow(
     onFocusHero: (String, Hero) -> Unit,
     onTitleClick: (() -> Unit)? = null
 ) {
+    var focusedIndex by remember(row.id) { mutableStateOf<Int?>(null) }
+    var movePending by remember(row.id) { mutableStateOf(false) }
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -685,7 +727,25 @@ private fun BrowseRow(
             }
         }
         LazyRow(
-            modifier = Modifier.height(if (compact) 156.dp else 170.dp),
+            modifier = Modifier
+                .height(if (compact) 156.dp else 170.dp)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val direction = when (event.key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> -1
+                        androidx.compose.ui.input.key.Key.DirectionRight -> 1
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    // Let Compose perform the first normal focus move. Once it has been
+                    // requested, consume the remote's burst until onFocusChanged confirms the
+                    // destination. Unlike the removed arbiter, this never calls requestFocus on
+                    // a LazyRow child that may not yet be attached.
+                    if (movePending) return@onPreviewKeyEvent true
+                    val current = focusedIndex ?: return@onPreviewKeyEvent false
+                    if (current + direction !in row.tiles.indices) return@onPreviewKeyEvent false
+                    movePending = true
+                    false
+                },
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = edge),
             verticalAlignment = Alignment.CenterVertically
@@ -695,6 +755,8 @@ private fun BrowseRow(
                     tile = tile,
                     requester = if (index == 0) firstTileRequester else null,
                  onFocusHero = { hero ->
+                     focusedIndex = index
+                     movePending = false
                      onFocusHero(row.id, hero)
                  }
                 )
