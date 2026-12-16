@@ -59,7 +59,9 @@ class Actions(
     val openLiveSports: () -> Unit = {},
     val openSettings: () -> Unit = {},
     val openCatalog: (isTv: Boolean) -> Unit = {},
-    val openChannels247: () -> Unit = {}
+    val openChannels247: () -> Unit = {},
+    /** Opens the Live TV hub already filtered to the 24/7 Kids channels. */
+    val openKids247: () -> Unit = {}
 )
 
 private fun typeLabel(t: Title) = if (t.isTv) "Series" else "Movie"

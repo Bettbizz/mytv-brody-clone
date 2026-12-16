@@ -125,12 +125,14 @@ fun ImmersiveBrowseScreen(
     actions: Actions,
     onSection: (Section) -> Unit,
     onExit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    kidsLocked: Boolean = false
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
     if (section == Section.KIDS) {
         KidsStoryScreen(rows = visibleRows, onSection = onSection, onSearch = actions.search,
-            onChannels247 = actions.openChannels247, onSettings = actions.openSettings, onExit = onExit,
+            onChannels247 = actions.openChannels247, onKids247 = actions.openKids247,
+            onSettings = actions.openSettings, onExit = onExit, locked = kidsLocked,
             modifier = modifier)
         return
     }
@@ -395,7 +397,8 @@ fun ImmersiveBrowseScreen(
             onLiveHub = actions.openLiveHub,
             onChannels247 = actions.openChannels247,
             onSettings = actions.openSettings,
-            onExit = onExit
+            onExit = onExit,
+            locked = kidsLocked
         )
     }
 }
@@ -465,7 +468,9 @@ internal fun Sidebar(
     onLiveHub: () -> Unit,
     onChannels247: () -> Unit,
     onSettings: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    locked: Boolean = false,
+    onParentUnlock: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -488,7 +493,7 @@ internal fun Sidebar(
                     shape = RoundedCornerShape(10.dp)
                 )
                 .onFocusChanged { bFocused = it.isFocused }
-                .clickable(onClick = onSettings),
+                .clickable(onClick = { if (locked) onParentUnlock?.invoke() else onSettings() }),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -500,15 +505,22 @@ internal fun Sidebar(
         }
         Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
 
-        NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
-        NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
-        NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
-        NavItem(Ic.Movies, "Animation", selected = section == Section.ANIMATION, compact = compact) { onSection(Section.ANIMATION) }
+        if (!locked) {
+            NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
+            NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
+            NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
+            NavItem(Ic.Movies, "Animation", selected = section == Section.ANIMATION, compact = compact) { onSection(Section.ANIMATION) }
+        }
         NavItem(Ic.Series, "Kids", selected = section == Section.KIDS, compact = compact) { onSection(Section.KIDS) }
-        NavItem(Ic.Episodes, "Live TV", selected = false, compact = compact, onClick = onChannels247)
-        NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
+        if (!locked) {
+            NavItem(Ic.Episodes, "Live TV", selected = false, compact = compact, onClick = onChannels247)
+            NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
+        }
 
         Spacer(Modifier.weight(1f))
+        if (locked) {
+            NavItem(Ic.Check, "Parent", selected = false, compact = compact) { onParentUnlock?.invoke() }
+        }
         NavItem(Ic.Back, "Exit", selected = false, compact = compact, onClick = onExit)
     }
 }

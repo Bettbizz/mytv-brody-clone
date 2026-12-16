@@ -1,5 +1,14 @@
 package app.bizflix.tv.ui.browse
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,10 +31,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,35 +44,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
 import coil.compose.AsyncImage
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val StoryCream = Color(0xFFFFEAC2)
 private val StoryMint = Color(0xFF71E0B1)
 private val BedLavender = Color(0xFFC5C2FF)
 private val BedGold = Color(0xFFFFE29A)
 private val BedText = Color(0xFFF4F1FF)
+private val KidsWordColors = listOf(
+    Color(0xFFFFD21F), Color(0xFFFF4F5E), Color(0xFFFF6A00), Color(0xFF59D43C)
+)
 private val TrailColors = listOf(
     Color(0xFF6FAF68),
     Color(0xFF48B9D2),
@@ -81,12 +100,17 @@ fun KidsStoryScreen(
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
     onChannels247: () -> Unit,
+    onKids247: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit,
+    locked: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val trails = rows.filter { it.tiles.isNotEmpty() }
     val mode = rememberKidsMode()
+    var showParentPin by remember { mutableStateOf(false) }
+    val askParentUnlock: (() -> Unit)? = if (locked) ({ showParentPin = true }) else null
+
     if (mode == KidsMode.BEDTIME) {
         KidsBedtimeScreen(
             onSection = onSection,
@@ -94,10 +118,19 @@ fun KidsStoryScreen(
             onChannels247 = onChannels247,
             onSettings = onSettings,
             onExit = onExit,
+            locked = locked,
+            onParentUnlock = askParentUnlock,
             modifier = modifier
         )
+        if (showParentPin) {
+            ParentPinDialog(
+                onDismiss = { showParentPin = false },
+                onUnlocked = { showParentPin = false }
+            )
+        }
         return
     }
+
     var selectedTrailId by remember { mutableStateOf(trails.firstOrNull()?.id) }
     val activeRow = trails.firstOrNull { it.id == selectedTrailId } ?: trails.firstOrNull()
     val trailStories = activeRow?.tiles.orEmpty()
@@ -107,6 +140,22 @@ fun KidsStoryScreen(
     val readRequester = remember { FocusRequester() }
     val selectedTrailRequester = remember { FocusRequester() }
     val hasTrails = trails.isNotEmpty()
+
+    // One shared clock drives every ambient animation, read inside draw/layer lambdas
+    // so the heavy children don't recompose each frame.
+    val ambient = rememberInfiniteTransition(label = "kidsAmbient")
+    val pulseState = ambient.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val spinState = ambient.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
+        label = "spin"
+    )
 
     // Start on Read, the primary action. All other navigation is explicit below so
     // Down/Up stays inside the content column instead of jumping to the sidebar.
@@ -132,6 +181,7 @@ fun KidsStoryScreen(
                 Brush.verticalGradient(listOf(Color(0xFF56351E).copy(alpha = .72f), Color.Transparent))
             )
         )
+        KidsMagicBackdrop()
 
         Row(Modifier.fillMaxSize()) {
             Sidebar(
@@ -144,7 +194,9 @@ fun KidsStoryScreen(
                 onLiveHub = {},
                 onChannels247 = onChannels247,
                 onSettings = onSettings,
-                onExit = onExit
+                onExit = onExit,
+                locked = locked,
+                onParentUnlock = askParentUnlock
             )
 
             Column(
@@ -153,36 +205,60 @@ fun KidsStoryScreen(
                     .fillMaxHeight()
                     .padding(start = if (compact) 22.dp else 32.dp, end = 28.dp, top = topPad, bottom = 14.dp)
             ) {
-                SectionWordmark(word = "KIDS", motion = false, compact = compact)
-                Text(
-                    "STORYBOOK",
-                    color = StoryMint,
-                    fontSize = if (compact) 11.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 3.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        KidsAnimatedWordmark(word = "KIDS", compact = compact)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(if (compact) 7.dp else 9.dp)
+                                    .graphicsLayer { val p = pulseState.value; scaleX = p; scaleY = p; alpha = p }
+                                    .clip(CircleShape)
+                                    .background(StoryMint)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "STORYBOOK",
+                                color = StoryMint,
+                                fontSize = if (compact) 11.sp else 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 3.sp
+                            )
+                        }
+                    }
+                    StoryOrbitBadge(
+                        heroKey = heroTile?.key ?: "storybook",
+                        compact = compact,
+                        spinState = spinState,
+                        pulseState = pulseState
+                    )
+                }
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                Text(
-                    text = heroTile?.title ?: "Storybook",
-                    color = StoryCream,
-                    fontSize = if (compact) 28.sp else 42.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = heroTile?.hero?.overview?.takeIf { it.isNotBlank() }
-                        ?: "Pick a Story Trail below and choose a story to read together.",
-                    color = Color(0xFFF1DCC5),
-                    fontSize = if (compact) 13.sp else 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${trailStories.size} STORIES", color = StoryMint, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
-                    heroTile?.hero?.meta?.take(2)?.forEach { tag ->
-                        Text(tag, color = StoryCream, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
+                Crossfade(targetState = heroTile, animationSpec = tween(280), label = "kidsHero") { tile ->
+                    Column {
+                        Text(
+                            text = tile?.title ?: "Storybook",
+                            color = StoryCream,
+                            fontSize = if (compact) 28.sp else 42.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = tile?.hero?.overview?.takeIf { it.isNotBlank() }
+                                ?: "Pick a Story Trail below and choose a story to read together.",
+                            color = Color(0xFFF1DCC5),
+                            fontSize = if (compact) 13.sp else 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${trailStories.size} STORIES", color = StoryMint, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
+                            tile?.hero?.meta?.take(2)?.forEach { tag ->
+                                Text(tag, color = StoryCream, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
@@ -231,6 +307,7 @@ fun KidsStoryScreen(
                             color = color,
                             selected = row.id == activeRow?.id,
                             compact = compact,
+                            pulseState = pulseState,
                             modifier = Modifier
                                 .then(if (row.id == activeRow?.id) Modifier.focusRequester(selectedTrailRequester) else Modifier)
                                 .focusProperties { up = readRequester },
@@ -240,6 +317,17 @@ fun KidsStoryScreen(
                             }
                         )
                     }
+                    // Live kids channels are a shortcut rather than a TMDB story row: the
+                    // card opens the existing 24/7 hub already filtered to Kids.
+                    StoryTrailCard(
+                        label = "Kids 24/7",
+                        color = Color(0xFFFF7F77),
+                        selected = false,
+                        compact = compact,
+                        pulseState = pulseState,
+                        modifier = Modifier.focusProperties { up = readRequester },
+                        onClick = onKids247
+                    )
                 }
                 Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
                 Text(
@@ -268,6 +356,285 @@ fun KidsStoryScreen(
             }
         }
     }
+
+    if (showParentPin) {
+        ParentPinDialog(
+            onDismiss = { showParentPin = false },
+            onUnlocked = { showParentPin = false }
+        )
+    }
+}
+
+/**
+ * Soft animated storybook backdrop: drifting warm glows, slow clouds and twinkling stars.
+ * Reads the animation state only inside the draw pass so it never recomposes the screen.
+ */
+@Composable
+private fun KidsMagicBackdrop() {
+    val transition = rememberInfiniteTransition(label = "kidsBackdrop")
+    val driftState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
+        label = "drift"
+    )
+    val twinkleState = transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "twinkle"
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val drift = driftState.value
+        val twinkle = twinkleState.value
+        val w = size.width
+        val h = size.height
+
+        // Drifting colour glows.
+        drawCircle(
+            color = Color(0xFFFFB35C).copy(alpha = 0.10f * twinkle),
+            radius = w * 0.28f,
+            center = Offset(w * (((drift * 2f) % 1.2f) - 0.1f), h * 0.22f)
+        )
+        drawCircle(
+            color = Color(0xFF71E0B1).copy(alpha = 0.08f * twinkle),
+            radius = w * 0.22f,
+            center = Offset(w * (1.05f - drift * 0.6f), h * 0.78f)
+        )
+        drawCircle(
+            color = Color(0xFFE584A4).copy(alpha = 0.07f),
+            radius = w * 0.18f,
+            center = Offset(w * (0.35f + drift * 0.5f), h * 0.92f)
+        )
+
+        // Soft clouds sliding across the top.
+        val clouds = listOf(0.08f to 0.18f, 0.55f to 0.34f, 0.76f to 0.62f)
+        clouds.forEachIndexed { i, (bx, by) ->
+            val cx = (((bx + drift * (0.10f + i * 0.03f)) % 1.15f) - 0.08f) * w
+            val cy = by * h
+            val c = Color(0xFFFFE9D0).copy(alpha = 0.055f)
+            drawCircle(c, radius = 66f * density, center = Offset(cx, cy))
+            drawCircle(c, radius = 48f * density, center = Offset(cx - 58f * density, cy + 12f * density))
+            drawCircle(c, radius = 42f * density, center = Offset(cx + 62f * density, cy + 14f * density))
+        }
+
+        // Twinkling story stars.
+        val stars = listOf(
+            0.10f to 0.14f, 0.22f to 0.32f, 0.78f to 0.12f, 0.90f to 0.42f,
+            0.62f to 0.08f, 0.48f to 0.50f, 0.94f to 0.82f, 0.70f to 0.92f,
+            0.15f to 0.78f, 0.55f to 0.70f
+        )
+        stars.forEachIndexed { i, (x, y) ->
+            val phase = (drift + i * 0.11f) % 1f
+            val tw = 0.35f + 0.65f * kotlin.math.abs(sin(phase * 6.283f * 3f + i))
+            val r = (if (i % 3 == 0) 5.5f else 3.2f) * density
+            val cx = w * x + sin(phase * 6.283f * 2f + i) * 18f * density
+            val cy = h * y + cos(phase * 6.283f * 2f + i) * 14f * density
+            drawCircle(color = Color(0xFFFFF3C4).copy(alpha = 0.30f * tw), radius = r * 2.2f, center = Offset(cx, cy))
+            drawCircle(color = Color(0xFFFFF6D8).copy(alpha = 0.85f * tw), radius = r * 0.65f, center = Offset(cx, cy))
+        }
+    }
+}
+
+/** Per-letter bouncing KIDS wordmark; keeps the colourful identity but feels alive. */
+@Composable
+private fun KidsAnimatedWordmark(word: String, compact: Boolean) {
+    val transition = rememberInfiniteTransition(label = "kidsWordmark")
+    val phaseState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2832f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
+        label = "wordPhase"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        word.forEachIndexed { index, char ->
+            val color = KidsWordColors[index % KidsWordColors.size]
+            Text(
+                char.toString(),
+                color = color,
+                fontSize = if (compact) 29.sp else 42.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier
+                    .graphicsLayer {
+                        val p = phaseState.value + index * 1.15f
+                        val lift = sin(p)
+                        translationY = -lift * 4.dp.toPx()
+                        rotationZ = sin(p * 0.7f) * 3.5f + ((index % 3) - 1) * 2.5f
+                        scaleX = 1f + 0.05f * lift
+                        scaleY = 1f + 0.05f * lift
+                    }
+                    .padding(horizontal = if (compact) 1.dp else 2.dp)
+            )
+        }
+    }
+}
+
+/** Small interactive story badge: orbiting sparkles + pulsing core that reacts to the hero title. */
+@Composable
+private fun StoryOrbitBadge(
+    heroKey: String,
+    compact: Boolean,
+    spinState: State<Float>,
+    pulseState: State<Float>
+) {
+    val size = if (compact) 66.dp else 86.dp
+    val seed = (heroKey.hashCode() and 0x7fffffff) % 360
+    val palette = listOf(Color(0xFFFFD166), Color(0xFFFF7F77), Color(0xFF71E0B1), Color(0xFF8FD3FF), Color(0xFFD0A8FF))
+    Canvas(Modifier.size(size)) {
+        val pulse = pulseState.value
+        val spin = spinState.value + seed
+        val radius = this.size.minDimension / 2f
+        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+
+        // Soft pulsing halo.
+        drawCircle(Color(0xFFFFD166).copy(alpha = 0.12f * pulse), radius = radius * 0.96f, center = c)
+        drawCircle(Color(0xFFFFEAC2).copy(alpha = 0.55f), radius = radius * 0.46f, center = c, style = Stroke(width = 2.2f * density))
+        drawCircle(Color(0xFFFFD166).copy(alpha = 0.14f), radius = radius * 0.44f, center = c)
+
+        // Orbiting story sparkles.
+        palette.forEachIndexed { i, color ->
+            val angle = Math.toRadians((spin + i * 72f).toDouble())
+            val orbit = radius * 0.84f
+            val p = Offset(c.x + cos(angle).toFloat() * orbit, c.y + sin(angle).toFloat() * orbit)
+            val r = (if (i % 2 == 0) 5.2f else 3.8f) * density
+            drawCircle(color.copy(alpha = 0.35f), radius = r * 2f, center = p)
+            drawCircle(color, radius = r, center = p)
+        }
+
+        // Center twinkle star.
+        val twinkle = 0.75f + 0.25f * pulse
+        val arm = radius * 0.30f * twinkle
+        drawLine(Color(0xFFFFF6D8), Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), strokeWidth = 3f * density)
+        drawLine(Color(0xFFFFF6D8), Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), strokeWidth = 3f * density)
+        val diag = arm * 0.48f
+        drawLine(Color(0xFFFFD166), Offset(c.x - diag, c.y - diag), Offset(c.x + diag, c.y + diag), strokeWidth = 1.6f * density)
+        drawLine(Color(0xFFFFD166), Offset(c.x - diag, c.y + diag), Offset(c.x + diag, c.y - diag), strokeWidth = 1.6f * density)
+        drawCircle(Color(0xFFFFF6D8), radius = 3.6f * density, center = c)
+    }
+}
+
+/** D-pad friendly PIN pad shown behind the locked sidebar's Parent entry. */
+@Composable
+private fun ParentPinDialog(
+    onDismiss: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+    val firstKey = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        repeat(12) {
+            if (runCatching { firstKey.requestFocus() }.isSuccess) return@LaunchedEffect
+            kotlinx.coroutines.delay(70)
+        }
+    }
+
+    fun press(key: String) {
+        if (error) error = false
+        when (key) {
+            "Del" -> pin = pin.dropLast(1)
+            else -> {
+                if (pin.length >= 4) return
+                val next = pin + key
+                pin = next
+                if (next.length == 4) {
+                    if (KidsLock.verifyPin(context, next)) {
+                        KidsLock.setLocked(context, false)
+                        onUnlocked()
+                    } else {
+                        error = true
+                        pin = ""
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF161B38))
+                .border(2.dp, BedLavender, RoundedCornerShape(22.dp))
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Parent unlock", color = BedText, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (error) "Wrong PIN. Try again." else "Enter the 4-digit PIN",
+                color = if (error) Color(0xFFFF8C8C) else BedLavender,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(4) { i ->
+                    Box(
+                        Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (i < pin.length) BedGold else Color(0xFF343B6C))
+                            .border(2.dp, if (i < pin.length) BedGold else Color(0xFF4B538A), CircleShape)
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Cancel")
+            keys.chunked(3).forEachIndexed { rowIndex, rowKeys ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowKeys.forEachIndexed { colIndex, key ->
+                        PinKey(
+                            label = key,
+                            modifier = Modifier.then(
+                                if (rowIndex == 0 && colIndex == 0) Modifier.focusRequester(firstKey) else Modifier
+                            )
+                        ) {
+                            if (key == "Cancel") onDismiss() else press(key)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember(label) { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.08f else 1f, tween(140), label = "pinKeyScale")
+    Box(
+        modifier
+            .size(width = 86.dp, height = 52.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) BedGold else Color(0xFF2A3160))
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color(0xFF444C86), RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                ) {
+                    onClick()
+                    true
+                } else false
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (focused) Color(0xFF251509) else BedText,
+            fontSize = if (label.length > 1) 16.sp else 22.sp,
+            fontWeight = FontWeight.Black
+        )
+    }
 }
 
 /**
@@ -282,6 +649,8 @@ private fun KidsBedtimeScreen(
     onChannels247: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit,
+    locked: Boolean = false,
+    onParentUnlock: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF080D22))) {
@@ -326,7 +695,9 @@ private fun KidsBedtimeScreen(
                 onLiveHub = {},
                 onChannels247 = onChannels247,
                 onSettings = onSettings,
-                onExit = onExit
+                onExit = onExit,
+                locked = locked,
+                onParentUnlock = onParentUnlock
             )
 
             Column(
@@ -335,7 +706,7 @@ private fun KidsBedtimeScreen(
                     .fillMaxHeight()
                     .padding(start = if (compact) 22.dp else 32.dp, end = 28.dp, top = topPad, bottom = 14.dp)
             ) {
-                SectionWordmark(word = "KIDS", motion = false, compact = compact)
+                KidsAnimatedWordmark(word = "KIDS", compact = compact)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         BedtimeCountdown(compact)
@@ -430,19 +801,40 @@ private fun StoryTrailCard(
     color: Color,
     selected: Boolean,
     compact: Boolean,
+    pulseState: State<Float>,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember(label) { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else if (selected) 1.03f else 1f,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "trailScale"
+    )
+    val lift by animateFloatAsState(
+        targetValue = if (focused) -6f else 0f,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "trailLift"
+    )
+    val glow by animateFloatAsState(
+        targetValue = if (focused) 1f else if (selected) 0.65f else 0.25f,
+        animationSpec = tween(220),
+        label = "trailGlow"
+    )
     Box(
         modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = lift * density
+            }
             .width(if (compact) 150.dp else 180.dp)
             .height(if (compact) 64.dp else 88.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Brush.linearGradient(listOf(color, color.copy(alpha = .38f))))
             .border(
                 width = if (focused || selected) (if (compact) 3.dp else 4.dp) else 1.dp,
-                color = if (focused) Color.White else color,
+                color = if (focused) Color.White else color.copy(alpha = 0.55f + 0.45f * glow),
                 shape = RoundedCornerShape(12.dp)
             )
             .onFocusChanged { focused = it.isFocused }
@@ -458,6 +850,20 @@ private fun StoryTrailCard(
             .padding(if (compact) 10.dp else 14.dp),
         contentAlignment = Alignment.BottomStart
     ) {
+        // Ambient sparkle in the corner pulses with the shared clock.
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .size(if (compact) 16.dp else 20.dp)
+                .graphicsLayer {
+                    val p = pulseState.value
+                    alpha = 0.35f + 0.55f * glow * p
+                    scaleX = 0.75f + 0.35f * p
+                    scaleY = 0.75f + 0.35f * p
+                }
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.85f))
+        )
         Text(
             label,
             color = Color.White,
@@ -477,14 +883,33 @@ private fun StoryCard(
     onFocus: () -> Unit
 ) {
     var focused by remember(tile.key) { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "storyScale"
+    )
+    val imageZoom by animateFloatAsState(
+        targetValue = if (focused) 1.14f else 1f,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "storyImageZoom"
+    )
+    val borderWidth by animateFloatAsState(
+        targetValue = if (focused) (if (compact) 4f else 5f) else 1f,
+        animationSpec = tween(150),
+        label = "storyBorder"
+    )
     Box(
         modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .width(if (compact) 112.dp else 150.dp)
             .height(if (compact) 150.dp else 200.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(BX.Panel)
             .border(
-                width = if (focused) (if (compact) 4.dp else 5.dp) else 1.dp,
+                width = borderWidth.dp,
                 color = if (focused) focusColor else idleColor,
                 shape = RoundedCornerShape(10.dp)
             )
@@ -496,7 +921,17 @@ private fun StoryCard(
         contentAlignment = Alignment.BottomStart
     ) {
         tile.imageUrl?.let {
-            AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            AsyncImage(
+                it,
+                null,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = imageZoom
+                        scaleY = imageZoom
+                    },
+                contentScale = ContentScale.Crop
+            )
         }
         Box(
             Modifier
@@ -524,18 +959,25 @@ private fun StoryButton(
     filled: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
-    filledColor: Color = Color(0xFFFFD166),
-    contentColor: Color = Color(0xFF251509),
     onClick: () -> Unit
 ) {
     var focused by remember(label) { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "storyButtonScale"
+    )
     Row(
         modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .height(if (compact) 42.dp else 48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(
                 when {
-                    filled -> filledColor
+                    filled -> Color(0xFFFFD166)
                     focused -> Color.White.copy(alpha = .35f)
                     else -> Color.White.copy(alpha = .2f)
                 }
@@ -558,14 +1000,13 @@ private fun StoryButton(
             .padding(horizontal = if (compact) 16.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DrawIcon(icon, if (compact) 18.dp else 20.dp, if (filled) contentColor else Color.White)
+        DrawIcon(icon, if (compact) 18.dp else 20.dp, if (filled) Color(0xFF251509) else Color.White)
         Spacer(Modifier.width(8.dp))
         Text(
             label,
-            color = if (filled) contentColor else Color.White,
+            color = if (filled) Color(0xFF251509) else Color.White,
             fontSize = if (compact) 14.sp else 16.sp,
             fontWeight = FontWeight.Bold
         )
     }
 }
-

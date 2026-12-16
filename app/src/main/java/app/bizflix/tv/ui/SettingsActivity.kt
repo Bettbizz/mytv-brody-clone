@@ -32,6 +32,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.ChannelFilter
+import app.bizflix.tv.ui.browse.KidsLock
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.LiveTvRepository
@@ -206,6 +208,9 @@ class SettingsActivity : ComponentActivity() {
                     onOpenGroups = {
                         showGroups = true
                         if (!groupsLoading && groupEntries.isEmpty() && channelEntries.isEmpty()) loadChannelGroups()
+                    },
+                    onToggleKidsLock = {
+                        KidsLock.setLocked(this, !KidsLock.isLocked(this))
                     }
                 )
                 if (showUrlDialog) {
@@ -407,8 +412,10 @@ private fun SettingsScreen(
     playlistUrl: String,
     onAddPlaylist: () -> Unit,
     onClearPlaylist: () -> Unit,
-    onOpenGroups: () -> Unit
+    onOpenGroups: () -> Unit,
+    onToggleKidsLock: () -> Unit
 ) {
+    val kidsLocked by KidsLock.locked.collectAsState()
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
     // Land on the first row instead of requiring the viewer to step down to it.
@@ -459,6 +466,9 @@ private fun SettingsScreen(
                 "Tick which folders and channels show up in Live TV",
                 onOpenGroups
             )
+
+            SectionLabel("Kids")
+            ToggleRow("Lock app to Kids section (PIN 1234)", kidsLocked, onToggleKidsLock)
 
             SectionLabel("Data")
             ActionRow("Clear search history", "Removes recent searches", onClearHistory)

@@ -18,6 +18,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import app.bizflix.tv.ui.browse.Actions
 import app.bizflix.tv.ui.browse.Hero
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
 import app.bizflix.tv.ui.browse.KidsBedtime
+import app.bizflix.tv.ui.browse.KidsLock
 import app.bizflix.tv.ui.browse.RowSpec
 import app.bizflix.tv.ui.browse.Section
 import app.bizflix.tv.ui.browse.Tile
@@ -68,6 +70,7 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         Library.init(this)
         LiveTvRepository.init(this)
         KidsBedtime.init(this)
+        KidsLock.init(this)
         registerKidsDebugReceiver()
 
         // Trim stale playback cache on entry; the currently playing title is never open here.
@@ -93,20 +96,41 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
             openDetails = { title -> openDetails(title) },
             play = { title, season, episode -> playTitle(title, season, episode) },
             playLive = { provider, index, name -> playLive(provider, index, name) },
-            search = { startActivity(Intent(this, SearchActivity::class.java)) },
-            openLiveHub = { startActivity(Intent(this, Channels247Activity::class.java)) },
-            openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
-            openSportsBoard = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD")) },
-            openLiveSports = { startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS")) },
-            openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
+            search = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SearchActivity::class.java))
+            },
+            openLiveHub = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, Channels247Activity::class.java))
+            },
+            openLiveChannels = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, LiveChannelsActivity::class.java))
+            },
+            openSportsBoard = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD"))
+            },
+            openLiveSports = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS"))
+            },
+            openSettings = {
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SettingsActivity::class.java))
+            },
             openCatalog = { isTv ->
-                startActivity(
-                    Intent(this, CatalogActivity::class.java)
-                        .putExtra("type", if (isTv) "tv" else "movie")
-                )
+                if (!KidsLock.isLocked(this)) {
+                    startActivity(
+                        Intent(this, CatalogActivity::class.java)
+                            .putExtra("type", if (isTv) "tv" else "movie")
+                    )
+                }
             },
             openChannels247 = {
-                startActivity(Intent(this, Channels247Activity::class.java))
+                if (!KidsLock.isLocked(this)) startActivity(Intent(this, Channels247Activity::class.java))
+            },
+            openKids247 = {
+                startActivity(
+                    Intent(this, Channels247Activity::class.java)
+                        .putExtra("genre", "Kids")
+                        .putExtra("kidsOnly", true)
+                )
             }
         )
 
@@ -138,16 +162,21 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
     private fun registerKidsDebugReceiver() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == KidsBedtime.ACTION_DEBUG) {
-                    KidsBedtime.onDebugBroadcast(this@MainActivity, intent)
+                when (intent?.action) {
+                    KidsBedtime.ACTION_DEBUG -> KidsBedtime.onDebugBroadcast(this@MainActivity, intent)
+                    KidsLock.ACTION_DEBUG -> KidsLock.onDebugBroadcast(this@MainActivity, intent)
                 }
             }
+        }
+        val filter = IntentFilter().apply {
+            addAction(KidsBedtime.ACTION_DEBUG)
+            addAction(KidsLock.ACTION_DEBUG)
         }
         runCatching {
             ContextCompat.registerReceiver(
                 this,
                 receiver,
-                IntentFilter(KidsBedtime.ACTION_DEBUG),
+                filter,
                 ContextCompat.RECEIVER_EXPORTED
             )
         }.onSuccess { kidsDebugReceiver = receiver }
@@ -198,7 +227,8 @@ internal fun putTitle(intent: Intent, title: Title) {
 
 @Composable
 private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
-    var section by remember { mutableStateOf(Section.HOME) }
+    val kidsLocked by KidsLock.locked.collectAsState()
+    var section by remember { mutableStateOf(if (KidsLock.locked.value) Section.KIDS else Section.HOME) }
     var remoteRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
     var liveRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -208,8 +238,16 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
 
     // BACK belongs to the app, never to the launcher: inside a section it returns Home, and
     // at Home it does nothing. The sidebar's Exit item is the only way to close the app.
+    LaunchedEffect(kidsLocked) {
+        if (kidsLocked) section = Section.KIDS
+    }
+
     BackHandler {
-        if (section != Section.HOME) section = Section.HOME
+        if (kidsLocked) {
+            section = Section.KIDS
+        } else if (section != Section.HOME) {
+            section = Section.HOME
+        }
     }
 
     // Any library change (mark watched, add to list) rebuilds the local rows.
@@ -275,11 +313,14 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
             rows = rows,
             loading = loading || liveLoading,
             actions = actions,
+            kidsLocked = kidsLocked,
             onSection = { sec ->
-                when (sec) {
-                    Section.MOVIES -> actions.openCatalog(false)
-                    Section.SERIES -> actions.openCatalog(true)
-                    else -> section = sec
+                if (!kidsLocked || sec == Section.KIDS) {
+                    when (sec) {
+                        Section.MOVIES -> actions.openCatalog(false)
+                        Section.SERIES -> actions.openCatalog(true)
+                        else -> section = sec
+                    }
                 }
             },
             onExit = onExit

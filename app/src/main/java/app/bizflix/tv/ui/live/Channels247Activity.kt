@@ -153,6 +153,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         previewPlayer = exo
         startPreview()
 
+        val initialGenre = intent.getStringExtra("genre").orEmpty()
+        val kidsOnly = intent.getBooleanExtra("kidsOnly", false)
+
         setContent {
             BackHandler {
                 when {
@@ -168,6 +171,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             MaterialTheme {
                 LiveTvScreen(
                     onBack = { finish() },
+                    initialGenre = initialGenre,
+                    kidsOnly = kidsOnly,
                     onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
                     onFullScreen = { expanded = true },
                     player = previewPlayer,
@@ -329,7 +334,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 }
 
 private val GENRES_247 = listOf(
-    "All", "Action", "Comedy", "Drama", "Thriller", "Sci-Fi", "Horror", "Romance",
+    "All", "Kids", "Action", "Comedy", "Drama", "Thriller", "Sci-Fi", "Horror", "Romance",
     "Animation", "Family", "Documentary", "Crime", "Reality"
 )
 
@@ -338,6 +343,7 @@ private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
     val s = "${ch.name} ${ch.group.orEmpty()}".lowercase()
     if (listOf("sport", "espn", "news", "cnn", "msnbc", "fox news", "weather").any { s.contains(it) }) return false
     return when (genre) {
+        "Kids" -> listOf("kids", "cartoon", "junior", "family", "children").any { s.contains(it) }
         "Action" -> listOf("action", "adrenaline", "adventure").any { s.contains(it) }
         "Comedy" -> listOf("comedy", "laugh", "sitcom").any { s.contains(it) }
         "Drama" -> listOf("drama", "love").any { s.contains(it) }
@@ -368,6 +374,8 @@ private enum class LiveFilter(val label: String, val providers: List<String>) {
 @Composable
 private fun LiveTvScreen(
     onBack: () -> Unit,
+    initialGenre: String = "",
+    kidsOnly: Boolean = false,
     onPreview: (Triple<String, Int, LiveChannel>) -> Unit,
     onFullScreen: () -> Unit,
     player: ExoPlayer?,
@@ -377,9 +385,12 @@ private fun LiveTvScreen(
     zapHint: String,
     onToggleMute: () -> Unit
 ) {
+    val initial = initialGenre.takeIf { it.isNotBlank() } ?: if (kidsOnly) "Kids" else "All"
+    val tabs = if (kidsOnly) listOf(Tab247.ALWAYS_ON) else Tab247.entries
+    val genres = if (kidsOnly) listOf("Kids") else GENRES_247
     var tab by remember { mutableStateOf(Tab247.ALWAYS_ON) }
     var filter by remember { mutableStateOf(LiveFilter.SPORTS) }
-    var genre by remember { mutableStateOf("All") }
+    var genre by remember { mutableStateOf(initial) }
     var channels by remember { mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val firstTab = remember { FocusRequester() }
@@ -441,13 +452,13 @@ private fun LiveTvScreen(
                         contentAlignment = Alignment.Center
                     ) { DrawIcon(Ic.Back, 24.dp, BX.Ink) }
                     Spacer(Modifier.width(14.dp))
-                    Text("LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
                     Row(
                         Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.07f)).padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Tab247.entries.forEach { t ->
+                        tabs.forEach { t ->
                             var f by remember(t) { mutableStateOf(false) }
                             Box(
                                 Modifier
@@ -474,7 +485,7 @@ private fun LiveTvScreen(
                 when (tab) {
                     Tab247.ALWAYS_ON -> {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            lazyItems(GENRES_247, key = { it }) { g ->
+                            lazyItems(genres, key = { it }) { g ->
                                 var f by remember(g) { mutableStateOf(false) }
                                 Box(
                                     Modifier
