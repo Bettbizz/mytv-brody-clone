@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -572,11 +573,11 @@ private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRe
 @Composable
 private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, filterLabels: List<String> = emptyList(), selectedFilter: String = "", onFilter: (String) -> Unit = {}) {
         if (motion || kids) {
-            Text(if (motion) "ANIMATION" else "KIDS",
-                color = if (motion) MOTION_CYAN else KIDS_MINT,
-                fontSize = if (compact) 26.sp else 34.sp,
-                fontFamily = if (motion) FontFamily.Monospace else FontFamily.SansSerif,
-                fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+            SectionWordmark(
+                word = if (motion) "ANIMATION" else "KIDS",
+                motion = motion,
+                compact = compact
+            )
         }
         if (motion) {
             Text("MOTION GALLERY  •  ANIMATION SPOTLIGHT", color = MOTION_CYAN,
@@ -725,6 +726,28 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
                 )
             }
         }
+}
+
+/** Chunky per-letter section mark: playful for Kids, kinetic for Animation. */
+@Composable
+private fun SectionWordmark(word: String, motion: Boolean, compact: Boolean) {
+    val kidsColors = listOf(Color(0xFFFFD21F), Color(0xFFFF4F5E), Color(0xFFFF6A00), Color(0xFF59D43C), Color(0xFF16C5F2), Color(0xFFD638F2))
+    val motionColors = listOf(Color(0xFFB57CFF), Color(0xFF36D9FF), Color(0xFFFF58C8), Color(0xFFFF8A3D), Color(0xFF7CFFCB), Color(0xFFB57CFF))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        word.forEachIndexed { index, char ->
+            val color = (if (motion) motionColors else kidsColors)[index % (if (motion) motionColors else kidsColors).size]
+            Text(
+                char.toString(),
+                color = color,
+                fontSize = if (compact) 29.sp else 42.sp,
+                fontFamily = FontFamily.Default,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier
+                    .rotate(if (motion) ((index % 3) - 1) * 3f else ((index % 3) - 1) * 2.5f)
+                    .padding(horizontal = if (compact) 1.dp else 2.dp)
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------- rows
