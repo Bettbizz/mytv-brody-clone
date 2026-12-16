@@ -235,6 +235,73 @@ one step" complaint, restated as data.
 stack trace. Harmless, but it is what filled the capture - always exclude `ActivityManager` when
 looking at this TV's log, alongside the `CompositionEngine` spam.
 
+### 2.10 Addon unblocked, and the Sky pack actually probed (2026-12-16, ~11:40)
+
+**Why the addon's catalogs never answered.** Two causes, both real:
+- A **second `node src/index.js`** (pid 17016, started 10:27) had died with
+  `EADDRINUSE: address already in use 0.0.0.0:7000` but **did not exit** - it kept running its own
+  3-minute prewarm cron, doubling upstream load and contending for RAM. Killed.
+- `CronService.prewarmPopular()` fires every 3 minutes and walks up to 12 live matches
+  **sequentially**, minting up to 3 upstream sources each, on a single-process box. One tick occupies
+  the event loop for minutes, so every catalog request queued behind it and hit its own timeout.
+  `runSync()` has **no overall timeout**, so a single hung provider leaves `syncing = true` forever
+  (it was stuck from 10:49 local), but that is not what blocked reads - the prewarm tick was.
+
+**Fix:** `prewarm off` in `.env` (`PREWARM_MAX_MATCHES=0`, the master switch read by both
+`CronService.prewarmPopular` and `catalog.js`; plus `CATALOG_MEMO_PREWARM=false`), then a clean
+restart. Measured:
+
+| endpoint | before | after |
+|---|---|---|
+| `/status` | 37 s | **1 s** |
+| `/catalog/tv/nuvio_sports_live/skip=0.json` | timeout at 180 s / 300 s | **instant, 85,546 B** |
+
+`/catalog/tv/nuvio_sports_catalog/skip=0.json` returns the same body. Resolve-on-click (and the
+client's own re-validation) still works; only background prewarming is off.
+
+**The addon adds nothing to the Sky pack.** All 35 `sky` metas in the catalog are
+`nuvio_sport_cdn_ch_xx_sky-sports-*` - i.e. the addon's **cdnlivetv** provider, the same feeds the app
+already mints itself in `CdnLiveTv.kt`. There is no `vavoo_*` / `daddy_*` Sky entry to fail over to,
+and the addon has **no Sky Sports News either**. Consume it for fixtures / 24-7 networks, not for Sky
+alternates.
+
+**Correction: the Sky pack is NOT mostly down.** The earlier "most cdnlivetv Sky/TNT/Eurosport names
+probed are DOWN" conclusion was drawn from probing the **player page**, not the minted playlist. The
+page hides the real URL in base64 fragments behind a rotating decoder name (see `CdnLiveTv.kt`); the
+minted URL is live. Probed all 16 channels of `UK_SPORTS.m3u` (mint, then `ffprobe`, 20 s hard kill):
+
+| # | channel | result |
+|---|---|---|
+| 0 | Sky Sports Main Event | h264 1920x1080 |
+| 1 | Sky Sports Premier League | h264 1920x1080 |
+| 2 | Sky Sports Football | **h264 1024x576** (real feed quality, not FHD) |
+| 3 | Sky Sports Cricket | h264 1920x1080 |
+| 4 | Sky Sports F1 | h264 1920x1080 |
+| 5 | Sky Sports Golf | h264 1920x1080 |
+| 6 | Sky Sports Arena | h264 1920x1080 (first pass 5XX, transient) |
+| 7 | **Sky Sports News** | **does not exist in cdnlivetv's catalogue at all** - permanently dead |
+| 8 | Sky Sports Mix | h264 1920x1080 |
+| 9 | Sky Sports Racing | h264 1920x1080 |
+| 10 | Sky Sports Tennis | h264 1920x1080 (first pass 5XX, transient) |
+| 11-14 | TNT Sports 1-4 | h264 1920x1080 |
+| 15 | TNT Sports 5 | **hevc 1920x1080** |
+
+Two things to decide, not silently change (the playlist is index-addressed via
+`queryOverride = "UK_SPORTS:<index>"`):
+- **index 7 is a permanently dead feed.** cdnlivetv has no "Sky Sports News" (checked the full 405-name
+  catalogue: only FOX News / ESPN News / Polsat News / Nova News). The only unused Sky UK name is
+  **Sky Sports Action**, which is **HEVC** - so replacing News with Action trades a dead feed for one
+  this TV may not decode. Deleting it shifts indexes 8-15 and would mis-point any stored recent/favourite.
+  Owner's call.
+- **HEVC:** TNT Sports 5 (and Sky Sports Action) are h265. The TV has no hardware HEVC decoder; the
+  software FFmpeg decoder is in place but untested for 1080p h265 live. Needs a TV check.
+
+**No failover map for the Sky pack is worth building.** Genuine alternates would have to be the same
+channel on another provider; the bundled playlists carry Sky/TNT **only** as `cdnlv` (Eurosport is the
+one with real cross-source variants: `SPORTS_WORLD.m3u` / `UK_TV.m3u` hold several direct
+`r.eu.cdn-redge.media` URLs). For Sky, the effective failover is what `48fb8ee` already ships:
+re-mint on expiry + tolerant retry + escalating stall watchdog.
+
 ---
 
 ## 3. What landed while the session was paused (do not redo)
@@ -275,8 +342,8 @@ recovery (`48fb8ee`, see 2.2b).
 | 7 | Kenyan mainstreams at top of Local Live | **DONE (partial)** - Citizen / Inooro / K24 / Kameme verified live and put on top; NTV, KTN News, KTN Home, TV47, KassTV have no direct HLS (see 5.7) |
 | 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | **DONE for items 1 + 3** - PC ladder (item 2) deliberately not built (see 5.8) |
 | 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | **PARTIAL** - Main Event + Arena/Mix/Racing/Tennis/Premier 2 probed OK and in `UK_SPORTS.m3u`; News/Action down at probe time; SuperSport ZA not carried by cdnlivetv (see "### #9") |
-| 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **CHOSEN: run and consume** - running locally at `192.168.3.13:7000`; failover wiring next |
-| 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b); multi-source map not built yet |
+| 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **RUNNING and serving** - single instance on `192.168.3.13:7000`. Two bugs fixed: a **duplicate `node src/index.js`** died with `EADDRINUSE` but kept its own prewarm cron, and `PREWARM_MAX_MATCHES=0` now stops the 3-minute prewarm tick starving the event loop. `/status` 37 s -> **1 s**, catalog 300 s timeout -> **instant (85 KB)**. See 2.10 |
+| 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b). Investigated: the **Sky pack has no cross-provider alternates** (see 2.10) - the real failover is re-mint + retry, which already ships |
 | 12 | Player: Skip Recap / Intro / Credits should be highlighted when they appear | **DONE (code)** - the skip offer takes focus on arrival and OK runs it instead of opening the controls (see 2.8) |
 | 13 | Subtitles: switching them off "still malfunctions" (owner report, 2026-12-16) | **FIXED (code)** - a stale text override was left behind and "on by default" re-applied it on every retry/re-resolve (see 2.8) |
 | T | **Remote-press trace** - owner asked to be reminded | **CAPTURED** - see 2.9; 27 presses in the player for one movie. Captures still live in case the owner wants another session |
