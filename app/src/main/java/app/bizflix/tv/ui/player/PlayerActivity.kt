@@ -228,6 +228,9 @@ private data class SwitchFolder(
     private val tickerOn = mutableStateOf(false)
     // Session-only scores switch: cleared when the app process restarts, then the app setting rules again.
     @Volatile private var subsDefaultApplied = false
+    // The viewer's own subtitle choice for this playback (null = not chosen yet). It beats the
+    // "on by default" setting so "Off" cannot be undone by a retry, an episode change or a re-resolve.
+    private var subsUserChoice: Boolean? = null
     // Stall watchdog: after a bad buffering episode the player can keep start-stopping on a stale segment;
     // a fresh prepare at the same position fixes it without making the viewer restart the player.
     private var bufferingSince = 0L
@@ -248,6 +251,12 @@ private data class SwitchFolder(
     private val recommendedLoading = mutableStateOf(false)
     private val skipSegments = mutableStateOf<IntroDb.Segments?>(null)
     private var skipPrefetched = false
+    // IntroDB skip affordance (Skip Recap / Skip Intro / Skip Credits). It sits outside the animated
+    // controls overlay, so nothing ever focused it: the button was on screen but a press of OK just
+    // toggled play/pause. Whichever skip is on screen now claims focus when it appears, and while it
+    // holds focus OK runs the skip instead of opening the controls.
+    private val skipAction = mutableStateOf<(() -> Unit)?>(null)
+    private val skipHasFocus = mutableStateOf(false)
     private val tmdbApi = app.bizflix.tv.tmdb.TmdbApi()
 
     // ---- request
@@ -524,6 +533,8 @@ private data class SwitchFolder(
         sniffer.stop()
         skipSegments.value = null
         skipPrefetched = false
+        skipAction.value = null
+        skipHasFocus.value = false
         prefetchSkipSegments()
         val alreadyPlaying = phase.value == Phase.PLAYING
         if (alreadyPlaying) {
@@ -1005,17 +1016,16 @@ private data class SwitchFolder(
         audioTracks.value = audio
         textTracks.value = text
         subsOn.value = anyTextSelected
-        // Honour the "subtitles on by default" setting when the stream has text tracks — once per playback.
-        // Applying it on every track update is what made "Off" impossible: switching subtitles off changes
-        // the track selection, which fires onTracksChanged again, which used to switch them straight back on.
-        if (!anyTextSelected && text.isNotEmpty() && !subsDefaultApplied &&
-            runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)
-        ) {
-            subsDefaultApplied = true
-            chooseSubs(text.first())
-            subsOn.value = true
+        // "Subtitles on by default" is applied at most once per playback, and never once the viewer
+        // has switched subtitles off: that choice outranks the setting for the rest of the session.
+        if (text.isNotEmpty() && !anyTextSelected && !subsDefaultApplied && subsUserChoice != false) {
+            val wantOn = subsUserChoice ?: runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)
+            if (wantOn) {
+                subsDefaultApplied = true
+                chooseSubs(text.first())
+            }
         }
-        android.util.Log.i("BizflixPlayer", "subs: tracks=${text.size} selected=$anyTextSelected default=$subsDefaultApplied")
+        android.util.Log.i("BizflixPlayer", "subs: tracks=${text.size} selected=$anyTextSelected applied=$subsDefaultApplied choice=$subsUserChoice")
         if (heights.isNotEmpty() && qualityChoice.value == 0) {
             qualityOptions.value = heights.distinct().sortedDescending()
                 .map { h ->
@@ -1062,7 +1072,11 @@ private data class SwitchFolder(
 
     private fun chooseSubs(opt: TrackOpt?) {
         val p = player ?: return
+        subsUserChoice = opt != null
         val b = p.trackSelectionParameters.buildUpon()
+            // Drop any earlier text override first: leaving it behind is what let a chosen subtitle
+            // keep rendering after "Off" was pressed.
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (opt == null) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
@@ -1070,6 +1084,7 @@ private data class SwitchFolder(
             b.setOverrideForType(TrackSelectionOverride(opt.group, opt.index))
         }
         p.trackSelectionParameters = b.build()
+        subsOn.value = opt != null
     }
 
     private fun chooseEpisode(picked: TmdbApi.Episode) {
@@ -1702,8 +1717,16 @@ private data class SwitchFolder(
         val handled = when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                 if (down) {
-                    if (isLiveSession) { loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH }
-                    else { if (p.isPlaying) p.pause() else p.play(); overlay.value = true }
+                    val skip = skipAction.value
+                    if (skip != null && skipHasFocus.value) {
+                        // The skip offer is the focused thing on screen: OK takes it (Skip Intro /
+                        // Recap / Credits) instead of toggling play and opening the controls.
+                        skip()
+                    } else if (isLiveSession) {
+                        loadLiveSwitcherData(); switchFolder.value = null; panel.value = Panel.LIVE_SWITCH
+                    } else {
+                        if (p.isPlaying) p.pause() else p.play(); overlay.value = true
+                    }
                 }
                 true
             }
@@ -2340,11 +2363,13 @@ private data class SwitchFolder(
             when {
                 recapSeg != null -> SkipButton(
                     "Skip Recap",
-                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp),
+                    autoFocus = true
                 ) { player?.seekTo(recapSeg.endMs) }
                 introSeg != null -> SkipButton(
                     "Skip Intro",
-                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp)
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 150.dp),
+                    autoFocus = true
                 ) { player?.seekTo(introSeg.endMs) }
             }
 
@@ -2358,7 +2383,7 @@ private data class SwitchFolder(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     if (creditsSeg != null) {
-                        SkipButton("Skip Credits", Modifier.align(Alignment.Bottom)) {
+                        SkipButton("Skip Credits", Modifier.align(Alignment.Bottom), autoFocus = true) {
                             if (isSeries) nextEpisode() else player?.seekTo(duration)
                         }
                     }
@@ -2373,14 +2398,36 @@ private data class SwitchFolder(
     }
 
     @Composable
-    private fun SkipButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+    private fun SkipButton(label: String, modifier: Modifier, autoFocus: Boolean = false, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
+        val requester = remember { FocusRequester() }
+        // Remember this button as the skip OK should run while it is the one on screen.
+        DisposableEffect(label) {
+            skipAction.value = onClick
+            onDispose {
+                skipAction.value = null
+                skipHasFocus.value = false
+            }
+        }
+        // Highlight on arrival. A skip offer is the one thing a viewer reaching for the remote wants to
+        // press, so it claims focus as soon as it appears — and again whenever the controls close, so
+        // closing them leaves you on the skip rather than on nothing.
+        LaunchedEffect(autoFocus, overlay.value, panel.value) {
+            if (autoFocus && !overlay.value && panel.value == null) {
+                delay(60)
+                if (skipAction.value != null) runCatching { requester.requestFocus() }
+            }
+        }
         Box(
             modifier
+                .focusRequester(requester)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color.White)
                 .border(if (focused) 3.dp else 0.dp, BX.Red, RoundedCornerShape(8.dp))
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    skipHasFocus.value = it.isFocused
+                }
                 .clickable(onClick = onClick)
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {

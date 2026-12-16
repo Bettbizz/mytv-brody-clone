@@ -156,6 +156,37 @@ that the tile passes the same `season`/`episode` used when the position was save
 
 ---
 
+### 2.8 Player: skip buttons + subtitles "Off" (owner report, 2026-12-16) - FIXED in code
+
+Two separate player defects, both in `PlayerActivity.kt`.
+
+**Skip Recap / Intro / Credits were never focused.** The buttons sit outside the animated
+`Controls` overlay, so on arrival nothing held focus: the button was visible, but OK toggled
+play/pause and opened the controls, and you had to D-pad onto it first.
+- `SkipButton` now takes an `autoFocus` flag (on for Skip Recap, Skip Intro and Skip Credits),
+  owns a `FocusRequester`, and claims focus when it appears - and again when the controls close,
+  so backing out of the controls lands on the skip rather than on nothing.
+- `skipAction` / `skipHasFocus` expose the live skip to `dispatchKeyEvent`: while the skip offer
+  has focus and no overlay/panel is open, OK runs the skip instead of toggling playback.
+
+**Subtitles would not stay off.** Two causes:
+- `chooseSubs(null)` set `setTrackTypeDisabled(TEXT, true)` but left the previously-set
+  `TrackSelectionOverride` for the text type in place, so a chosen subtitle could keep rendering.
+  It now calls `clearOverridesOfType(C.TRACK_TYPE_TEXT)` first (and on the way on, so the override
+  cannot stack), and sets `subsOn` immediately for instant UI feedback.
+- `start()` resets `subsDefaultApplied`, so after a retry, an episode change or a stall re-resolve
+  the "subtitles on by default" setting was applied again and turned them back on. A new
+  `subsUserChoice` (null = not chosen yet) now records the viewer's own decision and outranks the
+  setting for the rest of the session; `readTracks` never re-enables after an explicit Off.
+
+**Verify on the TV:** start a movie with subtitles, open Audio & Subtitles -> Off (subtitles must
+vanish at once, the "Off" row must stay selected), then force a retry / switch episode and confirm
+they stay off. `adb logcat -s BizflixPlayer | Select-String "subs:"` must print
+`choice=false` after the Off press. For the skip buttons, at an intro the button must be highlighted
+on arrival and a single OK must skip without opening the controls.
+
+---
+
 ## 3. What landed while the session was paused (do not redo)
 
 - **PiP on Home** (`ec5750f`..`a43e79c`): video keeps playing in a picture-in-picture window;
@@ -196,6 +227,9 @@ recovery (`48fb8ee`, see 2.2b).
 | 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | **PARTIAL** - Main Event + Arena/Mix/Racing/Tennis/Premier 2 probed OK and in `UK_SPORTS.m3u`; News/Action down at probe time; SuperSport ZA not carried by cdnlivetv (see "### #9") |
 | 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **CHOSEN: run and consume** - running locally at `192.168.3.13:7000`; failover wiring next |
 | 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b); multi-source map not built yet |
+| 12 | Player: Skip Recap / Intro / Credits should be highlighted when they appear | **DONE (code)** - the skip offer takes focus on arrival and OK runs it instead of opening the controls (see 2.8) |
+| 13 | Subtitles: switching them off "still malfunctions" (owner report, 2026-12-16) | **FIXED (code)** - a stale text override was left behind and "on by default" re-applied it on every retry/re-resolve (see 2.8) |
+| T | **Remote-press trace** - owner asked to be reminded | **WAITING ON OWNER** - `getevent` + filtered `logcat` are capturing to `E:\tvhome-build\keys.log` / `tv.log`; owner has not pressed yet. Detailed launcher `TvKeys` build is compiled and not yet installed |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
 ---
