@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -21,24 +20,23 @@ import kotlinx.coroutines.flow.StateFlow
 enum class KidsMode { DAY, BEDTIME }
 
 /**
- * Kids day/bedtime schedule + wind-down timer.
+ * Kids day/bedtime schedule.
  *
  * Bedtime runs from 19:00 local time until 06:00 the next morning, then the normal
- * storybook screen returns automatically. The 20-minute wind-down timer is stored per
- * night (the night date is anchored to the evening before 06:00 so it survives midnight).
+ * storybook screen returns automatically. During bedtime the Kids screen is intentionally
+ * empty except for a countdown to 06:00 (no rows, no stories, no autoplay).
  */
 object KidsBedtime {
     const val ACTION_DEBUG = "app.bizflix.tv.DEBUG_KIDS_BEDTIME"
     const val BEDTIME_START_HOUR = 19
     const val BEDTIME_END_HOUR = 6
-    const val DEFAULT_SESSION_MINUTES = 20
+
+    /** Length of the whole bedtime window (19:00 -> 06:00 = 11 h). */
+    const val BEDTIME_WINDOW_MS = (24 - BEDTIME_START_HOUR + BEDTIME_END_HOUR) * 3_600_000L
 
     private const val TAG = "BizflixKids"
     private const val PREFS = "bizflix_kids"
     private const val KEY_OVERRIDE = "bedtime_override"
-    private const val KEY_SESSION_DAY = "session_day"
-    private const val KEY_SESSION_START = "session_start"
-    private const val KEY_SESSION_MINUTES = "session_minutes"
 
     private val _override = MutableStateFlow("auto")
     val override: StateFlow<String> = _override
@@ -65,46 +63,19 @@ object KidsBedtime {
         }
     }
 
-    private fun nightKey(now: Long): String {
-        val cal = Calendar.getInstance().apply { timeInMillis = now }
-        if (cal.get(Calendar.HOUR_OF_DAY) < BEDTIME_END_HOUR) {
-            cal.add(Calendar.DAY_OF_YEAR, -1)
+    /** Milliseconds until 06:00 local time; 0 when the clock is outside the bedtime window. */
+    fun timeUntilBedtimeEndsMs(now: Long = System.currentTimeMillis()): Long {
+        val nowCal = Calendar.getInstance().apply { timeInMillis = now }
+        if (!isBedtimeHour(nowCal.get(Calendar.HOUR_OF_DAY))) return 0L
+        val end = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, BEDTIME_END_HOUR)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
         }
-        return String.format(
-            Locale.US, "%04d-%02d-%02d",
-            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH)
-        )
-    }
-
-    fun sessionMinutes(context: Context): Int =
-        prefs(context).getInt(KEY_SESSION_MINUTES, DEFAULT_SESSION_MINUTES)
-            .coerceIn(1, 180)
-
-    fun sessionTotalMs(context: Context): Long = sessionMinutes(context) * 60_000L
-
-    fun sessionRemainingMs(context: Context, now: Long = System.currentTimeMillis()): Long {
-        val p = prefs(context)
-        val today = nightKey(now)
-        if (p.getString(KEY_SESSION_DAY, null) != today) {
-            p.edit().putString(KEY_SESSION_DAY, today).putLong(KEY_SESSION_START, now).apply()
-            return sessionTotalMs(context)
-        }
-        val start = p.getLong(KEY_SESSION_START, now)
-        return (start + sessionTotalMs(context) - now).coerceAtLeast(0L)
-    }
-
-    fun resetSession(context: Context, now: Long = System.currentTimeMillis()) {
-        prefs(context).edit()
-            .putString(KEY_SESSION_DAY, nightKey(now))
-            .putLong(KEY_SESSION_START, now)
-            .apply()
-    }
-
-    private fun setOverride(context: Context, value: String, reset: Boolean) {
-        prefs(context).edit().putString(KEY_OVERRIDE, value).apply()
-        _override.value = value
-        if (reset) resetSession(context)
-        _revision.value += 1
+        return (end.timeInMillis - now).coerceAtLeast(0L)
     }
 
     /**
@@ -112,8 +83,7 @@ object KidsBedtime {
      *   am broadcast -a app.bizflix.tv.DEBUG_KIDS_BEDTIME --es mode bedtime
      *   am broadcast -a app.bizflix.tv.DEBUG_KIDS_BEDTIME --es mode day
      *   am broadcast -a app.bizflix.tv.DEBUG_KIDS_BEDTIME --es mode auto
-     * Also accepts --ez enabled true (bedtime) / false (auto), --ez reset true,
-     * and --ei minutes N to shorten the session for a countdown test.
+     * Also accepts --ez enabled true (bedtime) / false (auto).
      */
     fun onDebugBroadcast(context: Context, intent: Intent) {
         val modeExtra = intent.getStringExtra("mode")?.lowercase(Locale.US)
@@ -126,30 +96,18 @@ object KidsBedtime {
             enabled == false -> "auto"
             else -> null
         }
-        val minutes = intent.getIntExtra("minutes", -1)
-        if (target != null) {
-            if (target == "auto" && minutes < 0) {
-                prefs(context).edit().remove(KEY_SESSION_MINUTES).apply()
-            }
-            setOverride(context, target, reset = target == "bedtime")
-        }
-        if (minutes in 1..180) {
-            prefs(context).edit().putInt(KEY_SESSION_MINUTES, minutes).apply()
-            resetSession(context)
-        }
-        if (intent.getBooleanExtra("reset", false)) {
-            resetSession(context)
-        }
-        if (target == null && minutes < 0 && !intent.getBooleanExtra("reset", false)) {
-            Log.w(TAG, "debug broadcast ignored: no mode/enabled/minutes/reset extra")
+        if (target == null) {
+            Log.w(TAG, "debug broadcast ignored: pass --es mode bedtime|day|auto or --ez enabled true|false")
             return
         }
-        val now = System.currentTimeMillis()
+        prefs(context).edit().putString(KEY_OVERRIDE, target).apply()
+        _override.value = target
         _revision.value += 1
+        val now = System.currentTimeMillis()
         Log.i(
             TAG,
             "bedtime debug: override=${_override.value} mode=${modeFor(now, _override.value)} " +
-                "minutes=${sessionMinutes(context)} remainingMs=${sessionRemainingMs(context, now)}"
+                "untilEndMs=${timeUntilBedtimeEndsMs(now)}"
         )
     }
 }
@@ -171,14 +129,13 @@ fun rememberKidsMode(): KidsMode {
 
 @Composable
 fun rememberBedtimeRemaining(): Long {
-    val context = LocalContext.current
     val revision by KidsBedtime.revision.collectAsState()
-    var remaining by remember { mutableStateOf(KidsBedtime.sessionRemainingMs(context)) }
+    var remaining by remember { mutableStateOf(KidsBedtime.timeUntilBedtimeEndsMs()) }
     LaunchedEffect(revision) {
-        remaining = KidsBedtime.sessionRemainingMs(context)
+        remaining = KidsBedtime.timeUntilBedtimeEndsMs()
         while (true) {
-            delay(1_000)
-            remaining = KidsBedtime.sessionRemainingMs(context)
+            delay(5_000)
+            remaining = KidsBedtime.timeUntilBedtimeEndsMs()
         }
     }
     return remaining
