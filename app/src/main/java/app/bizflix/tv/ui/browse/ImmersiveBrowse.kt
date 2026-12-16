@@ -83,6 +83,17 @@ import kotlinx.coroutines.withContext
  */
 private val BACKDROP_ROWS = setOf("trending", "continue")
 
+private val SIDEBAR_ACCENTS = mapOf(
+    "Search" to Color(0xFF58C7FF),
+    "Home" to Color(0xFFFF4F81),
+    "Browse" to Color(0xFFFFB84D),
+    "Animation" to Color(0xFFB57CFF),
+    "Kids" to Color(0xFF43E0B5),
+    "Live TV" to Color(0xFFFF5C5C),
+    "My List" to Color(0xFFFFD166),
+    "Exit" to Color(0xFFB7BBC7)
+)
+
 /** How long focus must rest before anything is swapped (one D-pad press is ~110 ms). */
 private const val FOCUS_SETTLE_MS = 700L
 
@@ -357,7 +368,9 @@ private fun Sidebar(
         NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
         NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
         NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
-        NavItem(Ic.Episodes, "LiveTV", selected = false, compact = compact, onClick = onChannels247)
+        NavItem(Ic.Movies, "Animation", selected = section == Section.ANIMATION, compact = compact) { onSection(Section.ANIMATION) }
+        NavItem(Ic.Series, "Kids", selected = section == Section.KIDS, compact = compact) { onSection(Section.KIDS) }
+        NavItem(Ic.Episodes, "Live TV", selected = false, compact = compact, onClick = onChannels247)
         NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
 
         Spacer(Modifier.weight(1f))
@@ -374,9 +387,10 @@ private fun NavItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val accent = SIDEBAR_ACCENTS[label] ?: BX.Red
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(120),
+        targetValue = if (focused) 1.10f else if (selected) 1.04f else 1f,
+        animationSpec = tween(160),
         label = "navScale"
     )
     Column(
@@ -384,7 +398,7 @@ private fun NavItem(
             .width(if (compact) 64.dp else 78.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(vertical = 5.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -397,11 +411,11 @@ private fun NavItem(
                 .clip(RoundedCornerShape(12.dp))
                 .background(
                     when {
-                        focused -> Brush.verticalGradient(
-                            listOf(BX.Red.copy(alpha = 0.60f), BX.Red.copy(alpha = 0.20f))
+                        focused -> Brush.linearGradient(
+                            listOf(accent.copy(alpha = 0.82f), accent.copy(alpha = 0.18f))
                         )
                         selected -> Brush.verticalGradient(
-                            listOf(BX.Red.copy(alpha = 0.38f), BX.Red.copy(alpha = 0.10f))
+                            listOf(accent.copy(alpha = 0.48f), accent.copy(alpha = 0.12f))
                         )
                         else -> Brush.verticalGradient(
                             listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
@@ -410,18 +424,18 @@ private fun NavItem(
                 )
                 .border(
                     width = if (focused) 1.5.dp else 0.dp,
-                    color = if (focused) BX.Red else Color.Transparent,
+                    color = if (focused) accent else Color.Transparent,
                     shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
-            DrawIcon(icon, if (compact) 20.dp else 23.dp, if (selected || focused) BX.Ink else BX.Ink2)
+            DrawIcon(icon, if (compact) 20.dp else 23.dp, if (selected || focused) accent else BX.Ink2)
         }
         Text(
             text = label,
             fontSize = if (compact) 8.sp else 9.sp,
             fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected || focused) BX.Ink else BX.Muted,
+             color = if (selected || focused) accent else BX.Muted,
             maxLines = 1
         )
     }

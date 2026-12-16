@@ -6,7 +6,7 @@ import app.bizflix.tv.tmdb.Title
 enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL, HUB }
 
 /** Sections switched by the left sidebar. */
-enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
+enum class Section { HOME, MOVIES, SERIES, ANIMATION, KIDS, LIVE, LIST }
 
 /** What the billboard shows while a tile has focus. */
 data class Hero(

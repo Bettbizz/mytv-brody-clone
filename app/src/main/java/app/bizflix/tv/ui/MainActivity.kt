@@ -301,6 +301,10 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
     val popularSeries = async { fetch { tmdb.popularSeries() } }
     val topSeries = async { fetch { tmdb.topRatedSeries() } }
     val airingSeries = async { fetch { tmdb.airingSeries() } }
+    val animationMovies = async { fetch { tmdb.moviesByGenre(16) } }
+    val animationSeries = async { fetch { tmdb.seriesByGenre(16) } }
+    val kidsMovies = async { fetch { tmdb.moviesByGenre(10751) } }
+    val kidsSeries = async { fetch { tmdb.seriesByGenre(10751) } }
 
     listOfNotNull(
         sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
@@ -318,7 +322,15 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
         sectionRow("top_series", "Top Rated Series", topSeries.await(), TileKind.POSTER,
             setOf(Section.SERIES), actions),
         sectionRow("airing", "Currently Airing", airingSeries.await(), TileKind.POSTER,
-            setOf(Section.SERIES), actions)
+            setOf(Section.SERIES), actions),
+        sectionRow("animation_movies", "Animation Films", animationMovies.await(), TileKind.POSTER,
+            setOf(Section.ANIMATION), actions),
+        sectionRow("animation_series", "Animated Series", animationSeries.await(), TileKind.POSTER,
+            setOf(Section.ANIMATION), actions),
+        sectionRow("kids_movies", "Kids Movies", kidsMovies.await(), TileKind.POSTER,
+            setOf(Section.KIDS), actions),
+        sectionRow("kids_series", "Kids Series", kidsSeries.await(), TileKind.POSTER,
+            setOf(Section.KIDS), actions)
     )
 }
 
