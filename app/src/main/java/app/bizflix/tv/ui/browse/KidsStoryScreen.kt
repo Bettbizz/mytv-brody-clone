@@ -583,6 +583,7 @@ private fun ParentPinOverlay(
     val context = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var completed by remember { mutableStateOf(false) }
     var firstKeyFocused by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
     BackHandler { onDismiss() }
@@ -596,6 +597,10 @@ private fun ParentPinOverlay(
         }
     }
 
+    // Remove the overlay locally as soon as the fourth digit is accepted. This avoids
+    // leaving the keypad visible for a frame while the parent recomposes from KidsLock.
+    if (completed) return
+
     fun press(key: String) {
         if (error) error = false
         when (key) {
@@ -606,8 +611,9 @@ private fun ParentPinOverlay(
                 pin = next
                 if (next.length == 4) {
                     if (KidsLock.verifyPin(context, next)) {
-                        KidsLock.setLocked(context, false)
+                        completed = true
                         onUnlocked()
+                        KidsLock.setLocked(context, false)
                     } else {
                         error = true
                         pin = ""
