@@ -155,7 +155,8 @@ Kenyan mainstreams (#7), adaptive quality items 1+3 (#8).
 | 6 | BeIN to top + Settings -> Channel groups personalisation | **DONE** - verify on TV |
 | 7 | Kenyan mainstreams at top of Local Live | **DONE (partial)** - Citizen / Inooro / K24 / Kameme verified live and put on top; NTV, KTN News, KTN Home, TV47, KassTV have no direct HLS (see 5.7) |
 | 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | **DONE for items 1 + 3** - PC ladder (item 2) deliberately not built (see 5.8) |
-| 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | queued |
+| 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | **PARTIAL** - Main Event + Arena/Mix/Racing/Tennis/Premier 2 probed OK and in `UK_SPORTS.m3u`; News/Action down at probe time; SuperSport ZA not carried by cdnlivetv (see "### #9") |
+| 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **NEW** - owner to pick: run-and-consume vs port scrapers |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
 ---
@@ -273,6 +274,42 @@ their `SKY SPORTS` group. Sky News / Action stay in the list as they were - they
 are long-standing entries and can come back; **not** silently kept, this note is the record.
 The catalogue endpoint `https://cdnlivetv.tv/api/v1/channels/?user=cdnlivetv&plan=free` returns the
 full 405-channel list (name + status) and is the place to look for future additions.
+
+### #10 Nuvio Live Sports addon (`rajhodedara/live-sport-plugin`, MIT, 335★) - NEW lead
+A self-hosted **Node.js/Express** service that speaks the Stremio/Nuvio addon protocol and aggregates
+live sports from 13+ scrapers into one catalogue, with full-match replays, 24/7 channels and its own
+resolvers. Its provider list is *the same set Bizflix already fights*:
+
+| Their file | = what we know it as |
+|---|---|
+| `src/providers/CdnLiveProvider.js` | **cdnlivetv.tv** - exactly what `sources/CdnLiveTv.kt` mints (`cdnlv://`) |
+| `src/providers/DaddyLiveProvider.js`, `DaddyLivePlayerRef.js` | **DaddyLive** - the "SuperSport ZA relay 403, obfuscated token" in #9 |
+| `src/providers/MovieBoxTVProvider.js`, `MovieBoxSportsProvider.js` | **MovieBox** (`com.community.mbox.tv`, the launcher's current Trending) |
+| `src/providers/VavooProvider.js` | **Vavoo** - a big free-channel aggregator (unexplored) |
+| `src/providers/SportzXProvider.js` + `docs/spec-sportzx-v3-cipher.md` | SportzX cipher |
+| `stream-lock.wasm`, `gasm.wasm`, `gasm_india.wasm`, `lock.js`, `deanEdwardsUnpack.js` | the same class of obfuscated-token unlock we hand-rolled in Kotlin |
+| `docs/research_24_7_and_4k_channels.md`, `mainstream_247_comparison.json`, `npm run test:247` | 24/7 channel sourcing (Pluto returns 0 upstream for us) |
+| `docs/DASH_CLEARKEY_HLS_IMPLEMENTATION_PLAN.md` | ClearKey DASH -> HLS handling (DRM class) |
+
+Also useful infrastructure it already solves: an HLS **manifest proxy** (`/api/manifest`, in-flight
+coalescing, segment rewriting) which sidesteps ISP/CORS blocks and the "no direct HLS" cases in #7; an
+**image proxy** (`/img`, LRU + inline-SVG fallback) which is exactly the fix for the unreachable
+Livescore image CDN; Opossum circuit breakers + negative caching; and a declarative YAML provider
+engine (`src/providers/yaml`, `docs/PROVIDER_GUIDE.md`) for adding new scrapers without code.
+
+Two ways to use it (owner to pick):
+- **A. Run it and consume it (recommended first step).** Docker on the owner's PC/NAS
+  (`docker compose up -d` -> `http://<pc-ip>:7000`, `/configure`, `/status`, `/collections.json`,
+  Stremio manifest). Bizflix/launcher then talk to it over HTTP; the PC does the heavy resolution, which
+  suits the 1 GB TV. Test: on the TV open Bizflix and point a new "Nuvio" source at the LAN URL, or open
+  `http://<pc-ip>:7000/` in the launcher's WebView first.
+- **B. Port the scrapers** we need (DaddyLive, Vavoo, WASM unlock) into `sources/` so the TV stays
+  standalone. More work and more code to keep alive; the WASM blobs would have to be bundled.
+
+Caveats: **do not** host on free PaaS (Render/Vercel/Railway ban scrapers - their own README says so);
+the public instance `nuviosports.xyz` exists but depending on someone else's server is fragile; it is a
+scraper of third-party streams, so it stays personal/experimental; it needs Node 22 + ICU timezone data
+(`npm run timezone:prepare`). Nothing is committed from it - it is a reference/optional service only.
 
 ---
 
