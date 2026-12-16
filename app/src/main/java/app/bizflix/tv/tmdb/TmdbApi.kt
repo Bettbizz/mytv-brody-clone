@@ -261,6 +261,36 @@ class TmdbApi {
         Extra(runtime, genres, seasons, (m["tagline"] as? String)?.takeIf { it.isNotBlank() }, countries)
     } catch (e: Exception) { null }
 
+    /**
+     * Top-billed cast names and the director, for the paused Dossier screen.
+     * Series rarely credit a single Director on TMDB, so fall back to the creator
+     * (`created_by` on the title details) and then to the executive producer.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun credits(id: Int, isTv: Boolean): Pair<List<String>, String?>? = try {
+        val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$id/credits?api_key=$apiKey&language=en-US"
+        val m = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        val cast = (m["cast"] as? List<Map<String, Any>>).orEmpty()
+            .sortedBy { (it["order"] as? Number)?.toInt() ?: 999 }
+            .mapNotNull { (it["name"] as? String)?.takeIf { n -> n.isNotBlank() } }
+            .distinct()
+            .take(3)
+        val crew = (m["crew"] as? List<Map<String, Any>>).orEmpty()
+        val director = crew.firstOrNull { (it["job"] as? String) == "Director" }?.get("name") as? String
+            ?: crew.firstOrNull { (it["job"] as? String) == "Executive Producer" }?.get("name") as? String
+        cast to director?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) { null }
+
+    /** Named creators on a series, so the Dossier can credit someone when there is no director. */
+    @Suppress("UNCHECKED_CAST")
+    fun creators(id: Int): List<String> = try {
+        val url = "https://api.themoviedb.org/3/tv/$id?api_key=$apiKey&language=en-US"
+        val m = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
+        (m["created_by"] as? List<Map<String, Any>>).orEmpty()
+            .mapNotNull { it["name"] as? String }
+            .distinct()
+    } catch (e: Exception) { emptyList() }
+
     @Suppress("UNCHECKED_CAST")
     fun seasonEpisodes(tvId: Int, season: Int): List<Episode> = try {
         val url = "https://api.themoviedb.org/3/tv/$tvId/season/$season?api_key=$apiKey&language=en-US"

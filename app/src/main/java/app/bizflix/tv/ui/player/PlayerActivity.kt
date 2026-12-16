@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -260,6 +261,12 @@ private data class SwitchFolder(
     private val skipHasFocus = mutableStateOf(false)
     private val tmdbApi = app.bizflix.tv.tmdb.TmdbApi()
 
+    // ---- paused "Dossier" facts. One TMDB hop on open; empty until it lands, never blocks playback.
+    private val dossierGenres = mutableStateOf("")
+    private val dossierRuntimeMin = mutableStateOf(0)
+    private val dossierCast = mutableStateOf<List<String>>(emptyList())
+    private val dossierDirector = mutableStateOf<String?>(null)
+
     // ---- request
     private var tmdbId = -1
     private var name = "Title"
@@ -354,6 +361,27 @@ private data class SwitchFolder(
                 }
                 recommended.value = list
                 suggestion.value = list.firstOrNull()
+            }
+        }
+        // Facts for the paused Dossier (runtime, genre, cast, director). One extra TMDB call per
+        // title, cached on disk by TmdbApi, and entirely optional: the paused screen simply omits
+        // whatever hasn't arrived.
+        if (tmdbId > 0 && !isChannel247) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { runCatching { tmdbApi.extra(tmdbId, isSeries) }.getOrNull() }
+                    ?.let { ex ->
+                        dossierGenres.value = ex.genres.take(2).joinToString(" · ")
+                        dossierRuntimeMin.value = ex.runtimeMinutes ?: 0
+                    }
+                val pair = withContext(Dispatchers.IO) {
+                    runCatching { tmdbApi.credits(tmdbId, isSeries) }.getOrNull()
+                }
+                dossierCast.value = pair?.first.orEmpty()
+                val credited = pair?.second ?: if (isSeries) {
+                    withContext(Dispatchers.IO) { runCatching { tmdbApi.creators(tmdbId) }.getOrDefault(emptyList()) }
+                        .firstOrNull()
+                } else null
+                dossierDirector.value = credited
             }
         }
         Log.i(TAG, "onCreate tmdbId=$tmdbId name=$name series=$isSeries s=$season e=$episode only=$onlySource q=$queryOverride")
@@ -2332,6 +2360,7 @@ private data class SwitchFolder(
         var duration by remember { mutableStateOf(0L) }
         var playing by remember { mutableStateOf(true) }
         var buffering by remember { mutableStateOf(false) }
+        var ended by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             while (true) {
                 val p = player
@@ -2340,6 +2369,7 @@ private data class SwitchFolder(
                     duration = p.duration.let { if (it == C.TIME_UNSET) 0L else it }
                     playing = p.isPlaying
                     buffering = p.playbackState == Player.STATE_BUFFERING
+                    ended = p.playbackState == Player.STATE_ENDED
                 }
                 delay(400)
             }
@@ -2397,8 +2427,14 @@ private data class SwitchFolder(
                     UpNextCard(remainingSec)
                 }
             }
-            AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
-                Controls(position, duration, playing)
+            // Paused on a real frame: the Dossier. Playing: the usual controls bar.
+            val paused = visible && !playing && !buffering && !ended && position > 0L
+            if (paused) {
+                Dossier(position, duration, live)
+            } else {
+                AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
+                    Controls(position, duration, playing)
+                }
             }
             currentPanel?.let { SidePanel(it) }
         }
@@ -2554,6 +2590,306 @@ private data class SwitchFolder(
     private fun clockShort(sec: Long): String {
         val s = sec.coerceAtLeast(0)
         return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    /** Initials badge text for the Dossier's cast row. */
+    private fun mono(name: String): String {
+        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            parts.isEmpty() -> "?"
+            parts.size == 1 -> parts[0].take(2).uppercase()
+            else -> (parts[0].take(1) + parts[1].take(1)).uppercase()
+        }
+    }
+
+    private fun runtimeLabel(ms: Long): String {
+        val total = (ms / 60_000L).coerceAtLeast(0)
+        val h = total / 60
+        val m = total % 60
+        return if (h > 0) String.format(Locale.US, "%d h %02d min", h, m)
+        else String.format(Locale.US, "%d min", m)
+    }
+
+    /**
+     * The paused screen: "Dossier". Left holds one idea (kicker, title, facts, synopsis, cast and a
+     * progress line), right holds the still — the paused frame itself, wearing a film edge and a
+     * diagonal PAUSED stamp. Live sessions use the same layout with a red window and a
+     * "Back to live" action in place of the scrub buttons.
+     */
+    @Composable
+    private fun Dossier(position: Long, duration: Long, live: Boolean) {
+        val amber = Color(0xFFFFB547)
+        val liveRed = Color(0xFFFF5C5C)
+        val accent = if (live) liveRed else amber
+        val first = remember { FocusRequester() }
+        // Claim focus when the pause screen appears, and again when a side panel closes, so the
+        // D-pad always has somewhere to be.
+        LaunchedEffect(panel.value) {
+            if (panel.value == null) {
+                delay(60)
+                runCatching { first.requestFocus() }
+            }
+        }
+        DisposableEffect(Unit) { onDispose { seekBarFocused.value = false } }
+
+        val behindMs = if (live) {
+            val off = player?.currentLiveOffset ?: C.TIME_UNSET
+            if (off == C.TIME_UNSET || off < 0L) 0L else off
+        } else 0L
+        val runtimeMs = when {
+            duration > 0L -> duration
+            dossierRuntimeMin.value > 0 -> dossierRuntimeMin.value * 60_000L
+            else -> 0L
+        }
+        val frac = when {
+            live -> 1f
+            runtimeMs > 0L -> (position.toFloat() / runtimeMs.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        val episodeName = if (isSeries) {
+            episodeList.value?.firstOrNull { it.number == episode }?.name
+        } else null
+        val facts = buildList {
+            if (live) {
+                add("24/7")
+                add("Live")
+                queryOverride?.substringBefore(':')?.replace('_', ' ')?.takeIf { it.isNotBlank() }?.let { add(it) }
+            } else {
+                if (isSeries) add("S$season:E$episode")
+                if (year > 0) add(year.toString())
+                if (runtimeMs > 0L) add(runtimeLabel(runtimeMs))
+                if (dossierGenres.value.isNotBlank()) add(dossierGenres.value)
+            }
+        }.joinToString("  ·  ")
+        val synopsis = if (live) {
+            "Paused a moment behind the channel. Press play, or Back to live, to jump to the edge."
+        } else {
+            overview?.takeIf { it.isNotBlank() } ?: ""
+        }
+        val people = if (live) listOf(titleText.value) else dossierCast.value
+        val credit = if (live) {
+            "Live channel"
+        } else {
+            dossierDirector.value?.let { "Directed by $it" }
+        }
+        val caption = when {
+            live -> (queryOverride?.substringBefore(':')?.replace('_', ' ') ?: "Live") + "  ·  Channel"
+            isSeries && episodeName != null -> "S$season:E$episode  ·  $episodeName"
+            else -> "Paused at ${fmt(position)}"
+        }
+
+        Box(Modifier.fillMaxSize()) {
+            // Left scrim so the type always reads, fading out across the still.
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        0f to Color(0xF20C0D11),
+                        0.52f to Color(0xE60C0D11),
+                        0.78f to Color(0x000C0D11)
+                    )
+                )
+            )
+            // Bottom scrim for the action row.
+            Box(
+                Modifier.fillMaxWidth().height(170.dp).align(Alignment.BottomStart).background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+                )
+            )
+
+            Column(
+                Modifier.align(Alignment.TopStart)
+                    .fillMaxHeight(0.76f)
+                    .fillMaxWidth(0.52f)
+                    .padding(start = 56.dp, top = 64.dp, end = 24.dp)
+            ) {
+                Text(
+                    if (live) "LIVE  ·  PAUSED" else "PAUSED",
+                    color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    titleText.value.ifBlank { name },
+                    color = BX.Ink, fontSize = 40.sp, fontWeight = FontWeight.Black,
+                    lineHeight = 44.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                if (facts.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        facts, color = BX.Muted, fontSize = 14.sp, letterSpacing = 1.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (synopsis.isNotBlank()) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        synopsis, color = Color(0xFFC9CCD3), fontSize = 15.sp, lineHeight = 22.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (people.isNotEmpty()) {
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        people.take(3).forEachIndexed { i, person ->
+                            Box(
+                                Modifier.size(38.dp).clip(CircleShape).background(Color(0xFF1A1E27))
+                                    .then(
+                                        if (i == 0) Modifier.border(1.dp, accent, CircleShape) else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    mono(person),
+                                    color = if (i == 0) accent else BX.Ink,
+                                    fontSize = 13.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (credit != null) {
+                            Text(
+                                credit, color = BX.Muted, fontSize = 14.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    val cy = size.height / 2f
+                    drawLine(Color(0x33F3F1EC), Offset(0f, cy), Offset(size.width, cy), strokeWidth = 3f)
+                    val x = size.width * frac
+                    if (x > 0f) drawLine(accent, Offset(0f, cy), Offset(x, cy), strokeWidth = 3f)
+                    drawCircle(accent, radius = 6.5f, center = Offset(x.coerceIn(6.5f, size.width - 6.5f), cy))
+                }
+                Spacer(Modifier.height(8.dp))
+                if (live) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Behind live", color = BX.Muted, fontSize = 14.sp)
+                        Text(
+                            if (behindMs > 0L) "−${fmt(behindMs)}" else "LIVE",
+                            color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Row {
+                        Text(fmt(position), color = BX.Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (runtimeMs > 0L) "  /  ${fmt(runtimeMs)}" else "",
+                            color = BX.Muted, fontSize = 15.sp
+                        )
+                    }
+                }
+            }
+
+            // The still: the paused frame, framed with a film edge and stamped PAUSED.
+            Box(
+                Modifier.align(Alignment.TopEnd)
+                    .fillMaxHeight(0.76f)
+                    .fillMaxWidth(0.44f)
+                    .padding(end = 48.dp, top = 64.dp)
+            ) {
+                FilmEdge(Modifier.align(Alignment.CenterStart))
+                FilmEdge(Modifier.align(Alignment.CenterEnd))
+                Box(
+                    Modifier.align(Alignment.Center)
+                        .graphicsLayer(rotationZ = -14f)
+                        .background(Color(0x330C0D11), RoundedCornerShape(6.dp))
+                        .border(2.dp, accent.copy(alpha = 0.92f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 22.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        "PAUSED", color = accent.copy(alpha = 0.95f), fontSize = 26.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 4.sp
+                    )
+                }
+                Text(
+                    caption, color = BX.Ink, fontSize = 12.sp, letterSpacing = 1.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 26.dp, bottom = 8.dp)
+                )
+            }
+
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 30.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DossierPill(if (live) "Back to live" else "Resume", accent, Modifier.focusRequester(first)) {
+                        if (live) {
+                            player?.seekToDefaultPosition()
+                            player?.play()
+                        } else {
+                            player?.play()
+                        }
+                    }
+                    if (!live) {
+                        CtrlButton(Ic.Back10, "-10s") { seekBy(-10_000) }
+                        CtrlButton(Ic.Fwd10, "+10s") { seekBy(10_000) }
+                    }
+                    if (isSeries) {
+                        CtrlButton(Ic.Next, "Next episode") { nextEpisode() }
+                        CtrlButton(Ic.Episodes, "Episodes") { panel.value = Panel.EPISODES }
+                    } else if (isReplaySession) {
+                        val canNextHalf = replayHalfIndex.value in 0 until (replayHalves.value.size - 1)
+                        CtrlButton(Ic.Next, if (canNextHalf) "Next half" else "Next match") {
+                            if (canNextHalf) playReplayHalf(replayHalfIndex.value + 1) else playNextReplayMatch()
+                        }
+                        CtrlButton(Ic.Episodes, "Matches") { panel.value = Panel.REPLAY_MATCH }
+                        CtrlButton(Ic.Play, "Halves") { panel.value = Panel.REPLAY_HALF }
+                    } else if (tmdbId > 0) {
+                        CtrlButton(Ic.Episodes, "Recommended") { panel.value = Panel.RECOMMENDED }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (videoHeight.value > 0) Text("${videoHeight.value}p", color = BX.Muted, fontSize = 14.sp)
+                    if (isLiveSession) {
+                        CtrlButton(Ic.Next, "Channels") { panel.value = Panel.LIVE_SWITCH }
+                    }
+                    CtrlButton(Ic.Info, if (tickerOn.value) "Scores on" else "Scores") {
+                        tickerOn.value = !tickerOn.value
+                        PlayerSession.tickerOverride = tickerOn.value
+                    }
+                    CtrlButton(Ic.Subs, "Audio & Subtitles") { panel.value = Panel.AUDIO_SUBS }
+                    CtrlButton(Ic.Quality, "Quality") { panel.value = Panel.QUALITY }
+                }
+            }
+        }
+    }
+
+    /** The punched film edge either side of the Dossier's still. */
+    @Composable
+    private fun FilmEdge(modifier: Modifier) {
+        Canvas(modifier.fillMaxHeight().width(9.dp)) {
+            val step = size.height / 11f
+            val hole = step * 0.42f
+            var y = step * 0.22f
+            while (y < size.height) {
+                drawRect(Color(0xD9000000), topLeft = Offset(0f, y), size = Size(size.width, hole))
+                y += step
+            }
+        }
+    }
+
+    @Composable
+    private fun DossierPill(label: String, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        Box(
+            modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(if (focused) Color.White else accent)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                label,
+                color = if (focused) Color.Black else Color(0xFF0C0D11),
+                fontSize = 15.sp, fontWeight = FontWeight.Black
+            )
+        }
     }
 
     @Composable
