@@ -499,7 +499,32 @@ private fun LiveTvScreen(
                     Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
                     Row(
-                        Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.07f)).padding(3.dp),
+                        Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(3.dp)
+                            .onKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.DirectionRight -> {
+                                            val currentIndex = tabs.indexOf(tab)
+                                            if (currentIndex < tabs.lastIndex) {
+                                                tab = tabs[currentIndex + 1]
+                                            }
+                                            true
+                                        }
+                                        Key.DirectionLeft -> {
+                                            val currentIndex = tabs.indexOf(tab)
+                                            if (currentIndex > 0) {
+                                                tab = tabs[currentIndex - 1]
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                } else false
+                            }
+                        ,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         tabs.forEach { t ->
