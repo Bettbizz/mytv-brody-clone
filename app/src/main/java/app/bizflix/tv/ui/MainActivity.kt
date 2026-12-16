@@ -305,6 +305,11 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
     val animationSeries = async { fetch { tmdb.seriesByGenre(16) } }
     val kidsMovies = async { fetch { tmdb.moviesByGenre(10751) } }
     val kidsSeries = async { fetch { tmdb.seriesByGenre(10751) } }
+    val bedtime = async {
+        fetch { (tmdb.seriesByGenre(10751) + tmdb.moviesByGenre(10751))
+            .distinctBy { "${it.isTv}:$it.id" }
+            .take(10) }
+    }
 
     listOfNotNull(
         sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
@@ -330,6 +335,8 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
         sectionRow("kids_movies", "Kids Movies", kidsMovies.await(), TileKind.POSTER,
             setOf(Section.KIDS), actions),
         sectionRow("kids_series", "Kids Series", kidsSeries.await(), TileKind.POSTER,
+            setOf(Section.KIDS), actions),
+        sectionRow("kids_bedtime", "Bedtime Picks", bedtime.await(), TileKind.POSTER,
             setOf(Section.KIDS), actions)
     )
 }

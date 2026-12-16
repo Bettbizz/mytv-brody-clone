@@ -11,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -51,6 +53,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -95,6 +98,9 @@ private val SIDEBAR_ACCENTS = mapOf(
 )
 private val MOTION_VIOLET = Color(0xFFB57CFF)
 private val MOTION_CYAN = Color(0xFF36D9FF)
+private val KIDS_MINT = Color(0xFF43E0B5)
+private val KIDS_GOLD = Color(0xFFF7D154)
+private val KIDS_CORAL = Color(0xFFFF7F77)
 
 /** How long focus must rest before anything is swapped (one D-pad press is ~110 ms). */
 private const val FOCUS_SETTLE_MS = 700L
@@ -189,9 +195,11 @@ fun ImmersiveBrowseScreen(
     }
 
     val motion = section == Section.ANIMATION
+    val kids = section == Section.KIDS
     BoxWithConstraints(
         modifier.fillMaxSize().background(
             if (motion) Brush.linearGradient(listOf(Color(0xFF100B2C), Color(0xFF171638), Color(0xFF070A18)))
+            else if (kids) Brush.linearGradient(listOf(Color(0xFF071A35), Color(0xFF102C4A), Color(0xFF071522)))
             else Brush.linearGradient(listOf(BX.Bg, BX.Bg))
         )
     ) {
@@ -202,6 +210,15 @@ fun ImmersiveBrowseScreen(
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
         val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.40f
+
+        if (kids) {
+            // Quiet night-sky detail: decorative only, no animation or input surface.
+            Canvas(Modifier.fillMaxSize().alpha(0.35f)) {
+                drawCircle(KIDS_GOLD, radius = 4.dp.toPx(), center = Offset(size.width * .82f, size.height * .12f))
+                drawCircle(KIDS_MINT, radius = 2.dp.toPx(), center = Offset(size.width * .74f, size.height * .22f))
+                drawCircle(KIDS_GOLD, radius = 2.dp.toPx(), center = Offset(size.width * .91f, size.height * .31f))
+            }
+        }
 
         // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
@@ -254,6 +271,7 @@ fun ImmersiveBrowseScreen(
             compact = compact,
             firstTileRequester = firstTileRequester,
             motion = motion,
+            kids = kids,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
@@ -452,21 +470,30 @@ private fun NavItem(
 // ---------------------------------------------------------------------------- billboard
 
 @Composable
-private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, modifier: Modifier = Modifier) {
+private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
         } else {
-            BillboardBody(hero, compact, firstTileRequester, motion)
+            BillboardBody(hero, compact, firstTileRequester, motion, kids)
         }
     }
 }
 
 @Composable
-private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false) {
+private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false) {
         if (motion) {
             Text("MOTION GALLERY  •  ANIMATION SPOTLIGHT", color = MOTION_CYAN,
                 fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+        }
+        if (kids) {
+            Text(
+                "KIDS CLUB  •  FAMILY PICKS",
+                color = KIDS_MINT,
+                fontSize = if (compact) 11.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp
+            )
         }
         // Origin country for the focused title (cached TMDB detail), shown with its flag.
         var countries by remember(hero.key) {
@@ -557,6 +584,22 @@ private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: Focu
                         ).padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(label, color = if (i == 0) Color(0xFF100B2C) else BX.Ink2,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (kids) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL AGES", "FUNNY", "ADVENTURE", "CALM", "LEARN").forEachIndexed { i, label ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(14.dp)).background(
+                            if (i == 0) Brush.horizontalGradient(listOf(KIDS_MINT, KIDS_GOLD))
+                            else Brush.horizontalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .06f)))
+                        ).padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(label, color = if (i == 0) Color(0xFF071A35) else BX.Ink2,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
                 }
