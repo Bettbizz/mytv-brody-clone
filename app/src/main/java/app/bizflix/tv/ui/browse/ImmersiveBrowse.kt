@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
@@ -406,6 +407,7 @@ private fun FilterStrip(
     ) {
         labels.forEach { label ->
             val active = label == selected
+            var focused by remember(label) { mutableStateOf(false) }
             Box(
                 Modifier
                     .clip(RoundedCornerShape(16.dp))
@@ -416,9 +418,18 @@ private fun FilterStrip(
                             else -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = .16f), Color.White.copy(alpha = .07f)))
                         }
                     )
-                    .border(if (active) 1.dp else 0.dp, if (motion) MOTION_CYAN else KIDS_MINT, RoundedCornerShape(16.dp))
+                    .border(if (focused || active) 2.dp else 0.dp, if (motion) MOTION_CYAN else KIDS_MINT, RoundedCornerShape(16.dp))
+                    .onFocusChanged { focused = it.isFocused }
                     .clickable { onSelect(label) }
                     .focusable()
+                    .onKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (event.key) {
+                            androidx.compose.ui.input.key.Key.DirectionCenter,
+                            androidx.compose.ui.input.key.Key.Enter -> { onSelect(label); true }
+                            else -> false
+                        }
+                    }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(
