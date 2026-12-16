@@ -581,11 +581,15 @@ private fun ParentPinDialog(
     val context = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var firstKeyFocused by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
+    // The dialog window takes focus a moment after it appears; keep asking until the
+    // keypad really owns focus, otherwise the first D-pad press goes nowhere.
     LaunchedEffect(Unit) {
-        repeat(40) {
-            if (runCatching { firstKey.requestFocus() }.isSuccess) return@LaunchedEffect
-            kotlinx.coroutines.delay(100)
+        repeat(80) {
+            if (firstKeyFocused) return@LaunchedEffect
+            runCatching { firstKey.requestFocus() }
+            kotlinx.coroutines.delay(80)
         }
     }
 
@@ -648,7 +652,10 @@ private fun ParentPinDialog(
                             label = key,
                             modifier = Modifier.then(
                                 if (rowIndex == 0 && colIndex == 0) Modifier.focusRequester(firstKey) else Modifier
-                            )
+                            ),
+                            onFocusChange = if (rowIndex == 0 && colIndex == 0) {
+                                { focusedNow -> firstKeyFocused = focusedNow }
+                            } else null
                         ) {
                             if (key == "Cancel") onDismiss() else press(key)
                         }
@@ -664,6 +671,7 @@ private fun ParentPinDialog(
 private fun PinKey(
     label: String,
     modifier: Modifier = Modifier,
+    onFocusChange: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var focused by remember(label) { mutableStateOf(false) }
@@ -675,7 +683,10 @@ private fun PinKey(
             .clip(RoundedCornerShape(12.dp))
             .background(if (focused) BedGold else Color(0xFF2A3160))
             .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color(0xFF444C86), RoundedCornerShape(12.dp))
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChange?.invoke(it.isFocused)
+            }
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter)
