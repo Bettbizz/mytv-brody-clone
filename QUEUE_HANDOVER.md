@@ -16,8 +16,8 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `2a4039f` (skip-highlight + subtitles-Off), tags up to **v213** |
-| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 shipped as v210, live-sports retry as v212 (`48fb8ee`, installed and verified), skip/subtitles as v213 (`2a4039f`). |
+| Remote head | `c6d2445` (the Dossier paused screen). Earlier tags: **v214** = `4acbc3b` (skip highlight + subtitles Off). |
+| Installed on TV | **v212** (`48fb8ee`, live-sports retry, verified live). v210 = #5/#6/#7/#8. v213 (`2a4039f`) and v214 (`4acbc3b`) are built and downloaded but **not installed yet**; v215 is the Dossier. |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
 
@@ -235,6 +235,28 @@ one step" complaint, restated as data.
 stack trace. Harmless, but it is what filled the capture - always exclude `ActivityManager` when
 looking at this TV's log, alongside the `CompositionEngine` spam.
 
+#### 2.9b Second capture, two minutes (2026-12-16 12:28:00-12:30:01)
+
+Harness `E:\tvhome-build\remote-2min.ps1` (self-terminating, writes `keys2.log` / `tv2.log` so it
+does not clobber the long-running trace). 95 presses, all on `/dev/input/event0`, over 113 s:
+
+| key | count | | key | count |
+|---|---|---|---|---|
+| RIGHT | 29 | | BACK | 6 |
+| LEFT | 23 | | ENTER | 4 |
+| DOWN | 16 | | HOME | 1 |
+| UP | 16 | | | |
+
+**What happened, from `tv2.log`:** opened in Bizflix `PlayerActivity`, then **six BACKs in the first
+seven seconds**, then UP x3 + ENTER at t=21 s which started `app.bizflix.tv/.ui.UpdateActivity`
+(Bizflix's own updater) at 12:28:19. ENTER + RIGHT + ENTER at t=26-29 s opened
+`SearchActivity` at 12:28:29. From 12:28:29 to 12:30:00 - **91 seconds and 80 presses of pure
+LEFT/RIGHT/UP/DOWN inside the search screen with no ENTER and no letters**, i.e. moving through a grid
+without ever landing. HOME at 12:30:00 returned to the launcher.
+
+**Read:** the same pattern as 2.9 - high press count, low progress; the search screen is where it
+shows worst. Worth watching the next time the owner hunts for a title.
+
 ### 2.10 Addon unblocked, and the Sky pack actually probed (2026-12-16, ~11:40)
 
 **Why the addon's catalogs never answered.** Two causes, both real:
@@ -302,6 +324,41 @@ one with real cross-source variants: `SPORTS_WORLD.m3u` / `UK_TV.m3u` hold sever
 `r.eu.cdn-redge.media` URLs). For Sky, the effective failover is what `48fb8ee` already ships:
 re-mint on expiry + tolerant retry + escalating stall watchdog.
 
+### 2.11 The paused screen: the Dossier (2026-12-16, `c6d2445`)
+
+The owner picked the **Dossier** from the design handover
+(`tvhome` branch `design-handover`, `docs/designs/player-dossier.html`) and asked that the paused
+player be a screen of its own rather than the usual controls bar. Built in `PlayerActivity.kt`.
+
+**When it shows.** `PlayingLayer` already polls position/duration/playing/buffering every 400 ms.
+The pause screen replaces `Controls` while `overlay && !playing && !buffering && !ended && position > 0`:
+paused on a real frame, not at start-up, not on a rebuffer, not at the end card.
+
+**Layout.** Left half is one idea: kicker (`PAUSED` / `LIVE · PAUSED`), the title, a facts line,
+a two-to-three line synopsis, cast initials with the director, then a hairline progress line and the
+time, over a horizontal scrim that fades out to the right. Right half is the paused frame itself,
+framed with punched film edges and stamped with a diagonal `PAUSED` in the accent colour, with a
+scene caption. Accent is amber `#FFB547` for film, red `#FF5C5C` for live, so the paused screen does
+not read as Netflix red like the rest of the app.
+
+**Live variant.** Same layout, red: the progress line becomes the behind-live window (head at the
+live edge), the time line becomes `Behind live −mm:ss` from `player.currentLiveOffset`, and the first
+action becomes **Back to live** (`seekToDefaultPosition()` + `play()`).
+
+**Nothing was lost.** The action row at the bottom keeps every control that used to be reachable
+while paused: `-10s/+10s`, next episode, episodes, recommended, channels, scores, audio & subtitles,
+quality. `Resume` / `Back to live` is first and requests focus when the screen appears and again when
+a side panel closes.
+
+**Facts source.** One extra cached TMDB hop per title (`TmdbApi.extra` for runtime + genre) plus a new
+`TmdbApi.credits` for the top three cast names and the director; a series with no credited director
+falls back to `TmdbApi.creators` (`created_by`). All of it runs in `lifecycleScope` off the main
+thread and is optional - the screen renders with whatever has arrived.
+
+**Not verified yet.** Nothing has been seen on the TV. Worth checking: legibility of the stamp over a
+bright frame, that the facts line doesn't overflow at TV width, focus landing on `Resume` every time,
+and that pausing a live channel (media play/pause key) shows the live variant.
+
 ---
 
 ## 3. What landed while the session was paused (do not redo)
@@ -346,6 +403,7 @@ recovery (`48fb8ee`, see 2.2b).
 | 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b). Investigated: the **Sky pack has no cross-provider alternates** (see 2.10) - the real failover is re-mint + retry, which already ships |
 | 12 | Player: Skip Recap / Intro / Credits should be highlighted when they appear | **DONE (code)** - the skip offer takes focus on arrival and OK runs it instead of opening the controls (see 2.8) |
 | 13 | Subtitles: switching them off "still malfunctions" (owner report, 2026-12-16) | **FIXED (code)** - a stale text override was left behind and "on by default" re-applied it on every retry/re-resolve (see 2.8) |
+| 14 | **Paused screen: the Dossier** (owner picked the design, 2026-12-16) | **DONE (code, `c6d2445`)** - pausing now swaps in a different screen: info on the left, the paused frame framed and stamped on the right; live gets the red behind-live window and "Back to live". See 2.11 |
 | T | **Remote-press trace** - owner asked to be reminded | **CAPTURED** - see 2.9; 27 presses in the player for one movie. Captures still live in case the owner wants another session |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
