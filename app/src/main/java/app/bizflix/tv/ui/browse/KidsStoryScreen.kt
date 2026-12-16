@@ -106,7 +106,7 @@ fun KidsStoryScreen(
     locked: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val trails = rows.filter { it.tiles.isNotEmpty() }
+    val allTrails = rows.filter { it.tiles.isNotEmpty() }
     val mode = rememberKidsMode()
     var showParentPin by remember { mutableStateOf(false) }
     val askParentUnlock: (() -> Unit)? = if (locked) ({ showParentPin = true }) else null
@@ -131,13 +131,30 @@ fun KidsStoryScreen(
         return
     }
 
-    var selectedTrailId by remember { mutableStateOf(trails.firstOrNull()?.id) }
+    // Kids filters are real metadata filters over the safe TMDB story rows, except the
+    // last chip which opens live Kids 24/7 channels.
+    var kidsFilter by remember { mutableStateOf("ALL") }
+    val trails = remember(allTrails, kidsFilter) {
+        if (kidsFilter == "ALL") {
+            allTrails
+        } else {
+            allTrails.map { row ->
+                row.copy(
+                    tiles = row.tiles.filter { tile ->
+                        tile.hero.genres.any { g -> g.equals(kidsFilter, ignoreCase = true) }
+                    }
+                )
+            }.filter { it.tiles.isNotEmpty() }
+        }
+    }
+    var selectedTrailId by remember { mutableStateOf(allTrails.firstOrNull()?.id) }
     val activeRow = trails.firstOrNull { it.id == selectedTrailId } ?: trails.firstOrNull()
     val trailStories = activeRow?.tiles.orEmpty()
     var selectedStoryKey by remember { mutableStateOf<String?>(null) }
     val heroTile = trailStories.firstOrNull { it.key == selectedStoryKey } ?: trailStories.firstOrNull()
 
     val readRequester = remember { FocusRequester() }
+    val chipRequester = remember { FocusRequester() }
     val selectedTrailRequester = remember { FocusRequester() }
     val hasTrails = trails.isNotEmpty()
 
@@ -270,7 +287,7 @@ fun KidsStoryScreen(
                         compact = compact,
                         modifier = Modifier
                             .focusRequester(readRequester)
-                            .focusProperties { if (hasTrails) down = selectedTrailRequester },
+                            .focusProperties { down = chipRequester },
                         onClick = { heroTile?.hero?.onPlay?.invoke() }
                     )
                     StoryButton(
@@ -278,8 +295,51 @@ fun KidsStoryScreen(
                         icon = Ic.Info,
                         filled = false,
                         compact = compact,
-                        modifier = Modifier.focusProperties { if (hasTrails) down = selectedTrailRequester },
+                        modifier = Modifier.focusProperties { down = chipRequester },
                         onClick = { heroTile?.hero?.onInfo?.invoke() }
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+
+                // Kids filter chips: metadata genres that really filter the stories below,
+                // plus a live Kids 24/7 shortcut at the end.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+                ) {
+                    val chipLabels = listOf("ALL", "ANIMATION", "FAMILY", "COMEDY", "ADVENTURE")
+                    val chipAccents = listOf(
+                        Color(0xFFFFD166), Color(0xFF71E0B1), Color(0xFF8FD3FF),
+                        Color(0xFFD0A8FF), Color(0xFFFFB35C)
+                    )
+                    chipLabels.forEachIndexed { index, label ->
+                        KidsFilterChip(
+                            label = label,
+                            selected = kidsFilter == label,
+                            accent = chipAccents[index % chipAccents.size],
+                            compact = compact,
+                            modifier = Modifier
+                                .then(if (index == 0) Modifier.focusRequester(chipRequester) else Modifier)
+                                .focusProperties {
+                                    up = readRequester
+                                    down = if (hasTrails) selectedTrailRequester else chipRequester
+                                }
+                        ) {
+                            kidsFilter = label
+                            selectedTrailId = null
+                            selectedStoryKey = null
+                        }
+                    }
+                    KidsFilterChip(
+                        label = "KIDS 24/7",
+                        selected = false,
+                        accent = Color(0xFFFF6F91),
+                        compact = compact,
+                        pulseState = pulseState,
+                        modifier = Modifier.focusProperties { up = readRequester },
+                        onClick = onKids247
                     )
                 }
 
@@ -292,42 +352,40 @@ fun KidsStoryScreen(
                     fontWeight = FontWeight.Black
                 )
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-                // Non-lazy row keeps every trail focusable target attached, so the
-                // explicit Read -> Trails link is always safe to resolve.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
-                ) {
-                    trails.forEachIndexed { index, row ->
-                        val color = TrailColors[index % TrailColors.size]
-                        StoryTrailCard(
-                            label = row.title,
-                            color = color,
-                            selected = row.id == activeRow?.id,
-                            compact = compact,
-                            pulseState = pulseState,
-                            modifier = Modifier
-                                .then(if (row.id == activeRow?.id) Modifier.focusRequester(selectedTrailRequester) else Modifier)
-                                .focusProperties { up = readRequester },
-                            onClick = {
-                                selectedTrailId = row.id
-                                selectedStoryKey = row.tiles.firstOrNull()?.key
-                            }
-                        )
-                    }
-                    // Live kids channels are a shortcut rather than a TMDB story row: the
-                    // card opens the existing 24/7 hub already filtered to Kids.
-                    StoryTrailCard(
-                        label = "Kids 24/7",
-                        color = Color(0xFFFF7F77),
-                        selected = false,
-                        compact = compact,
-                        pulseState = pulseState,
-                        modifier = Modifier.focusProperties { up = readRequester },
-                        onClick = onKids247
+                if (!hasTrails) {
+                    Text(
+                        "No stories in this filter yet.",
+                        color = Color(0xFFE9CDAF),
+                        fontSize = if (compact) 14.sp else 17.sp,
+                        fontWeight = FontWeight.Medium
                     )
+                } else {
+                    // Non-lazy row keeps every trail focusable target attached, so the
+                    // explicit chip -> Trails link is always safe to resolve.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
+                    ) {
+                        trails.forEachIndexed { index, row ->
+                            val color = TrailColors[index % TrailColors.size]
+                            StoryTrailCard(
+                                label = row.title,
+                                color = color,
+                                selected = row.id == activeRow?.id,
+                                compact = compact,
+                                pulseState = pulseState,
+                                modifier = Modifier
+                                    .then(if (row.id == activeRow?.id) Modifier.focusRequester(selectedTrailRequester) else Modifier)
+                                    .focusProperties { up = chipRequester },
+                                onClick = {
+                                    selectedTrailId = row.id
+                                    selectedStoryKey = row.tiles.firstOrNull()?.key
+                                }
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
                 Text(
@@ -792,6 +850,87 @@ private fun BedtimeCountdown(compact: Boolean) {
                 letterSpacing = 1.2.sp
             )
         }
+    }
+}
+
+@Composable
+private fun KidsFilterChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    pulseState: State<Float>? = null,
+    onClick: () -> Unit
+) {
+    var focused by remember(label) { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.09f else if (selected) 1.03f else 1f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "filterChipScale"
+    )
+    Row(
+        modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .height(if (compact) 36.dp else 44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                when {
+                    selected -> Brush.linearGradient(listOf(accent, accent))
+                    focused -> Brush.linearGradient(listOf(accent.copy(alpha = 0.82f), accent.copy(alpha = 0.82f)))
+                    pulseState != null -> Brush.linearGradient(listOf(Color(0xFFFF6F91), Color(0xFFB44BC9)))
+                    else -> Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.05f))
+                    )
+                }
+            )
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = when {
+                    focused -> Color.White
+                    selected -> accent
+                    else -> accent.copy(alpha = 0.55f)
+                },
+                shape = RoundedCornerShape(22.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                ) {
+                    onClick()
+                    true
+                } else false
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compact) 14.dp else 18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        pulseState?.let { ps ->
+            Box(
+                Modifier
+                    .padding(end = 8.dp)
+                    .size(if (compact) 8.dp else 10.dp)
+                    .graphicsLayer {
+                        val p = ps.value
+                        scaleX = 0.7f + 0.5f * p
+                        scaleY = 0.7f + 0.5f * p
+                        alpha = 0.55f + 0.45f * p
+                    }
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+        Text(
+            label,
+            color = if (selected || focused) Color(0xFF23160B) else Color.White,
+            fontSize = if (compact) 11.sp else 13.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.6.sp
+        )
     }
 }
 

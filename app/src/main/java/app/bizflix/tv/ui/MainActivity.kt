@@ -390,10 +390,16 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
     val kidsAnimation = kidsWith("Animation")
     val kidsComedy = kidsWith("Comedy")
     val kidsAdventure = kidsWith("Adventure", "Fantasy")
+    // Calm picks for winding down: animation-first, no peril/adventure/crime tones.
+    // (Bedtime mode itself no longer shows picks, but the day-time trail stays calm.)
+    val calmBlocked = setOf(
+        "action", "adventure", "action & adventure", "crime", "thriller", "horror",
+        "war", "war & politics", "romance", "mystery", "drama"
+    )
     val bedtime = allKids.filter { title ->
         val genres = title.genreNames.map { it.lowercase() }.toSet()
-        "adventure" !in genres && "action" !in genres && "action & adventure" !in genres
-    }.ifEmpty { allKids }.take(12)
+        "animation" in genres && genres.none { it in calmBlocked }
+    }.ifEmpty { kidsAnimation }.take(12)
 
     listOfNotNull(
         sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
