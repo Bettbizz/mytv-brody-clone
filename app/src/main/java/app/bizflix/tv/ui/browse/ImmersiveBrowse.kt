@@ -82,6 +82,8 @@ private val BACKDROP_ROWS = setOf("trending", "continue")
 /** How long focus must rest before anything is swapped (one D-pad press is ~110 ms). */
 private const val FOCUS_SETTLE_MS = 700L
 
+private data class FocusCandidate(val rowId: String, val hero: Hero)
+
 /**
  * The immersive home screen: a pinned billboard that follows tile focus, Netflix-style
  * rows underneath, and a left icon rail that switches between Home / Movies / Series /
@@ -108,28 +110,31 @@ fun ImmersiveBrowseScreen(
     }
     var autoIndex by remember { mutableStateOf(0) }
     // Which row currently holds focus — the billboard only auto-rotates while it is Trending Now.
+    // This is deliberately separate from focusedHero: ordinary rows may own focus without
+    // changing either the title or the backdrop shown in the billboard.
     var focusedRowId by remember { mutableStateOf<String?>(null) }
     // Focus events during this window are the programmatic/auto focus on load, not the user.
     var settleUntil by remember { mutableStateOf(0L) }
 
     var focusedHero by remember { mutableStateOf<Hero?>(null) }
-    var pendingHero by remember { mutableStateOf<Hero?>(null) }
-    // The full-screen backdrop image, kept apart from the billboard: it only follows the rows in
-    // BACKDROP_ROWS, so scrolling the other rows never re-loads a full-screen bitmap.
-    var backdropUrl by remember { mutableStateOf<String?>(null) }
+    var pendingFocus by remember { mutableStateOf<FocusCandidate?>(null) }
+    // This is deliberately a separate piece of state from the billboard. It is changed only by a
+    // focus event from Trending or Continue Watching. Once the viewer leaves either row, this
+    // exact last-selected URL remains frozen until focus returns to one of those rows.
+    var selectedBackdropUrl by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val firstTileRequester = remember { FocusRequester() }
 
-    // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth.
-    LaunchedEffect(pendingHero?.key, focusedRowId) {
-        val h = pendingHero ?: return@LaunchedEffect
-        val rowId = focusedRowId
+    // Swap the billboard only once focus has settled, so fast D-pad travel stays smooth. This
+    // effect is fed only by Trending/Continue candidates; ordinary row focus never supplies one.
+    LaunchedEffect(pendingFocus?.hero?.key, pendingFocus?.rowId) {
+        val focus = pendingFocus ?: return@LaunchedEffect
+        val h = focus.hero
         if (focusedHero == null) focusedHero = h else { delay(FOCUS_SETTLE_MS); focusedHero = h }
-        // The backdrop follows the ROW the viewer is browsing, not the tile: only Trending and
-        // Continue Watching move it, so stepping through the other rows leaves the last Trending /
-        // Continue artwork frozen on screen - even when the same title also sits in those rows.
-        if (rowId in BACKDROP_ROWS) backdropUrl = h.backdropUrl
+        // Never derive this from the current focus after the delay. The candidate owns the row
+        // that produced the tile, so a later focus event cannot make another row move the backdrop.
+        if (focus.rowId in BACKDROP_ROWS) selectedBackdropUrl = h.backdropUrl
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -140,8 +145,8 @@ fun ImmersiveBrowseScreen(
         autoIndex = 0
         val default = trendingHeroes.firstOrNull()
         focusedHero = default
-        pendingHero = default
-        backdropUrl = default?.backdropUrl
+        pendingFocus = default?.let { FocusCandidate("trending", it) }
+        selectedBackdropUrl = default?.backdropUrl
         val first = visibleRows.firstOrNull()?.tiles?.firstOrNull()
         if (first != null) {
             settleUntil = System.currentTimeMillis() + 500
@@ -157,8 +162,11 @@ fun ImmersiveBrowseScreen(
         while (true) {
             delay(9_000)
             autoIndex = (autoIndex + 1) % trendingHeroes.size
-            focusedHero = trendingHeroes[autoIndex]
-            backdropUrl = trendingHeroes[autoIndex].backdropUrl
+            val hero = trendingHeroes[autoIndex]
+            focusedHero = hero
+            // This coroutine is entered only while the Trending row owns focus, so automatic
+            // rotation is also a legitimate backdrop selection. Other rows never enter it.
+            selectedBackdropUrl = hero.backdropUrl
         }
     }
 
@@ -176,7 +184,7 @@ fun ImmersiveBrowseScreen(
         // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now,
         // and only the Trending / Continue Watching rows are allowed to move it at all.
         Crossfade(
-            targetState = backdropUrl,
+            targetState = selectedBackdropUrl,
             animationSpec = tween(120),
             label = "backdrop"
         ) { url ->
@@ -245,14 +253,15 @@ fun ImmersiveBrowseScreen(
                     compact = compact,
                     firstTileRequester = if (rowIndex == 0) firstTileRequester else null,
                     onFocusHero = { rowId, h ->
-                        // Ignore the auto/programmatic focus at load so the default Trending
-                        // billboard stays until the user actually navigates the rows.
-                        if (System.currentTimeMillis() >= settleUntil) {
-                            // Set the row and tile as one state transition. Separate parent/child
-                            // focus callbacks race on Android TV and could apply a tile's
-                            // backdrop using the row that was focused just before it.
-                            focusedRowId = rowId
-                            pendingHero = h
+                        // Every row may own focus, which stops Trending's auto-cycle as soon as
+                        // the viewer leaves it. But only Trending and Continue Watching are
+                        // allowed to replace the billboard. On all other rows the focus ring moves
+                        // normally while the last eligible title AND backdrop remain frozen.
+                        focusedRowId = rowId
+                        if (rowId in BACKDROP_ROWS && System.currentTimeMillis() >= settleUntil) {
+                            // Set the row and tile as one transition. Separate Android TV focus
+                            // callbacks previously paired a new tile with the old row.
+                            pendingFocus = FocusCandidate(rowId, h)
                         }
                     },
                     onTitleClick = if (row.id == "mylist") ({ onSection(Section.LIST) }) else null

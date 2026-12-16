@@ -1,6 +1,5 @@
 package app.bizflix.tv.ui.common
 
-import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 
@@ -12,22 +11,42 @@ import androidx.activity.ComponentActivity
  * tile outruns the viewport: lists "jump several steps", appear to stall while composing, and
  * overshoot the row you aimed at.
  *
- * Dropping repeats faster than [minIntervalMs] keeps the cursor and the viewport in step. A held
- * key still scrolls continuously, just at a rate the TV can actually paint, and it lands where you
- * let go instead of skating past it.
+ * A physical press is admitted once. Held-key repeats are admitted only after a deliberate hold
+ * delay and at a slower fixed rate, so Android's burst of repeats cannot outrun Compose's focus
+ * and LazyRow layout on the 1 GB TV.
  */
 open class TvActivity : ComponentActivity() {
 
-    private var lastDirectionAt = 0L
+    private val heldDirections = HashSet<Int>()
+    private val firstRepeatAt = HashMap<Int, Long>()
+    private val lastRepeatAt = HashMap<Int, Long>()
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Throttle repeats, but never block them: a held direction must keep stepping so
-        // hold-to-scroll works (dropping every repeat made scrolling feel dead). Capping the
-        // rate keeps the cursor and viewport in step: no stall, no jump, no overshoot.
-        if (event.action == KeyEvent.ACTION_DOWN && isDirection(event.keyCode)) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastDirectionAt < MIN_INTERVAL_MS) return true
-            lastDirectionAt = now
+        if (isDirection(event.keyCode)) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val code = event.keyCode
+                    if (heldDirections.add(code)) {
+                        // The initial DOWN is exactly one navigation step.
+                        firstRepeatAt[code] = now + INITIAL_REPEAT_DELAY_MS
+                        lastRepeatAt[code] = now
+                    } else {
+                        // Android sends repeated DOWN events while held. Do not let them through
+                        // until a deliberate hold, then admit them at the paint-safe rate.
+                        val repeatReady = now >= (firstRepeatAt[code] ?: Long.MAX_VALUE) &&
+                            now - (lastRepeatAt[code] ?: 0L) >= REPEAT_INTERVAL_MS
+                        if (!repeatReady) return true
+                        lastRepeatAt[code] = now
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    heldDirections.remove(event.keyCode)
+                    firstRepeatAt.remove(event.keyCode)
+                    lastRepeatAt.remove(event.keyCode)
+                }
+                else -> return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -45,6 +64,9 @@ open class TvActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val MIN_INTERVAL_MS = 110L
+        // The old 110 ms gate still allowed roughly nine focus moves per second. The TV can
+        // visibly process about five without the row trailing behind the focus target.
+        const val INITIAL_REPEAT_DELAY_MS = 360L
+        const val REPEAT_INTERVAL_MS = 190L
     }
 }
