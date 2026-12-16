@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1016,9 +1017,15 @@ private data class SwitchFolder(
         audioTracks.value = audio
         textTracks.value = text
         subsOn.value = anyTextSelected
-        // "Subtitles on by default" is applied at most once per playback, and never once the viewer
-        // has switched subtitles off: that choice outranks the setting for the rest of the session.
-        if (text.isNotEmpty() && !anyTextSelected && !subsDefaultApplied && subsUserChoice != false) {
+        if (subsUserChoice == false) {
+            // The viewer switched subtitles off. A stream can carry its own default text track (seen on
+            // vixsrc titles: tracks=4 selected=true before any app setting was applied), and every fresh
+            // player - retry, episode change, stall re-resolve - selects it again. Put the choice back in
+            // force rather than trusting the stream.
+            if (anyTextSelected) chooseSubs(null)
+        } else if (text.isNotEmpty() && !anyTextSelected && !subsDefaultApplied) {
+            // "Subtitles on by default" is applied at most once per playback, and never against an
+            // explicit Off (the branch above owns that case).
             val wantOn = subsUserChoice ?: runCatching { Library.Settings.subtitlesOn }.getOrDefault(false)
             if (wantOn) {
                 subsDefaultApplied = true
@@ -2401,9 +2408,11 @@ private data class SwitchFolder(
     private fun SkipButton(label: String, modifier: Modifier, autoFocus: Boolean = false, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
         val requester = remember { FocusRequester() }
-        // Remember this button as the skip OK should run while it is the one on screen.
-        DisposableEffect(label) {
-            skipAction.value = onClick
+        // Publish the live skip for dispatchKeyEvent. SideEffect runs after every successful commit,
+        // so the action is always the newest one (a `DisposableEffect(label)` would keep the stale
+        // segment and could be cleared by the outgoing button when Recap hands over to Intro).
+        SideEffect { skipAction.value = onClick }
+        DisposableEffect(Unit) {
             onDispose {
                 skipAction.value = null
                 skipHasFocus.value = false

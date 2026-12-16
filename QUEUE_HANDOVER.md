@@ -16,8 +16,8 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `48fb8ee` (live-sports retry/escalation), tags up to **v212** |
-| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 are built as **v210** (`6d7be07`, APK already at `E:\tvhome-build\bizflix-debug.apk`) but **not yet installed or verified on TV**. |
+| Remote head | `2a4039f` (skip-highlight + subtitles-Off), tags up to **v213** |
+| Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 shipped as v210, live-sports retry as v212 (`48fb8ee`, installed and verified), skip/subtitles as v213 (`2a4039f`). |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
 
@@ -169,7 +169,13 @@ play/pause and opened the controls, and you had to D-pad onto it first.
 - `skipAction` / `skipHasFocus` expose the live skip to `dispatchKeyEvent`: while the skip offer
   has focus and no overlay/panel is open, OK runs the skip instead of toggling playback.
 
-**Subtitles would not stay off.** Two causes:
+**Subtitles would not stay off.** Three causes, confirmed from a live capture of the owner's own
+session (`BizflixPlayer: subs: tracks=4 selected=true default=false` at 11:19:44, i.e. a subtitle
+track was already selected before any app setting applied):
+- Some sources ship their **own default text track** (seen on the vixsrc feed for "Stuart Fails to
+  Save the Universe"). Every fresh player - retry, episode change, stall re-resolve - selects it
+  again, whatever the app setting says. `readTracks` now re-applies an explicit Off
+  (`subsUserChoice == false`) instead of trusting the stream.
 - `chooseSubs(null)` set `setTrackTypeDisabled(TEXT, true)` but left the previously-set
   `TrackSelectionOverride` for the text type in place, so a chosen subtitle could keep rendering.
   It now calls `clearOverridesOfType(C.TRACK_TYPE_TEXT)` first (and on the way on, so the override
@@ -184,6 +190,50 @@ vanish at once, the "Off" row must stay selected), then force a retry / switch e
 they stay off. `adb logcat -s BizflixPlayer | Select-String "subs:"` must print
 `choice=false` after the Off press. For the skip buttons, at an intro the button must be highlighted
 on arrival and a single OK must skip without opening the controls.
+
+### 2.9 Remote-press trace (owner session, 2026-12-16 11:19:34-11:24:05) - CAPTURED
+
+Captured live with `E:\tvhome-build\remote-capture.ps1` (`getevent -lt` on every input device plus a
+server-side-filtered `logcat`). 27 key-downs over 271 s, **all on `event0 "Hi keyboard"`**; the
+"Hi Keypad" device the remote is nominally bound to saw nothing.
+
+| # | t (s) | gap | key |
+|---|---|---|---|
+| 1 | 0.00 | - | RIGHT |
+| 2 | 2.29 | 2.29 | UP |
+| 3 | 3.06 | 0.77 | UP |
+| 4 | 5.62 | 2.56 | ENTER |
+| 5 | 193.06 | **187.4 idle** | VOLUMEDOWN |
+| 6 | 194.03 | 0.98 | VOLUMEDOWN |
+| 7 | 197.63 | 3.60 | UP |
+| 8 | 202.19 | 4.56 | DOWN |
+| 9-15 | 203.75-206.58 | 1.56, 0.69, 0.26, 0.29, 0.27, 0.50, 0.83 | RIGHT x7 |
+| 16 | 207.25 | 0.66 | LEFT |
+| 17 | 207.77 | 0.52 | ENTER |
+| 18-20 | 209.46-210.51 | 1.69, 0.29, 0.76 | DOWN x3 |
+| 21 | 211.14 | 0.63 | UP |
+| 22 | 212.20 | 1.06 | ENTER |
+| 23 | 221.96 | 9.76 | VOLUMEUP |
+| 24 | 226.38 | 4.42 | VOLUMEUP |
+| 25 | 228.17 | 1.79 | VOLUMEDOWN |
+| 26 | 266.76 | 38.60 | VOLUMEUP |
+| 27 | 270.59 | 3.83 | VOLUMEUP |
+
+**What was on screen:** Bizflix, not the launcher. `TvScreen: maybeSS` reported `top=app.bizflix.tv`
+throughout, and `BizflixPlayer` shows the movie **"Stuart Fails to Save the Universe"** (tmdbId
+287620) being resolved and starting to play at 11:19:42-11:19:48 (VidFast scanned, VixSrc tried,
+Movix/LiveTV "no direct link"), then the `PLAY_INFO` heartbeat every second.
+
+**Read of the session:** the owner spent roughly four and a half minutes in the player for one movie
+and issued only 27 presses, with a 187 s gap in the middle (watching) and a 39 s gap before the end.
+The bursts are the interesting part: presses 9-15 are **seven RIGHTs in 2.8 s** to move along a row,
+and 18-22 is a DOWN x3 / UP / ENTER sequence to reach and open something - the "one press must equal
+one step" complaint, restated as data.
+
+**Firmware noise:** every volume press makes `ActivityManager` emit a 20-line
+`Sending non-protected broadcast AdjustStreamVolume` / `com.android.server.audio.AudioService`
+stack trace. Harmless, but it is what filled the capture - always exclude `ActivityManager` when
+looking at this TV's log, alongside the `CompositionEngine` spam.
 
 ---
 
@@ -229,7 +279,7 @@ recovery (`48fb8ee`, see 2.2b).
 | 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b); multi-source map not built yet |
 | 12 | Player: Skip Recap / Intro / Credits should be highlighted when they appear | **DONE (code)** - the skip offer takes focus on arrival and OK runs it instead of opening the controls (see 2.8) |
 | 13 | Subtitles: switching them off "still malfunctions" (owner report, 2026-12-16) | **FIXED (code)** - a stale text override was left behind and "on by default" re-applied it on every retry/re-resolve (see 2.8) |
-| T | **Remote-press trace** - owner asked to be reminded | **WAITING ON OWNER** - `getevent` + filtered `logcat` are capturing to `E:\tvhome-build\keys.log` / `tv.log`; owner has not pressed yet. Detailed launcher `TvKeys` build is compiled and not yet installed |
+| T | **Remote-press trace** - owner asked to be reminded | **CAPTURED** - see 2.9; 27 presses in the player for one movie. Captures still live in case the owner wants another session |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
 ---
