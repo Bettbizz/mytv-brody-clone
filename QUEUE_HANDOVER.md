@@ -16,7 +16,7 @@ Self-contained handover for whoever picks this up next (human or agent). No prio
 | Package / label | `app.bizflix.tv` / "Bizflix" |
 | Stack | Android TV, Jetpack Compose, Media3 ExoPlayer **1.3.1**, OkHttp, Gson, Compose BOM **2024.02.01**, Kotlin 1.9.22 |
 | Build | **GitHub Actions only**, on push to `master` (`.github/workflows/build.yml`). Produces `bizflix-debug.apk`. |
-| Remote head | `6d7be07` (#5/#6/#7/#8), tags up to **v210** |
+| Remote head | `48fb8ee` (live-sports retry/escalation), tags up to **v212** |
 | Installed on TV | **v208** (`2553c7b`). #5/#6/#7/#8 are built as **v210** (`6d7be07`, APK already at `E:\tvhome-build\bizflix-debug.apk`) but **not yet installed or verified on TV**. |
 | TV | `adb -s 192.168.3.9:5555`, 1920x1080, **1 GB RAM**, armv7, Android 11 |
 | PC ffmpeg | `D:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_...\ffmpeg-9.1-full_build\bin` (needs `-extension_picky 0` for extensionless segments) |
@@ -56,6 +56,43 @@ resolver/token failure or decode issue, not bandwidth. Tied to queue item **#8**
 30 s) instead of a flat 6 s, and video adaptiveness is set explicitly on the track selector
 (see 5.8). Multi-variant sources now exist on K24 / PPP TV / BTL TV; the cdnlivetv sports feeds are
 still single-rendition ~9.7 Mbps, which is the remaining structural cause on this Wi-Fi.
+
+### 2.2b Sky Sports Premier League *freezes* (owner report, 2026-12-16) - FIXED in `48fb8ee`
+Owner: "sky sports premier league has frozen. This is the problem we are trying to solve."
+
+**Diagnosed, not guessed.** The freeze is upstream, not our network or resolver. Re-created the
+app's own resolve path for `cdnlv://Sky Sports Premier League FHD UK` on the PC
+(`E:\tvhome-build\probe-cdnlv.ps1`) and hammered the segments:
+
+- playlist: **200**, sliding normally (`#EXT-X-MEDIA-SEQUENCE` 2657 -> 2685 -> 2702),
+- segments: **6 ok / 6 fail over 12 samples** - intermittent **HTTP 503**.
+- same test, Main Event: 200 `video/mp2t` 11 MB. Sky Sports F1: 503 throughout.
+
+So cdnlivetv keeps the playlist moving while refusing about half the media. Addon log agrees:
+`[Filter] Dropped dead stream (503): https://cdnlivetv.tv/secure/api/v1/...` and the source stopped
+on *both* the pasted-m3u path **and** the addon's cdnlivetv provider - it is the CDN, not our code.
+
+**Why it froze instead of stuttering** (that part was ours):
+- media3 stock policy retries **3x**: at p(fail)=0.5, ~12.5% of segments hard-fail -> constant
+  `onPlayerError` / rebuffer.
+- `stallRecoveries` was only reset in `start()`, so **2 recoveries for the whole session**; after
+  that the player sat in `STATE_BUFFERING` forever with no spinner and no error.
+- each recovery did `stop()/prepare()` on the **same signed URL**, useless once the token is stale.
+
+**Fix (`48fb8ee`, CI v212):**
+- `ui/player/TolerantLoadErrorPolicy.kt` - 6 retries, backoff 1.2 / 2.4 / 3.6 s capped; retries
+  408/425/429/500/502/503/504, fails at once on 401/403/404/410/451 so an expired link fails over
+  fast. Hard-failure probability 12.5% -> **0.2%**.
+- `PlaybackTuning.mediaSourceFactory(...)` - single place all players build their media source
+  through (main + prefetch + preflight + `MarathonActivity`), so the policy cannot be half-applied.
+- Watchdog **escalates and refills**: 2x in place -> fresh resolve (new cdnlv token) -> honest
+  retryable error; the budget refills once the picture moves again.
+
+This makes the freeze survivable; it does **not** remove the dead source. For that the channel needs
+a second source to fail over to (see #10 - the addon has 5 entries for Sky Sports Premier League,
+3 probed good: 1080p DE, 720p DE, 720p RAW). Also note: **no 144p/240p tier exists anywhere** in
+the aggregated sources; the best floor is Ak47live's true ABR ladder starting at 360p. Everything
+else is a single fixed rendition, so "drop quality" means "pick a different source entry".
 
 ### 2.3 Home rows: Trending first, Continue Watching second - FIXED in `025253d`
 `MainActivity` now assembles **Trending -> Continue Watching -> rest of remote -> live -> My List**
@@ -145,7 +182,8 @@ Trending-first (`025253d`), resume-at-minute (`9f1a728` + `bcf5b89`), matchday f
 Watching visibility/artwork (`5f85195`), PiP screensaver guard (launcher side, `InputSwitchService`),
 PLAY_INFO heartbeat (`2553c7b`, v208), seamless 24/7 fullscreen + zap hint (`2553c7b`),
 backdrop row gate (`67cc35b`), Recommended panel (`67cc35b`), channel groups + BeIN-first (#6),
-Kenyan mainstreams (#7), adaptive quality items 1+3 (#8).
+Kenyan mainstreams (#7), adaptive quality items 1+3 (#8), live-sports retry + escalating stall
+recovery (`48fb8ee`, see 2.2b).
 
 | # | Item | Status |
 |---|---|---|
@@ -156,7 +194,8 @@ Kenyan mainstreams (#7), adaptive quality items 1+3 (#8).
 | 7 | Kenyan mainstreams at top of Local Live | **DONE (partial)** - Citizen / Inooro / K24 / Kameme verified live and put on top; NTV, KTN News, KTN Home, TV47, KassTV have no direct HLS (see 5.7) |
 | 8 | Adaptive quality (multi-variant sourcing, PC ladder fallback) | **DONE for items 1 + 3** - PC ladder (item 2) deliberately not built (see 5.8) |
 | 9 | Channel hunt: Sky Sports Main Event, Sky Sports News, SuperSport ZA | **PARTIAL** - Main Event + Arena/Mix/Racing/Tennis/Premier 2 probed OK and in `UK_SPORTS.m3u`; News/Action down at probe time; SuperSport ZA not carried by cdnlivetv (see "### #9") |
-| 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **NEW** - owner to pick: run-and-consume vs port scrapers |
+| 10 | **Nuvio Live Sports addon** - self-host and consume (see "### #10") | **CHOSEN: run and consume** - running locally at `192.168.3.13:7000`; failover wiring next |
+| 11 | Live-sports failover (dead/flaky source -> next source) | **NEXT** - retry+escalation shipped in `48fb8ee` (see 2.2b); multi-source map not built yet |
 | C | Buffering investigation (2.2) | open - capture logcat first |
 
 ---
