@@ -307,9 +307,12 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
     val kidsSeries = async { fetch { tmdb.seriesByGenre(10751) } }
     val bedtime = async {
         fetch { (tmdb.seriesByGenre(10751) + tmdb.moviesByGenre(10751))
+            .filter(::isKidsSafe)
             .distinctBy { "${it.isTv}:$it.id" }
             .take(10) }
     }
+    val safeKidsMovies = async { fetch { kidsSafe(tmdb.moviesByGenre(10751)) } }
+    val safeKidsSeries = async { fetch { kidsSafe(tmdb.seriesByGenre(10751)) } }
 
     listOfNotNull(
         sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
@@ -332,13 +335,23 @@ private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec
             setOf(Section.ANIMATION), actions),
         sectionRow("animation_series", "Animated Series", animationSeries.await(), TileKind.POSTER,
             setOf(Section.ANIMATION), actions),
-        sectionRow("kids_movies", "Kids Movies", kidsMovies.await(), TileKind.POSTER,
+        sectionRow("kids_movies", "Kids Movies", safeKidsMovies.await(), TileKind.POSTER,
             setOf(Section.KIDS), actions),
-        sectionRow("kids_series", "Kids Series", kidsSeries.await(), TileKind.POSTER,
+        sectionRow("kids_series", "Kids Series", safeKidsSeries.await(), TileKind.POSTER,
             setOf(Section.KIDS), actions),
         sectionRow("kids_bedtime", "Bedtime Picks", bedtime.await(), TileKind.POSTER,
             setOf(Section.KIDS), actions)
     )
+}
+
+private fun kidsSafe(titles: List<Title>): List<Title> = titles.filter(::isKidsSafe)
+
+/** TMDB's Family genre is not a sufficient safety boundary by itself. */
+private fun isKidsSafe(title: Title): Boolean {
+    val genres = title.genreNames.map { it.lowercase() }.toSet()
+    val blocked = setOf("crime", "thriller", "horror", "war", "war & politics", "action & adventure")
+    if (genres.any { it in blocked }) return false
+    return genres.any { it in setOf("family", "kids", "animation", "comedy", "fantasy", "adventure") }
 }
 
 private fun sectionRow(

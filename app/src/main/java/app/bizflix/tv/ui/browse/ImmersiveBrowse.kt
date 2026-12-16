@@ -129,8 +129,8 @@ fun ImmersiveBrowseScreen(
 ) {
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
     val filterLabels = when (section) {
-        Section.ANIMATION -> listOf("ALL", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS")
-        Section.KIDS -> listOf("ALL AGES", "FUNNY", "ADVENTURE", "CALM", "LEARN")
+        Section.ANIMATION -> listOf("ALL", "FILMS", "SERIES", "ANIME", "2D", "3D", "STOP MOTION", "SHORTS")
+        Section.KIDS -> listOf("ALL", "MOVIES", "SERIES", "FAMILY", "ADVENTURE", "COMEDY", "LEARNING", "BEDTIME")
         else -> emptyList()
     }
     var selectedFilter by remember(section) { mutableStateOf(filterLabels.firstOrNull().orEmpty()) }
@@ -140,15 +140,19 @@ fun ImmersiveBrowseScreen(
             val matching = row.tiles.filter { tile ->
                 val text = (tile.title + " " + tile.hero.overview + " " + tile.hero.genres.joinToString(" ")).lowercase()
                 when (selectedFilter) {
-                    "ANIME" -> "anime" in text || "japan" in text
+                    "FILMS" -> !tile.hero.isTv
+                    "SERIES" -> tile.hero.isTv
+                    "MOVIES" -> !tile.hero.isTv
+                    "ANIME" -> "anime" in text || "japan" in text || "japanese" in text
                     "2D" -> "2d" in text || "traditional" in text || "hand drawn" in text
                     "3D" -> "3d" in text || "computer animation" in text
                     "STOP MOTION" -> "stop motion" in text || "clay" in text
-                    "SHORTS" -> "short" in text
-                    "FUNNY" -> listOf("comedy", "funny", "humor").any { it in text }
+                    "SHORTS" -> "short" in text || "special" in text
+                    "FAMILY" -> "family" in text || "kids" in text
+                    "COMEDY" -> listOf("comedy", "funny", "humor").any { it in text }
                     "ADVENTURE" -> listOf("adventure", "action", "fantasy").any { it in text }
-                    "CALM" -> listOf("family", "music", "nature", "calm").any { it in text }
-                    "LEARN" -> listOf("education", "educational", "science", "documentary").any { it in text }
+                    "LEARNING" -> listOf("education", "educational", "science", "documentary", "learn").any { it in text }
+                    "BEDTIME" -> listOf("bedtime", "calm", "sleep", "night", "gentle", "music").any { it in text }
                     else -> false
                 }
             }
