@@ -1,5 +1,6 @@
 package app.bizflix.tv.ui.browse
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -65,7 +66,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -113,6 +113,13 @@ fun KidsStoryScreen(
     val askParentUnlock: (() -> Unit)? = if (locked) ({ showParentPin = true }) else null
 
     if (mode == KidsMode.BEDTIME) {
+        if (showParentPin) {
+            ParentPinOverlay(
+                onDismiss = { showParentPin = false },
+                onUnlocked = { showParentPin = false }
+            )
+            return
+        }
         KidsBedtimeScreen(
             onSection = onSection,
             onSearch = onSearch,
@@ -123,12 +130,6 @@ fun KidsStoryScreen(
             onParentUnlock = askParentUnlock,
             modifier = modifier
         )
-        if (showParentPin) {
-            ParentPinDialog(
-                onDismiss = { showParentPin = false },
-                onUnlocked = { showParentPin = false }
-            )
-        }
         return
     }
 
@@ -174,6 +175,14 @@ fun KidsStoryScreen(
         animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
         label = "spin"
     )
+
+    if (showParentPin) {
+        ParentPinOverlay(
+            onDismiss = { showParentPin = false },
+            onUnlocked = { showParentPin = false }
+        )
+        return
+    }
 
     // Start on Read, the primary action. All other navigation is explicit below so
     // Down/Up stays inside the content column instead of jumping to the sidebar.
@@ -415,13 +424,6 @@ fun KidsStoryScreen(
             }
         }
     }
-
-    if (showParentPin) {
-        ParentPinDialog(
-            onDismiss = { showParentPin = false },
-            onUnlocked = { showParentPin = false }
-        )
-    }
 }
 
 /**
@@ -572,9 +574,9 @@ private fun StoryOrbitBadge(
     }
 }
 
-/** D-pad friendly PIN pad shown behind the locked sidebar's Parent entry. */
+/** D-pad friendly full-screen PIN pad shown behind the locked sidebar's Parent entry. */
 @Composable
-private fun ParentPinDialog(
+private fun ParentPinOverlay(
     onDismiss: () -> Unit,
     onUnlocked: () -> Unit
 ) {
@@ -583,13 +585,14 @@ private fun ParentPinDialog(
     var error by remember { mutableStateOf(false) }
     var firstKeyFocused by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
-    // The dialog window takes focus a moment after it appears; keep asking until the
-    // keypad really owns focus, otherwise the first D-pad press goes nowhere.
+    BackHandler { onDismiss() }
+    // Same window as the app, so focus lands immediately; keep asking until the keypad
+    // really owns focus, otherwise the first D-pad press could go nowhere.
     LaunchedEffect(Unit) {
-        repeat(80) {
+        repeat(40) {
             if (firstKeyFocused) return@LaunchedEffect
             runCatching { firstKey.requestFocus() }
-            kotlinx.coroutines.delay(80)
+            kotlinx.coroutines.delay(60)
         }
     }
 
@@ -614,7 +617,12 @@ private fun ParentPinDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B2148), Color(0xFF070A1C)))),
+        contentAlignment = Alignment.Center
+    ) {
         Column(
             Modifier
                 .clip(RoundedCornerShape(22.dp))
@@ -688,10 +696,8 @@ private fun PinKey(
                 onFocusChange?.invoke(it.isFocused)
             }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                ) {
-                    onClick()
+                if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                    if (event.type == KeyEventType.KeyDown) onClick()
                     true
                 } else false
             }
@@ -910,10 +916,8 @@ private fun KidsFilterChip(
             )
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                ) {
-                    onClick()
+                if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                    if (event.type == KeyEventType.KeyDown) onClick()
                     true
                 } else false
             }
@@ -990,10 +994,8 @@ private fun StoryTrailCard(
             )
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                ) {
-                    onClick()
+                if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                    if (event.type == KeyEventType.KeyDown) onClick()
                     true
                 } else false
             }
@@ -1140,10 +1142,8 @@ private fun StoryButton(
             )
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                ) {
-                    onClick()
+                if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                    if (event.type == KeyEventType.KeyDown) onClick()
                     true
                 } else false
             }
