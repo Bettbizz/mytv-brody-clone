@@ -38,7 +38,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.bizflix.tv.sources.SportsGoApi
@@ -86,7 +85,7 @@ class MarathonActivity : ComponentActivity() {
         )
         val ds = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
         val exoPlayer = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .setMediaSourceFactory(app.bizflix.tv.ui.player.PlaybackTuning.mediaSourceFactory(ds))
             .build()
         exo = exoPlayer
         exoPlayer.addListener(object : Player.Listener {

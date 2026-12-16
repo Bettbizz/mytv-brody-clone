@@ -1,9 +1,11 @@
 package app.bizflix.tv.ui.player
 
 import android.content.Context
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * Shared player construction preferences.
@@ -37,4 +39,12 @@ object PlaybackTuning {
                 // (E-AC3 on this TV), never as the default path.
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
         )
+
+    /**
+     * Media source factory that survives the cheap providers' HTTP 503 rates. Always build the media
+     * source through here instead of `DefaultMediaSourceFactory(...)` so every player retries with
+     * [TolerantLoadErrorPolicy] rather than the stock three attempts.
+     */
+    fun mediaSourceFactory(upstream: DataSource.Factory): DefaultMediaSourceFactory =
+        DefaultMediaSourceFactory(upstream).setLoadErrorHandlingPolicy(TolerantLoadErrorPolicy())
 }

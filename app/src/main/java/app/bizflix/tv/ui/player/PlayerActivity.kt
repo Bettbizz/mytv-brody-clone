@@ -100,7 +100,6 @@ import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -233,6 +232,9 @@ private data class SwitchFolder(
     // a fresh prepare at the same position fixes it without making the viewer restart the player.
     private var bufferingSince = 0L
     private var stallRecoveries = 0
+    // Last position seen while the picture was actually moving. Used to tell "genuinely dead source"
+    // (position frozen) from "healthy again" (position advancing), so the recovery budget refills.
+    private var lastStallPosition = 0L
     // True while switching to another episode of the SAME series without a full-screen loader.
     private val switching = mutableStateOf(false)
     private var prefetchEp = -1
@@ -370,7 +372,7 @@ private data class SwitchFolder(
         val exo = PlaybackTuning.builder(this)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(PlaybackTuning.mediaSourceFactory(httpFactory))
             .build()
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage("en")
@@ -513,6 +515,7 @@ private data class SwitchFolder(
         subsDefaultApplied = false
         stallRecoveries = 0
         bufferingSince = 0L
+        lastStallPosition = 0L
         if (isReplaySession) {
             startReplay()
             return
@@ -906,7 +909,7 @@ private data class SwitchFolder(
         val useCache = !isLiveSession || isReplaySession
         currentCacheKey = if (useCache) playable.url else null
         val factory = if (useCache) cachedFactory() else httpFactory
-        p.setMediaSource(DefaultMediaSourceFactory(factory).createMediaSource(item))
+        p.setMediaSource(PlaybackTuning.mediaSourceFactory(factory).createMediaSource(item))
         // Every source switch is a fresh start: let the READY handler seek back to the saved spot again.
         resumeApplied = false
         p.prepare()
@@ -1548,7 +1551,7 @@ private data class SwitchFolder(
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(12_000)
         val pre = PlaybackTuning.builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .setMediaSourceFactory(PlaybackTuning.mediaSourceFactory(ds))
             .build()
         preflightPlayer = pre
         pre.volume = 0f
@@ -1838,34 +1841,68 @@ private data class SwitchFolder(
     /**
      * Stall watchdog: after a bad buffering episode the player can keep start-stopping on a stale segment
      * even when the network recovers. Re-preparing at the same position fixes it without a player restart.
+     *
+     * The deeper problem with the free sports providers is that their *segments* fail while the playlist
+     * keeps sliding (cdnlivetv 503s about half of them on a busy Sky channel), and their signed playlist
+     * URLs expire after a few hours. So the recovery escalates instead of repeating the same useless
+     * prepare forever: twice in place, then a fresh resolve to mint a new signed URL, then a visible
+     * error the viewer can retry — never an endlessly frozen picture.
      */
     private val stallCheck = object : Runnable {
         override fun run() {
             val p = player
             if (p != null && phase.value == Phase.PLAYING) {
-                if (p.playbackState == Player.STATE_BUFFERING) {
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                if (p.isPlaying && pos > lastStallPosition + 400L) {
+                    // Picture is moving again: a later stall earns a fresh set of recoveries rather
+                    // than inheriting a budget spent half an hour ago.
+                    lastStallPosition = pos
+                    stallRecoveries = 0
+                    bufferingSince = 0L
+                } else if (switching.value) {
+                    // A re-resolve / source swap is already running. Give it a clean window instead of
+                    // escalating on top of it.
+                    bufferingSince = 0L
+                } else if (p.playbackState == Player.STATE_BUFFERING) {
                     if (bufferingSince == 0L) bufferingSince = SystemClock.elapsedRealtime()
-                    val stuckFor = SystemClock.elapsedRealtime() - bufferingSince
-                    if (stuckFor > 12_000L && stallRecoveries < 2) {
-                        stallRecoveries++
-                        val pos = p.currentPosition.coerceAtLeast(0L)
-                        Log.i(TAG, "stall recovery #$stallRecoveries at ${pos}ms")
-                        runCatching {
-                            p.stop()
-                            p.prepare()
-                            p.seekTo(pos)
-                            p.playWhenReady = true
-                        }
+                    if (SystemClock.elapsedRealtime() - bufferingSince > 12_000L) {
                         bufferingSince = SystemClock.elapsedRealtime()
+                        stallRecoveries++
+                        Log.i(TAG, "stall recovery #$stallRecoveries at ${pos}ms")
+                        when {
+                            // 1-2: the URL is usually still valid, the CDN just dropped some segments.
+                            stallRecoveries <= 2 -> runCatching {
+                                p.stop()
+                                p.prepare()
+                                p.seekTo(pos)
+                                p.playWhenReady = true
+                            }
+                            // 3: most likely the signed URL/token expired mid-match. Re-resolve it.
+                            stallRecoveries == 3 -> if (!tryRefreshStream()) stallGiveUp()
+                            // 4+: nothing left to try on this source.
+                            else -> stallGiveUp()
+                        }
                     }
                 } else {
                     bufferingSince = 0L
+                    lastStallPosition = pos
                 }
             }
             stallHandler.postDelayed(this, 2_000L)
         }
     }
     private val stallHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * Stop pretending a dead source is still buffering. A frozen picture with no message is worse than
+     * an honest error, because the viewer has no way to ask for a different channel or source.
+     */
+    private fun stallGiveUp() {
+        Log.w(TAG, "stall: giving up on this source after $stallRecoveries recoveries")
+        runCatching { player?.stop() }
+        errorText.value = "This channel kept stalling. Try another channel or source."
+        phase.value = Phase.ERROR
+    }
 
     private fun sendPlayInfo(state: String) {
         val s = currentPlayable ?: return
