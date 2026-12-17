@@ -44,6 +44,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -133,6 +134,13 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private var zapHint by mutableStateOf("")
     private val zapHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val clearZap = Runnable { zapHint = "" }
+
+    /** Sports match: a spinner while a stream is being found, then a notice if there is none. */
+    private var sportsBusy by mutableStateOf(false)
+    private var sportsBusyTitle by mutableStateOf("")
+    private var sportsNotice by mutableStateOf<String?>(null)
+    private val sportsNoticeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clearSportsNotice = Runnable { sportsNotice = null }
 
     /** Tells Bizzfy TV's launcher which live channel the preview is playing, so Home can mirror it. */
     private val infoHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -224,24 +232,90 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 }
             }
             MaterialTheme {
-                LiveTvScreen(
-                    onBack = { finish() },
-                    initialGenre = initialGenre,
-                    kidsOnly = kidsOnly,
-                    onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
-                    onMatch = { playNuvioMatch(it) },
-                    onFullScreen = { openFullScreen() },
-                    player = previewPlayer,
-                    sceneName = previewName,
-                    muted = previewMuted,
-                    bufferStats = previewBufferStats,
-                    expanded = expanded,
-                    zapHint = zapHint,
-                    onToggleMute = {
-                        previewMuted = !previewMuted
-                        previewPlayer?.volume = if (previewMuted) 0f else 1f
+                Box(Modifier.fillMaxSize()) {
+                    LiveTvScreen(
+                        onBack = { finish() },
+                        initialGenre = initialGenre,
+                        kidsOnly = kidsOnly,
+                        onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
+                        onMatch = { playNuvioMatch(it) },
+                        onFullScreen = { openFullScreen() },
+                        player = previewPlayer,
+                        sceneName = previewName,
+                        muted = previewMuted,
+                        bufferStats = previewBufferStats,
+                        expanded = expanded,
+                        zapHint = zapHint,
+                        onToggleMute = {
+                            previewMuted = !previewMuted
+                            previewPlayer?.volume = if (previewMuted) 0f else 1f
+                        }
+                    )
+                    // Sports match feedback: a blocking spinner while the stream is found, then a
+                    // notice card when there is no stream (instead of a silent no-op).
+                    if (sportsBusy) {
+                        Box(
+                            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF16181F))
+                                    .border(1.5.dp, Color(0xFF2A2D36), RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 36.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = BX.Red,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text("Finding a stream…", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    sportsBusyTitle,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else {
+                        sportsNotice?.let { msg ->
+                            Box(
+                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color(0xFF2A1114))
+                                        .border(1.5.dp, BX.Red.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 36.dp, vertical = 26.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        Modifier.size(46.dp).clip(CircleShape).background(BX.Red),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("!", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Text("No streams", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                                    Text(
+                                        msg,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 15.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
+                }
             }
         }
     }
@@ -336,8 +410,21 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     }
 
     private fun playNuvioMatch(match: NuvioSportsApi.Match) {
+        if (sportsBusy) return
+        val title = match.title.ifBlank { "this match" }
+        sportsBusy = true
+        sportsBusyTitle = title
+        sportsNotice = null
+        sportsNoticeHandler.removeCallbacks(clearSportsNotice)
         lifecycleScope.launch {
-            val stream = NuvioSportsApi.resolveMatch(match.id) ?: return@launch
+            val stream = runCatching { NuvioSportsApi.resolveMatch(match.id) }.getOrNull()
+            sportsBusy = false
+            if (stream == null) {
+                // Say so on screen both ways: a notice card, not a silent no-op.
+                sportsNotice = "No stream available for $title"
+                sportsNoticeHandler.postDelayed(clearSportsNotice, 4500L)
+                return@launch
+            }
             startActivity(Intent(this@Channels247Activity, PlayerActivity::class.java).apply {
                 putExtra("tmdb_id", -1)
                 putExtra("name", match.title)
@@ -451,6 +538,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
     override fun onDestroy() {
         infoHandler.removeCallbacks(previewInfoTick)
+        sportsNoticeHandler.removeCallbacks(clearSportsNotice)
         previewMeter?.finish("preview closed")
         previewPlayer?.release()
         previewPlayer = null
