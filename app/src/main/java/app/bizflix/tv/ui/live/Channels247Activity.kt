@@ -111,6 +111,10 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
     private var previewUrl: String? = null
     private var kidsOnly = false
+    
+    /** Track last clicked channel and time for double-click detection. */
+    private var lastClickedKey: String = ""
+    private var lastClickTime: Long = 0L
 
     /**
      * Fullscreen is the same preview stretched over the whole screen (queue #2): no second activity, no
@@ -292,6 +296,23 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /** Tapping a channel tunes the preview (does not leave the screen). */
     private fun tunePreview(provider: String, index: Int, name: String) {
         val key = "$provider:$index"
+        val now = System.currentTimeMillis()
+        
+        // Double-click detection: same channel clicked within 500ms → open fullscreen
+        if (key == lastClickedKey && now - lastClickTime < 500) {
+            lastClickedKey = ""
+            lastClickTime = 0L
+            openFullScreen()
+            return
+        }
+        lastClickedKey = key
+        lastClickTime = now
+        
+        // If same channel is already playing, do nothing (single click on playing channel = no-op)
+        if (key == previewKey && previewUrl != null) {
+            return
+        }
+        
         previewKey = key
         previewName = name
         if (kidsOnly) {
@@ -483,6 +504,8 @@ private fun LiveTvScreen(
     var loading by remember { mutableStateOf(true) }
     val firstTab = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }
+    val muteFocus = remember { FocusRequester() }
+    val fullscreenFocus = remember { FocusRequester() }
     val ctx = LocalContext.current.applicationContext
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
@@ -694,6 +717,7 @@ private fun LiveTvScreen(
                                     channels = channels,
                                     loading = loading,
                                     listFocus = listFocus,
+                                    muteFocus = muteFocus,
                                     onPreview = onPreview,
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
@@ -748,7 +772,10 @@ private fun LiveTvScreen(
                                     expanded = false,
                                     zapHint = zapHint,
                                     onToggleMute = onToggleMute,
-                                    onFullScreen = onFullScreen
+                                    onFullScreen = onFullScreen,
+                                    onNavigateBackToList = { listFocus.requestFocus() },
+                                    muteFocus = muteFocus,
+                                    fullscreenFocus = fullscreenFocus
                                 )
 
                                 // Quick info
@@ -840,6 +867,7 @@ private fun ChannelList(
     channels: List<Triple<String, Int, LiveTvRepository.LiveChannel>>,
     loading: Boolean,
     listFocus: FocusRequester,
+    muteFocus: FocusRequester,
     onPreview: (Triple<String, Int, LiveTvRepository.LiveChannel>) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -870,6 +898,7 @@ private fun ChannelList(
                     index = index,
                     selected = false,
                     onClick = { onPreview(row) },
+                    muteFocus = muteFocus,
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (channels.indexOfFirst { it.second == index && it.first == provider } == 0) Modifier.focusRequester(listFocus) else Modifier)
@@ -886,6 +915,7 @@ private fun CompactChannelRow(
     index: Int,
     selected: Boolean,
     onClick: () -> Unit,
+    muteFocus: FocusRequester,
     modifier: Modifier = Modifier
 ) {
     var focused by remember("${provider}:${index}") { mutableStateOf(false) }
@@ -908,6 +938,12 @@ private fun CompactChannelRow(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                    muteFocus.requestFocus()
+                    true
+                } else false
+            }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -969,8 +1005,12 @@ private fun Preview247(
     expanded: Boolean,
     zapHint: String,
     onToggleMute: () -> Unit,
-    onFullScreen: () -> Unit
+    onFullScreen: () -> Unit,
+    onNavigateBackToList: () -> Unit,
+    muteFocus: FocusRequester,
+    fullscreenFocus: FocusRequester
 ) {
+    val controlsFocus = remember { FocusRequester() }
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -1049,18 +1089,45 @@ private fun Preview247(
             }
         } else {
             Row(
-                Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .focusRequester(controlsFocus)
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    // Left from controls goes back to channel list
+                                    onNavigateBackToList()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else false
+                    },
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreviewAct(if (muted) "Muted" else "Sound on", onToggleMute)
-                PreviewAct("Fullscreen", onFullScreen)
+                PreviewAct(
+                    label = if (muted) "Muted" else "Sound on",
+                    onClick = onToggleMute,
+                    focusRequester = muteFocus
+                )
+                PreviewAct(
+                    label = "Fullscreen",
+                    onClick = onFullScreen,
+                    focusRequester = fullscreenFocus
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PreviewAct(label: String, onClick: () -> Unit) {
+private fun PreviewAct(
+    label: String,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester
+) {
     var f by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -1069,6 +1136,7 @@ private fun PreviewAct(label: String, onClick: () -> Unit) {
             .border(if (f) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
             .onFocusChanged { f = it.isFocused }
             .clickable(onClick = onClick)
+            .focusRequester(focusRequester)
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(label, color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
