@@ -513,8 +513,16 @@ private fun LiveTvScreen(
         }
         loading = false
     }
-    LaunchedEffect(Unit) { delay(120); runCatching { firstTab.requestFocus() } }
-    // Coming back from fullscreen: the grid has to take the keys again.
+    // First-time focus: only claim 24/7 focus on real cold start, not on every recomposition.
+    val firstComposition = remember { mutableStateOf(true) }
+    LaunchedEffect(!firstComposition.value) {
+        firstComposition.value = false
+        if (!expanded) {
+            runCatching { firstTab.requestFocus() }
+        }
+    }
+
+    // Coming back from fullscreen: give the grid a moment, then let its own focus handle it.
     LaunchedEffect(expanded) {
         if (!expanded) { delay(140); runCatching { firstTab.requestFocus() } }
     }
@@ -546,12 +554,7 @@ private fun LiveTvScreen(
                     Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
                     val tabRowFocus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) {
-                        repeat(20) {
-                            delay(100)
-                            tabRowFocus.requestFocus()
-                        }
-                    }
+                    // REMOVED: repeat(20) { delay(100); tabRowFocus.requestFocus() } — this was stealing focus on every composition.
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(24.dp))
