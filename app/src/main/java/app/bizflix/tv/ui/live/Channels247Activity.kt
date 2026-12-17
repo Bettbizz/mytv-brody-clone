@@ -558,13 +558,11 @@ private data class LiveFolder(val key: String, val label: String, val providers:
 
 private val GENRE_FOLDERS = GENRES_247.map { LiveFolder(it, it, listOf("PLUTO_TV")) }
 
-/** Placeholder provider name for Australia; its playlist is not in assets yet. */
-private const val AU_PROVIDER = "AUSTRALIA"
-
 /**
- * LiveTV country folders shown for now: Africa, UK, Australia, US.
- * The other providers (DOCUMENTARY, FREE_SPORTS, SAMSUNG_TV, SPORTS_WORLD, WORLD_MOVIES, WORLD_NEWS,
- * WORLD_SPORTS, channels) are left in assets/livetv untouched and just not listed while on hold.
+ * LiveTV country folders shown for now: Africa, UK, US.
+ * Australia is on hold until an AU playlist exists (no empty folder), and the other providers
+ * (DOCUMENTARY, FREE_SPORTS, SAMSUNG_TV, SPORTS_WORLD, WORLD_MOVIES, WORLD_NEWS, WORLD_SPORTS,
+ * channels) stay in assets/livetv untouched but are not listed while on hold.
  */
 private val COUNTRY_FOLDERS = listOf(
     LiveFolder(
@@ -572,7 +570,6 @@ private val COUNTRY_FOLDERS = listOf(
         listOf("KENYA", "SOUTH_AFRICA", "NIGERIA", "GHANA", "EGYPT", "TANZANIA", "UGANDA", "AFRICA_ALL")
     ),
     LiveFolder("UK", "United Kingdom", listOf("UK_TV", "UK_SPORTS")),
-    LiveFolder("AU", "Australia", listOf(AU_PROVIDER)),
     LiveFolder("US", "United States", listOf("US_TV"))
 )
 
