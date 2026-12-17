@@ -3,6 +3,7 @@ package app.bizflix.tv.ui.live
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -32,7 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +64,68 @@ private val CREST_PALETTE = listOf(
     Color(0xFF0EA5E9), Color(0xFF8B0000), Color(0xFF5B3FA0), Color(0xFF1D4ED8)
 )
 
+// Top-tier football leagues for "Live Now" chip
+private val TOP_LEAGUES = setOf(
+    "Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1",
+    "Champions League", "Europa League", "Conference League",
+    "World Cup", "European Championship", "Copa America", "AFC Asian Cup",
+    "Nations League", "Copa Libertadores", "Copa Sudamericana"
+)
+
+// Basketball leagues
+private val BASKETBALL_LEAGUES = setOf("NBA", "EuroLeague", "Basketball Champions League", "FIBA")
+
+// Athletics/Track events
+private val ATHLETICS_CATEGORIES = setOf("athletics", "track and field", "marathon", "diamond league")
+
+// Major events (including wrestling replays per owner request)
+private val MAJOR_EVENTS = setOf("formula 1", "f1", "boxing", "ufc", "mma", "cricket", "tennis", "atp", "wta", "grand slam", "wrestling", "wwe", "aew", "nxt", "wrestlemania")
+
+/** Check if match is top-tier football for "Live Now" */
+private fun isTopLeagueFootball(m: NuvioSportsApi.Match): Boolean {
+    val isFootball = m.category.equals("football", true) || m.category.equals("soccer", true) ||
+        m.league.contains("football", true) || m.league.contains("soccer", true)
+    if (!isFootball) return false
+    val isAmerican = m.league.contains("american", true) ||
+        m.category.equals("american_football", true) || m.category.equals("college", true)
+    if (isAmerican) return false
+    return TOP_LEAGUES.any { m.league.contains(it, true) }
+}
+
+/** Check if match is football (soccer) */
+private fun isFootball(m: NuvioSportsApi.Match): Boolean {
+    val isFootball = m.category.equals("football", true) || m.category.equals("soccer", true) ||
+        m.league.contains("football", true) || m.league.contains("soccer", true)
+    val isAmerican = m.league.contains("american", true) ||
+        m.category.equals("american_football", true) || m.category.equals("college", true)
+    return isFootball && !isAmerican
+}
+
+/** Check if match is basketball */
+private fun isBasketball(m: NuvioSportsApi.Match): Boolean {
+    return m.category.equals("basketball", true) || BASKETBALL_LEAGUES.any { m.league.contains(it, true) }
+}
+
+/** Check if match is athletics */
+private fun isAthletics(m: NuvioSportsApi.Match): Boolean {
+    return ATHLETICS_CATEGORIES.any { m.category.contains(it, true) || m.league.contains(it, true) }
+}
+
+/** Check if match is a major event */
+private fun isMajorEvent(m: NuvioSportsApi.Match): Boolean {
+    val cat = m.category.lowercase()
+    val lea = m.league.lowercase()
+    return MAJOR_EVENTS.any { cat.contains(it) || lea.contains(it) }
+}
+
+/** Check if match kickoff is today */
+private fun isToday(m: NuvioSportsApi.Match): Boolean {
+    val cal = parseDate(m.date) ?: return false
+    val now = Calendar.getInstance()
+    return cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+        cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+}
+
 /** Sports tab, "Sports screen v2": feature live match + starting soon + 4x2 grid. */
 @Composable
 fun SportsScreen(
@@ -66,24 +134,17 @@ fun SportsScreen(
     modifier: Modifier = Modifier,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
-    var filter by remember { mutableStateOf("Football") }
-    val leagues = remember(sports) {
-        sports.map { it.league }.filter { it.isNotBlank() && !it.equals("Football", true) }.distinct().take(6)
-    }
+    var filter by remember { mutableStateOf("Live Now") }
+    val filterFocusRequester = remember { FocusRequester() }
+    val chipFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    
     val filtered = remember(sports, filter) {
         val base = when (filter) {
-            "Live now" -> sports.filter { it.isLive || it.score.isNullOrBlank() }
-            "Today" -> sports
-            "Football" -> sports.filter {
-                // Soccer only: the feed puts American football under category "college" / "american_football"
-                // with leagues like "NCAA American Football" - those must not leak into the Football chip.
-                val soccerCategory = it.category.equals("football", true) || it.category.equals("soccer", true)
-                val soccerLeague = it.league.contains("football", true) || it.league.contains("soccer", true)
-                val american = it.league.contains("american", true) ||
-                    it.category.equals("american_football", true) || it.category.equals("college", true)
-                soccerCategory || (soccerLeague && !american)
-            }
-            else -> sports.filter { it.league == filter }
+            "Live Now" -> sports.filter { it.isLive && isTopLeagueFootball(it) }
+            "Live Others" -> sports.filter { it.isLive && !isTopLeagueFootball(it) && (isFootball(it) || isBasketball(it) || isAthletics(it) || isMajorEvent(it)) }
+            "Today" -> sports.filter { isToday(it) }
+            "Football" -> sports.filter { isFootball(it) }
+            else -> sports
         }
         base.sortedWith(
             compareBy<NuvioSportsApi.Match> { if (it.isLive) 0 else 1 }
@@ -104,15 +165,42 @@ fun SportsScreen(
     val gridMatches = filtered.filter { it.id != featured?.id && it.id !in soonIds }
 
     Column(modifier = modifier) {
-        // League / window filter chips
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+        // League / window filter chips - now focusable with D-pad navigation
+        val chips: List<String> = listOf("Live Now", "Live Others", "Today", "Football")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(filterFocusRequester)
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionRight -> {
+                                val currentIndex = chips.indexOf(filter)
+                                if (currentIndex < chips.lastIndex) {
+                                    filter = chips[currentIndex + 1]
+                                    val nextReq = chipFocusRequesters.getOrPut(filter) { FocusRequester() }
+                                    nextReq.requestFocus()
+                                }
+                                true
+                            }
+                            Key.DirectionLeft -> {
+                                val currentIndex = chips.indexOf(filter)
+                                if (currentIndex > 0) {
+                                    filter = chips[currentIndex - 1]
+                                    val prevReq = chipFocusRequesters.getOrPut(filter) { FocusRequester() }
+                                    prevReq.requestFocus()
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    } else false
+                },
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val chips = buildList {
-                add("Live now"); add("Today"); add("Football"); addAll(leagues)
-            }
-            lazyItems(chips, key = { it }) { chip ->
+            chips.forEach { chip ->
+                val chipReq = chipFocusRequesters.getOrPut(chip) { FocusRequester() }
                 var f by remember(chip) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
@@ -122,10 +210,11 @@ fun SportsScreen(
                         .border(1.5.dp, if (f) SP_GOLD else Color.Transparent, RoundedCornerShape(999.dp))
                         .onFocusChanged { f = it.isFocused }
                         .clickable { filter = chip }
+                        .focusRequester(chipReq)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (chip == "Live now") {
+                    if (chip == "Live Now") {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(SP_LIVE))
                         Spacer(Modifier.width(6.dp))
                     }
