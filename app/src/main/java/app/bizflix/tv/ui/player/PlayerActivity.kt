@@ -400,10 +400,18 @@ private data class SwitchFolder(
                     .build()
             )
         }
+        val liveSession = isLiveSession
         val loadControl = DefaultLoadControl.Builder()
             // Large read-ahead for VOD, but the byte cap must be a hard cap: this TV only has
             // ~1 GB of RAM, and a time-prioritised 180 MB target caused GC thrash and stalls.
-            .setBufferDurationsMs(60_000, 300_000, 2_500, 5_000)
+            // Live TV waits for a 20 s cushion before starting/resuming so a Wi-Fi dip doesn't
+            // turn into a visible rebuffer.
+            .setBufferDurationsMs(
+                60_000,
+                300_000,
+                if (liveSession) 20_000 else 2_500,
+                if (liveSession) 20_000 else 5_000
+            )
             .setTargetBufferBytes(96 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -1078,16 +1086,16 @@ private data class SwitchFolder(
     }
 
     /**
-     * Live playout shape, shared by the main player and the channel-switch preflight: sit ~12 s
-     * behind the live edge (never closer than 6 s) and let playout drift up to 30 s back, so a
+     * Live playout shape, shared by the main player and the channel-switch preflight: sit ~20 s
+     * behind the live edge (never closer than 10 s) and let playout drift up to 45 s back, so a
      * bandwidth dip is absorbed instead of pushing playback off the live window and forcing a
      * visible rejoin at the edge.
      */
     private fun liveConfig(): MediaItem.LiveConfiguration =
         MediaItem.LiveConfiguration.Builder()
-            .setTargetOffsetMs(12_000)
-            .setMinOffsetMs(6_000)
-            .setMaxOffsetMs(30_000)
+            .setTargetOffsetMs(20_000)
+            .setMinOffsetMs(10_000)
+            .setMaxOffsetMs(45_000)
             .build()
 
     private fun chooseQuality(maxHeight: Int) {

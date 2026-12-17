@@ -1,5 +1,6 @@
 package app.bizflix.tv.sources
 
+import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -7,31 +8,96 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Read-only bridge to the LAN Nuvio addon. */
 object NuvioSportsApi {
     private const val TAG = "NuvioSports"
     private const val BASE = "http://192.168.3.13:7000"
-    private val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+    private const val CACHE_FILE = "sports_matches.json"
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
     private val gson = Gson()
 
-    data class Match(val id: String = "", val title: String = "", val category: String = "", val league: String = "", val date: String? = null, val status: String = "", val score: String? = null, val clock: String? = null, val sources: List<Source> = emptyList()) {
+    data class Match(
+        val id: String = "",
+        val title: String = "",
+        val category: String = "",
+        val league: String = "",
+        val date: String? = null,
+        val status: String = "",
+        val score: String? = null,
+        val clock: String? = null,
+        val sources: List<Source> = emptyList()
+    ) {
         val isLive get() = status.equals("live", true)
     }
+
     data class Source(val source: String? = null, val id: String? = null)
 
+    private data class CacheEnvelope(val savedAt: Long = 0L, val matches: List<Match> = emptyList())
+
+    @Volatile
+    private var memory: List<Match>? = null
+
+    /** Instant list from the on-device cache (no network). Empty on first run. */
+    fun cachedMatches(context: Context): List<Match> {
+        memory?.let { return it }
+        synchronized(this) {
+            memory?.let { return it }
+            val list = runCatching {
+                val f = File(context.filesDir, CACHE_FILE)
+                if (!f.exists()) return@runCatching emptyList()
+                val env = gson.fromJson(f.readText(), CacheEnvelope::class.java)
+                    ?: return@runCatching emptyList()
+                freshOnly(env.matches)
+            }.getOrDefault(emptyList())
+            memory = list
+            return list
+        }
+    }
+
+    /** Fetch the feed, drop yesterday's stale matches, persist the trimmed list; falls back to cache. */
+    suspend fun refreshMatches(context: Context): List<Match> = withContext(Dispatchers.IO) {
+        val net = runCatching {
+            val req = Request.Builder().url("$BASE/api/matches").get().build()
+            client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val type = object : TypeToken<List<Match>>() {}.type
+                val parsed: List<Match> = gson.fromJson<List<Match>>(response.body?.string().orEmpty(), type).orEmpty()
+                freshOnly(parsed)
+            }
+        }.onFailure { Log.w(TAG, "match feed: ${it.message}") }.getOrNull()
+
+        if (!net.isNullOrEmpty()) {
+            memory = net
+            runCatching {
+                val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
+                tmp.writeText(gson.toJson(CacheEnvelope(System.currentTimeMillis(), net)))
+                tmp.renameTo(File(context.filesDir, CACHE_FILE))
+            }.onFailure { Log.w(TAG, "match cache write: ${it.message}") }
+            net
+        } else {
+            cachedMatches(context)
+        }
+    }
+
+    /** Back-compat entry point without cache. */
     suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder().url("$BASE/api/matches").get().build()
             client.newCall(req).execute().use { response ->
                 if (!response.isSuccessful) return@use emptyList()
                 val type = object : TypeToken<List<Match>>() {}.type
-                gson.fromJson<List<Match>>(response.body?.string().orEmpty(), type).orEmpty()
-                    .filter { it.id.isNotBlank() && it.title.isNotBlank() && it.sources.isNotEmpty() }
-                    .filter { it.isLive || it.status.equals("upcoming", true) }
-                    .take(300)
+                val parsed: List<Match> = gson.fromJson<List<Match>>(response.body?.string().orEmpty(), type).orEmpty()
+                freshOnly(parsed)
             }
         }.onFailure { Log.w(TAG, "match feed: ${it.message}") }.getOrDefault(emptyList())
     }
@@ -46,9 +112,66 @@ object NuvioSportsApi {
                 val rows = root["streams"] as? List<*> ?: return@use null
                 rows.asSequence().mapNotNull { it as? Map<*, *> }.mapNotNull { row ->
                     val streamUrl = row["url"] as? String ?: return@mapNotNull null
-                    StreamUrl(streamUrl, row["name"] as? String ?: "Nuvio", isDirect = true, mimeType = if (streamUrl.contains("m3u8", true)) "application/x-mpegURL" else null)
+                    StreamUrl(
+                        streamUrl,
+                        row["name"] as? String ?: "Nuvio",
+                        isDirect = true,
+                        mimeType = if (streamUrl.contains("m3u8", true)) "application/x-mpegURL" else null
+                    )
                 }.firstOrNull()
             }
         }.onFailure { Log.w(TAG, "stream resolve: ${it.message}") }.getOrNull()
+    }
+
+    /**
+     * Keep only matches that are live now or genuinely upcoming. The upstream feed sometimes
+     * carries yesterday's games marked "upcoming", and the cache can outlive a match, so every
+     * list is pruned against the TV's clock: kickoff older than the later of local midnight /
+     * 5 hours ago is dropped (yesterday's finished matches disappear).
+     */
+    private fun freshOnly(list: List<Match>): List<Match> {
+        val now = System.currentTimeMillis()
+        val startOfToday = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val cutoff = minOf(startOfToday, now - 5L * 3600_000L)
+        return list.asSequence()
+            .filter { it.id.isNotBlank() && it.title.isNotBlank() && it.sources.isNotEmpty() }
+            .filter { m ->
+                val km = kickoffMs(m.date)
+                when {
+                    m.isLive -> km == null || km >= cutoff
+                    m.status.equals("upcoming", true) -> km != null && km >= now - 10L * 60_000L
+                    else -> false
+                }
+            }
+            .sortedWith(
+                compareBy<NuvioSportsApi.Match> { if (it.isLive) 0 else 1 }
+                    .thenBy { kickoffMs(it.date) ?: Long.MAX_VALUE }
+            )
+            .take(300)
+            .toList()
+    }
+
+    private fun kickoffMs(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val t = raw.trim()
+        if (t.all { it.isDigit() }) {
+            val v = t.toLongOrNull() ?: return null
+            return if (v < 100_000_000_000L) v * 1000L else v
+        }
+        for (p in listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss"
+        )) {
+            try {
+                return SimpleDateFormat(p, Locale.US).parse(t)?.time
+            } catch (_: Throwable) { /* next pattern */ }
+        }
+        return null
     }
 }

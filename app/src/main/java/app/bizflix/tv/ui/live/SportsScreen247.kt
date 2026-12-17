@@ -66,14 +66,17 @@ fun SportsScreen(
     modifier: Modifier = Modifier,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
-    var filter by remember { mutableStateOf("Live now") }
+    var filter by remember { mutableStateOf("Football") }
     val leagues = remember(sports) {
-        sports.map { it.league }.filter { it.isNotBlank() }.distinct().take(6)
+        sports.map { it.league }.filter { it.isNotBlank() && !it.equals("Football", true) }.distinct().take(6)
     }
     val filtered = remember(sports, filter) {
         val base = when (filter) {
             "Live now" -> sports.filter { it.isLive || it.score.isNullOrBlank() }
             "Today" -> sports
+            "Football" -> sports.filter {
+                it.category.equals("football", true) || it.league.contains("football", true)
+            }
             else -> sports.filter { it.league == filter }
         }
         base.sortedWith(
@@ -84,7 +87,11 @@ fun SportsScreen(
     // Dedupe by id so a match never shows in two places.
     val live = filtered.filter { it.isLive }
     val featured = live.firstOrNull() ?: filtered.firstOrNull()
-    val soon = filtered.filter { it.id != featured?.id && !it.isLive && it.score.isNullOrBlank() }.take(3)
+    val nowMs = System.currentTimeMillis()
+    val soon = filtered.filter {
+        it.id != featured?.id && !it.isLive && it.score.isNullOrBlank() &&
+            (parseDate(it.date)?.timeInMillis ?: Long.MAX_VALUE) >= nowMs - 5L * 60_000L
+    }.take(3)
     val soonIds = soon.map { it.id }.toSet()
     val gridMatches = filtered.filter { it.id != featured?.id && it.id !in soonIds }
 
@@ -95,7 +102,7 @@ fun SportsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val chips = buildList {
-                add("Live now"); add("Today"); addAll(leagues)
+                add("Live now"); add("Today"); add("Football"); addAll(leagues)
             }
             lazyItems(chips, key = { it }) { chip ->
                 var f by remember(chip) { mutableStateOf(false) }

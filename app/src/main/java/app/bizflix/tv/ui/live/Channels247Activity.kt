@@ -66,6 +66,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -157,8 +158,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)
-                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    // 20 s cushion for live 24/7 (preview + fullscreen share this player).
+                    .setBufferDurationsMs(20_000, 90_000, 20_000, 20_000)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             )
@@ -281,6 +283,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 putExtra("name", match.title)
                 putExtra("is_series", false)
                 putExtra("channel247", true)
+                // Mark the session as live so it gets live timing + the 20 s live buffer.
+                putExtra("queryOverride", "NUVIO_SPORT:${match.id}")
                 putExtra("directUrl", stream.url)
                 stream.mimeType?.let { putExtra("mime", it) }
             })
@@ -436,14 +440,20 @@ private fun LiveTvScreen(
     var loading by remember { mutableStateOf(true) }
     val firstTab = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }
+    val ctx = LocalContext.current.applicationContext
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
     // ChannelFilter.version is a key so unticking a folder in Settings refreshes a live screen.
     LaunchedEffect(tab, filter, genre, ChannelFilter.version) {
         loading = true
         if (tab == Tab247.SPORTS) {
-            sports = NuvioSportsApi.fetchMatches()
             channels = emptyList()
+            // Show the cached feed instantly, then refresh from Nuvio in the background.
+            val cached = withContext(Dispatchers.IO) { NuvioSportsApi.cachedMatches(ctx) }
+            sports = cached
+            loading = cached.isEmpty()
+            val fresh = NuvioSportsApi.refreshMatches(ctx)
+            sports = fresh
         } else channels = withContext(Dispatchers.IO) {
             val providers = when (tab) {
                 Tab247.ALWAYS_ON -> listOf("PLUTO_TV")
