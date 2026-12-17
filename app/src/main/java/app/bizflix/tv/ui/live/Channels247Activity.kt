@@ -115,6 +115,11 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private var previewPlayer: ExoPlayer? = null
     private var previewName by mutableStateOf("Select a channel")
     private var previewMuted by mutableStateOf(true)
+    /** On-video control sheet (phase 2): OK in fullscreen opens it, Back closes it. */
+    private var controlsOpen by mutableStateOf(false)
+    /** 0 = Auto, otherwise the max video height (1080 / 720 / 480). */
+    private var qualityCap by mutableStateOf(0)
+    private var subtitlesOn by mutableStateOf(false)
     private var previewBufferStats by mutableStateOf(LiveBufferStats())
     private var previewMeter: LiveBufferMeter? = null
     private var previewKey: String = ""
@@ -242,7 +247,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                         kidsOnly = kidsOnly,
                         onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
                         onMatch = { playNuvioMatch(it) },
-                        onFullScreen = { expanded = true },
+                        onFullScreen = { openFullScreen() },
                         player = previewPlayer,
                         sceneName = previewName,
                         muted = previewMuted,
@@ -330,7 +335,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
      *   BACK          shrink back to the grid (nothing is re-created)
      */
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
-        if (!expanded) return super.dispatchKeyEvent(event)
+        if (!expanded || controlsOpen) return super.dispatchKeyEvent(event)
         if (event.action != AndroidKeyEvent.ACTION_DOWN) {
             // Swallow the ups of the keys we handled so nothing double-fires.
             return when (event.keyCode) {
@@ -344,7 +349,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                // The on-video control sheet goes here (phase 2). For now the picture is the screen.
+                // Open the on-video control sheet (mute / quality / subtitles) without leaving the player.
+                controlsOpen = true
                 true
             }
             // The rich player (subtitles, scores ticker, channel folders, live sports) is still one key away.
@@ -382,12 +388,11 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val key = "$provider:$index"
         val now = System.currentTimeMillis()
         
-        // Double-click detection: same channel clicked within 500ms → grow the preview to fullscreen
+        // Double-click detection: same channel clicked within 500ms → open the rich player.
         if (key == lastClickedKey && now - lastClickTime < 500) {
             lastClickedKey = ""
             lastClickTime = 0L
-            // Grow the same preview player to full screen (no second player, no reload).
-            expanded = true
+            openFullScreen()
             return
         }
         lastClickedKey = key
