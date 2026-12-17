@@ -5,10 +5,12 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Open
 
-- [ ] **Live channel folders** (owner request):
-      Under **24/7 (Pluto)** group channels into **genre folders** (Action, Comedy, Drama, Kids, …);
-      under **LiveTV** group them into **country folders** (UK, US, Kenya, South Africa, …).
-      Opening a folder shows its channels; remember the **last opened folder** per tab and restore it.
+- [ ] **EPG (programme guide)** — owner asked. Feasible: every M3U channel carries a `tvg-id`
+      (PLUTO_TV 3050/3050 = Pluto channel ids like `64b585f84ea480000838e446`; LiveTV ids are
+      iptv-org style like `AathavanTV.uk@SD`). **Where to put the files:** XMLTV files in
+      `app/src/main/assets/epg/<PROVIDER>.xml` (provider = the M3U name, e.g. `PLUTO_TV.xml`,
+      `UK_TV.xml`), or one `epg.xml` for everything; a remote URL setting can be added later for big
+      feeds. Needs an XMLTV parser (match on `tvg-id`) + Now/Next in the channel list and player.
 - [ ] **Low-internet friendliness** (owner asked "what more can we implement"). Candidates, best first:
   1. **Quality cap / Data saver**: constrain HLS renditions on slow links
      (`TrackSelectionParameters.setMaxVideoBitrate` / `setMaxVideoSize`) with a visible Quality menu:
@@ -43,6 +45,17 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Done (this stretch), with version
 
+- [x] **Live TV folders** — `3cbced0`. The left pane lists folders: **24/7 → genre folders**
+      (All, Kids, Action, …), **LiveTV → country/source folders** (Kenya, South Africa, UK, US,
+      World News, Sports, …). Picking one shows its channels, the **last folder per tab is
+      remembered**, and Back inside a folder returns to the folder list.
+- [x] **Sports: only matches with a stream + auto-refresh** — `59273c1`. The list filters to matches
+      that have sources (cached and fresh), re-checks the Nuvio feed every 60 s while the tab is open,
+      and **Back dismisses the "No streams" card** (it still auto-fades).
+- [x] **Decoder crash recovery** — `7a6922b`. First Blood: `ERROR_CODE_DECODING_FAILED` from
+      `OMX.hisi.video.decoder.avc` (MediaCodec `-110`) on an avc1.640028 854×480 stream that was
+      supported. The player now `stop()`+`prepare()`s to rebuild the codec (twice) before re-resolving
+      and only then shows the error.
 - [x] **"N apps open" counted background processes** — launcher `ad02dd6`. Tailscale and the Play
       Store keep a service process, so the note claimed 4 apps with nothing open and "Close all" killed
       the VPN (restarted by the keeper). The note and the Recent apps panel now count **apps with an
