@@ -557,34 +557,25 @@ private fun LiveTvScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(if (loading) "Loading..." else if (tab == Tab247.SPORTS) "${sports.size} matches" else "${channels.size} channels", color = BX.Ink2, fontSize = 13.sp)
+                    Text(
+                        if (loading) "Loading..."
+                        else if (tab == Tab247.SPORTS) "${sports.count { it.isLive }} live · ${sports.size} matches today"
+                        else "${channels.size} channels",
+                        color = BX.Ink2,
+                        fontSize = 13.sp
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
 
                 when (tab) {
                     Tab247.SPORTS -> {
-                        // Sports tab: vertical match list
-                        Spacer(Modifier.height(4.dp))
-                        LazyColumn(
+                        SportsScreen(
+                            sports = sports,
+                            loading = loading,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 40.dp)
-                        ) {
-                            if (loading) {
-                                repeat(12) { idx ->
-                                    item(key = idx) {
-                                        Box(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(8.dp)).background(BX.Panel))
-                                    }
-                                }
-                            } else {
-                                sports.forEachIndexed { index, match ->
-                                    item(key = match.id) {
-                                        SportsMatchCard(match) { onMatch(match) }
-                                    }
-                                }
-                            }
-                        }
+                            onMatch = onMatch
+                        )
                     }
                     else -> {
                         // Option 2 Compact Guide: two-pane layout
@@ -642,40 +633,14 @@ private fun LiveTvScreen(
                                 }
                                 Spacer(Modifier.height(8.dp))
 
-                                // Channel list - vertical, compact
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (loading) {
-                                        repeat(10) {
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .height(56.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(BX.Panel)
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    } else {
-                                        channels.forEachIndexed { idx, (provider, index, ch) ->
-                                            CompactChannelRow(
-                                                channel = ch,
-                                                provider = provider,
-                                                index = index,
-                                                selected = false,
-                                                onClick = { onPreview(Triple(provider, index, ch)) },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .then(if (idx == 0) Modifier.focusRequester(listFocus) else Modifier)
-                                            )
-                                        }
-                                    }
-                                }
+                                // Channel list - vertical, compact (LAZY to avoid ANR)
+                                ChannelList(
+                                    channels = channels,
+                                    loading = loading,
+                                    listFocus = listFocus,
+                                    onPreview = onPreview,
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                )
                             }
 
                             // RIGHT: Preview Panel (70% width)
@@ -810,6 +775,50 @@ private fun ChannelTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun ChannelList(
+    channels: List<Triple<String, Int, LiveTvRepository.LiveChannel>>,
+    loading: Boolean,
+    listFocus: FocusRequester,
+    onPreview: (Triple<String, Int, LiveTvRepository.LiveChannel>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(bottom = 40.dp)
+    ) {
+        if (loading) {
+            lazyItems((0 until 10).toList(), key = { it }) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BX.Panel)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        } else {
+            lazyItems(channels, key = { (p, i, _) -> "${p}:${i}" }) { row ->
+                val provider = row.first
+                val index = row.second
+                val ch = row.third
+                CompactChannelRow(
+                    channel = ch,
+                    provider = provider,
+                    index = index,
+                    selected = false,
+                    onClick = { onPreview(row) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (channels.indexOfFirst { it.second == index && it.first == provider } == 0) Modifier.focusRequester(listFocus) else Modifier)
+                )
+            }
+        }
     }
 }
 
