@@ -247,7 +247,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                         kidsOnly = kidsOnly,
                         onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
                         onMatch = { playNuvioMatch(it) },
-                        onFullScreen = { openFullScreen() },
+                        onFullScreen = { expanded = true },
                         player = previewPlayer,
                         sceneName = previewName,
                         muted = previewMuted,
@@ -323,6 +323,20 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                             }
                         }
                     }
+                    if (expanded && controlsOpen) {
+                        PlayerControlsSheet(
+                            muted = previewMuted,
+                            quality = qualityCap,
+                            subtitles = subtitlesOn,
+                            onToggleMute = {
+                                previewMuted = !previewMuted
+                                previewPlayer?.volume = if (previewMuted) 0f else 1f
+                            },
+                            onQuality = { q -> qualityCap = q; applyQualityCap() },
+                            onSubtitles = { subtitlesOn = !subtitlesOn; applySubtitles() },
+                            onClose = { controlsOpen = false }
+                        )
+                    }
                 }
             }
         }
@@ -388,11 +402,11 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val key = "$provider:$index"
         val now = System.currentTimeMillis()
         
-        // Double-click detection: same channel clicked within 500ms → open the rich player.
+        // Double-click detection: same channel clicked within 500ms → grow the preview in place (no reload).
         if (key == lastClickedKey && now - lastClickTime < 500) {
             lastClickedKey = ""
             lastClickTime = 0L
-            openFullScreen()
+            expanded = true
             return
         }
         lastClickedKey = key
@@ -504,6 +518,27 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 }
             }
         )
+    }
+
+    /** Apply the quality cap to the preview player (0 = Auto). */
+    private fun applyQualityCap() {
+        val p = previewPlayer ?: return
+        val maxH = if (qualityCap == 0) Int.MAX_VALUE else qualityCap
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, maxH)
+                .build()
+        }
+    }
+
+    /** Turn subtitles on/off on the preview player. */
+    private fun applySubtitles() {
+        val p = previewPlayer ?: return
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !subtitlesOn)
+                .build()
+        }
     }
 
     private fun startPreview() {
@@ -1509,5 +1544,67 @@ private fun SportsMatchCard(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun PlayerControlsSheet(
+    muted: Boolean,
+    quality: Int,
+    subtitles: Boolean,
+    onToggleMute: () -> Unit,
+    onQuality: (Int) -> Unit,
+    onSubtitles: () -> Unit,
+    onClose: () -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+    BackHandler { onClose() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            Modifier
+                .padding(24.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xF012141A))
+                .border(1.dp, Color(0xFF2A2D36), RoundedCornerShape(18.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Player", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                CtrlPill("Mute: " + (if (muted) "Off" else "On"), first, onToggleMute)
+                CtrlPill("Subtitles: " + (if (subtitles) "On" else "Off"), null, onSubtitles)
+                CtrlPill("Close", null, onClose)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Quality", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                CtrlPill("Auto", null) { onQuality(0) }
+                CtrlPill("1080p", null) { onQuality(1080) }
+                CtrlPill("720p", null) { onQuality(720) }
+                CtrlPill("480p", null) { onQuality(480) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CtrlPill(label: String, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (f) Color.White else Color.White.copy(alpha = 0.14f))
+            .border(if (f) 2.dp else 0.dp, BX.Red, RoundedCornerShape(20.dp))
+            .onFocusChanged { f = it.isFocused }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (f) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
