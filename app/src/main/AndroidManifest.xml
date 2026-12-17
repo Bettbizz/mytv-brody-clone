@@ -86,9 +86,12 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboard" />
 
+        <!-- singleTask: this is the root of its own task, so Back (and the in-screen Back button)
+             returns to the launcher home instead of popping to whatever channel played before. -->
         <activity
             android:name=".ui.live.Channels247Activity"
             android:exported="false"
+            android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboard" />
 

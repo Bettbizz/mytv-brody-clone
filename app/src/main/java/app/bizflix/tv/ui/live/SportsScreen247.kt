@@ -3,7 +3,7 @@ package app.bizflix.tv.ui.live
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bizflix.tv.sources.NuvioSportsApi
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -134,10 +136,17 @@ fun SportsScreen(
     modifier: Modifier = Modifier,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
-    var filter by remember { mutableStateOf("Live Now") }
-    val filterFocusRequester = remember { FocusRequester() }
+    // The switcher opens on "Football" (a full slate) instead of "Live Now", which is often empty.
+    var filter by remember { mutableStateOf("Football") }
     val chipFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    
+    val chips = remember { listOf("Live Now", "Live Others", "Today", "Football") }
+
+    // Claim focus for the switcher when the Sports screen appears, landing on the selected chip.
+    LaunchedEffect(Unit) {
+        delay(200)
+        runCatching { chipFocusRequesters[filter]?.requestFocus() }
+    }
+
     val filtered = remember(sports, filter) {
         val base = when (filter) {
             "Live Now" -> sports.filter { it.isLive && isTopLeagueFootball(it) }
@@ -165,38 +174,13 @@ fun SportsScreen(
     val gridMatches = filtered.filter { it.id != featured?.id && it.id !in soonIds }
 
     Column(modifier = modifier) {
-        // League / window filter chips - now focusable with D-pad navigation
-        val chips: List<String> = listOf("Live Now", "Live Others", "Today", "Football")
+        // Sports switcher. Every chip is its own focus target so D-pad Left/Right moves along the row
+        // and OK selects. The row itself is NOT focusable: a focusable row used to grab focus, leaving
+        // the chips looking unselectable (OK did nothing and Left/Right never moved them).
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(filterFocusRequester)
-                .focusable()
-                .onKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown) {
-                        when (event.key) {
-                            Key.DirectionRight -> {
-                                val currentIndex = chips.indexOf(filter)
-                                if (currentIndex < chips.lastIndex) {
-                                    filter = chips[currentIndex + 1]
-                                    val nextReq = chipFocusRequesters.getOrPut(filter) { FocusRequester() }
-                                    nextReq.requestFocus()
-                                }
-                                true
-                            }
-                            Key.DirectionLeft -> {
-                                val currentIndex = chips.indexOf(filter)
-                                if (currentIndex > 0) {
-                                    filter = chips[currentIndex - 1]
-                                    val prevReq = chipFocusRequesters.getOrPut(filter) { FocusRequester() }
-                                    prevReq.requestFocus()
-                                }
-                                true
-                            }
-                            else -> false
-                        }
-                    } else false
-                },
+                .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             chips.forEach { chip ->
@@ -208,9 +192,34 @@ fun SportsScreen(
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (chip == filter) SP_LIVE.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f))
                         .border(1.5.dp, if (f) SP_GOLD else Color.Transparent, RoundedCornerShape(999.dp))
-                        .onFocusChanged { f = it.isFocused }
-                        .clickable { filter = chip }
+                        .onFocusChanged { st ->
+                            f = st.isFocused
+                            // Focus is the selection: walking onto a chip switches the list under it.
+                            if (st.isFocused) filter = chip
+                        }
+                        // onKeyEvent / focusRequester before clickable() so the handler is an ancestor of
+                        // the focus target clickable() creates (see CompactChannelRow for the same note).
                         .focusRequester(chipReq)
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            val i = chips.indexOf(chip)
+                            when (event.key) {
+                                Key.DirectionRight -> {
+                                    if (i in 0 until chips.lastIndex) {
+                                        chipFocusRequesters.getOrPut(chips[i + 1]) { FocusRequester() }.requestFocus()
+                                    }
+                                    true
+                                }
+                                Key.DirectionLeft -> {
+                                    if (i > 0) {
+                                        chipFocusRequesters.getOrPut(chips[i - 1]) { FocusRequester() }.requestFocus()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .clickable { filter = chip }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

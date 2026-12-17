@@ -947,13 +947,16 @@ private fun CompactChannelRow(
                 RoundedCornerShape(8.dp)
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            // onKeyEvent MUST sit before clickable(): the clickable modifier creates this node's focus
+            // target, so a key handler placed after it is a descendant of that target and never sees the
+            // event. Before it, the handler is an ancestor of the focus target and gets D-pad keys.
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
-                    muteFocus.requestFocus()
+                    runCatching { muteFocus.requestFocus() }
                     true
                 } else false
             }
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1168,9 +1171,11 @@ private fun PreviewAct(
             .background(if (f) Color.White else Color.White.copy(alpha = 0.16f))
             .border(if (f) 2.dp else 0.dp, Color.White, RoundedCornerShape(20.dp))
             .onFocusChanged { f = it.isFocused }
-            .clickable(onClick = onClick)
+            // focusRequester + onKeyEvent before clickable so this button's own D-pad handler (and the
+            // focus requester it is bound to) is an ancestor of the focus target clickable() creates.
             .focusRequester(focusRequester)
             .onKeyEvent { event -> onKeyEvent?.invoke(event) ?: false }
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(label, color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
