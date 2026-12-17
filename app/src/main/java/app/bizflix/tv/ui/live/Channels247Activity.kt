@@ -87,6 +87,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import app.bizflix.tv.data.ChannelFilter
+import app.bizflix.tv.sources.EpgRepository
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
@@ -685,6 +686,7 @@ private fun LiveTvScreen(
         } else channels = withContext(Dispatchers.IO) {
             val providers = if (tab == Tab247.ALWAYS_ON) listOf("PLUTO_TV")
                 else folders.firstOrNull { it.key == folderKey }?.providers ?: emptyList()
+            providers.forEach { EpgRepository.ensureLoaded(ctx, it) }
             providers.flatMap { p ->
                 runCatching { LiveTvRepository.getChannels(p) }
                     .getOrDefault(emptyList())
@@ -1173,6 +1175,11 @@ private fun CompactChannelRow(
     modifier: Modifier = Modifier
 ) {
     var focused by remember("${provider}:${index}") { mutableStateOf(false) }
+    // Recompute when a guide finishes loading; fall back to the provider tag when there is none.
+    val epgVersion = EpgRepository.version
+    val nowTitle = remember(epgVersion, provider, channel.tvgId) {
+        EpgRepository.nowNext(provider, channel.tvgId)?.first?.title
+    }
     Box(
         modifier
             .fillMaxWidth()
@@ -1234,10 +1241,10 @@ private fun CompactChannelRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    provider.replace("_", " ").uppercase(),
-                    color = if (focused) Color.White.copy(alpha = 0.7f) else BX.Ink2,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
+                    nowTitle?.let { "Now · $it" } ?: provider.replace("_", " ").uppercase(),
+                    color = if (focused) Color.White.copy(alpha = 0.8f) else BX.Ink2,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
