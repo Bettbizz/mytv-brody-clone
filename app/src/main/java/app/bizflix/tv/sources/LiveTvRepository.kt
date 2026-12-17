@@ -26,6 +26,7 @@ object LiveTvRepository {
     fun init(context: Context) {
         assetManager = context.applicationContext.assets
         loadProviderList()
+        warmUp()
     }
 
     /** Ensure initialized; call from any entry point (PlayerActivity, etc.). */
@@ -34,6 +35,21 @@ object LiveTvRepository {
             assetManager = context.applicationContext.assets
             loadProviderList()
         }
+        warmUp()
+    }
+
+    @Volatile private var warmUpStarted = false
+
+    /**
+     * Pre-parse the big 24/7 playlist off the UI thread so the LiveTV grid paints with channels
+     * instead of a "Loading..." skeleton. Safe to call repeatedly; runs once.
+     */
+    fun warmUp() {
+        if (warmUpStarted) return
+        warmUpStarted = true
+        Thread {
+            runCatching { getChannels("PLUTO_TV") }
+        }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
     private fun loadProviderList() {
@@ -151,35 +167,58 @@ object LiveTvRepository {
         }
     }
 
+    /**
+     * Parse an M3U body into [out].
+     *
+     * Deliberately a plain index scan instead of `text.lineSequence()`. On the TV, the Kotlin
+     * stdlib sequence splitter (`splitToSequence` -> `findAnyOf`/`rangesDelimitedBy` with several
+     * delimiters) is effectively quadratic: parsing the 954 KB Pluto playlist burned **20+ s of
+     * CPU and never finished** (confirmed with a thread dump, all time in
+     * `StringsKt.findAnyOf`), so the 24/7 grid sat on "Loading..." forever. The same work here
+     * runs in a few milliseconds.
+     */
     private fun parseM3u(text: String, out: MutableList<LiveChannel>) {
-        val lines = text.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
-
+        val n = text.length
+        var i = 0
         var currentExtinf: String? = null
-        for (line in lines) {
-            if (line.startsWith("#EXTINF:")) {
-                currentExtinf = line.substringAfter("#EXTINF:")
-            } else if (!line.startsWith("#") && (line.contains("http") || line.startsWith(app.bizflix.tv.sources.CdnLiveTv.SCHEME))) {
-                val (url, headers) = parseUrlWithHeaders(line)
-                val extinf = currentExtinf ?: ""
-                val name = extinf.substringAfterLast(",").trim()
-                val logo = extractAttr(extinf, "tvg-logo")
-                val group = extractAttr(extinf, "group-title")
-                val tvgId = extractAttr(extinf, "tvg-id")
-
-                out.add(LiveChannel(
-                    name = if (name.isNotEmpty()) name else "Channel ${out.size + 1}",
-                    url = url,
-                    headers = headers,
-                    logo = logo,
-                    group = group,
-                    tvgId = tvgId
-                ))
-                currentExtinf = null
+        while (i < n) {
+            var end = text.indexOf('\n', i)
+            if (end < 0) end = n
+            // Trim the line in place so no per-line String is allocated for comments/blanks.
+            var s = i
+            var e = end
+            while (s < e && text[s].isWhitespace()) s++
+            while (e > s && text[e - 1].isWhitespace()) e--
+            if (e > s) {
+                if (text[s] == '#') {
+                    if (e - s >= 8 && text.regionMatches(s, "#EXTINF:", 0, 8)) {
+                        currentExtinf = text.substring(s + 8, e)
+                    }
+                } else if (containsHttp(text, s, e) ||
+                    text.regionMatches(s, CdnLiveTv.SCHEME, 0, CdnLiveTv.SCHEME.length)
+                ) {
+                    val (url, headers) = parseUrlWithHeaders(text.substring(s, e))
+                    val extinf = currentExtinf ?: ""
+                    val name = extinf.substringAfterLast(",").trim()
+                    out.add(LiveChannel(
+                        name = if (name.isNotEmpty()) name else "Channel ${out.size + 1}",
+                        url = url,
+                        headers = headers,
+                        logo = extractAttr(extinf, "tvg-logo"),
+                        group = extractAttr(extinf, "group-title"),
+                        tvgId = extractAttr(extinf, "tvg-id")
+                    ))
+                    currentExtinf = null
+                }
             }
+            i = end + 1
         }
+    }
+
+    /** True when the ASCII text "http" appears in text[from, to). */
+    private fun containsHttp(text: String, from: Int, to: Int): Boolean {
+        val at = text.indexOf("http", from)
+        return at in from until to
     }
 
     private fun parseUrlWithHeaders(line: String): Pair<String, Map<String, String>> {

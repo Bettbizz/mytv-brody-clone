@@ -7,6 +7,11 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -34,6 +39,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -299,11 +306,13 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val key = "$provider:$index"
         val now = System.currentTimeMillis()
         
-        // Double-click detection: same channel clicked within 500ms → open fullscreen
+        // Double-click detection: same channel clicked within 500ms → grow the preview to fullscreen
         if (key == lastClickedKey && now - lastClickTime < 500) {
             lastClickedKey = ""
             lastClickTime = 0L
-            openFullScreen()
+            // Stretch the preview that is already tuned instead of starting a second player:
+            // same ExoPlayer, same stream, no re-resolve, no black frame.
+            expanded = true
             return
         }
         lastClickedKey = key
@@ -560,24 +569,48 @@ private fun LiveTvScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
-        val fullH = maxHeight
-        val previewH by animateDpAsState(
-            targetValue = if (expanded) fullH else 400.dp,
+        // Fullscreen = the *same* preview player stretched over the whole screen. No second
+        // activity, no pause, no re-prepare: the picture just grows, so there is no black frame,
+        // spinner or audio gap. These animate the shrink of the chrome and of the channel column
+        // so it reads as the preview expanding rather than a hard cut.
+        val outerPad by animateDpAsState(
+            targetValue = if (expanded) 0.dp else 32.dp,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "previewHeight"
+            label = "outerPad"
         )
-        val restAlpha by animateFloatAsState(
-            targetValue = if (expanded) 0f else 1f,
-            animationSpec = tween(durationMillis = 180),
-            label = "restAlpha"
+        val listWeight by animateFloatAsState(
+            targetValue = if (expanded) 0f else 0.3f,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "listWeight"
         )
-        Column(Modifier.fillMaxSize()) {
-            Column(Modifier
+        val paneGap by animateDpAsState(
+            targetValue = if (expanded) 0.dp else 12.dp,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "paneGap"
+        )
+        val panePad by animateDpAsState(
+            targetValue = if (expanded) 0.dp else 16.dp,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "panePad"
+        )
+        val paneRadius by animateDpAsState(
+            targetValue = if (expanded) 0.dp else 16.dp,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "paneRadius"
+        )
+        Column(
+            Modifier
                 .fillMaxSize()
-                .padding(start = 32.dp, end = 32.dp, top = 4.dp)
-            ) {
+                .padding(start = outerPad, end = outerPad, top = if (expanded) 0.dp else 4.dp)
+        ) {
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedVisibility(
+                    visible = !expanded,
+                    enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(300), shrinkTowards = Alignment.Top) + fadeOut(tween(160))
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack),
                         contentAlignment = Alignment.Center
@@ -653,9 +686,11 @@ private fun LiveTvScreen(
                         color = BX.Ink2,
                         fontSize = 13.sp
                     )
-                }
+                        }
 
-                Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
 
                 when (tab) {
                     Tab247.SPORTS -> {
@@ -667,16 +702,19 @@ private fun LiveTvScreen(
                         )
                     }
                     else -> {
-                        // Option 2 Compact Guide: two-pane layout
+                        // Option 2 Compact Guide: two-pane layout. Expanded: the channel column
+                        // animates to zero width and the preview takes the whole row.
                         Row(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(paneGap)
                         ) {
+                            if (listWeight > 0.01f) {
                             // LEFT: Channel/Match List (30% width)
                             Column(
                                 modifier = Modifier
-                                    .weight(0.3f)
+                                    .weight(listWeight)
                                     .fillMaxHeight()
+                                    .clipToBounds()
                                     .padding(end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -732,18 +770,20 @@ private fun LiveTvScreen(
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                             }
+                            }
 
-                            // RIGHT: Preview Panel (70% width)
+                            // RIGHT: Preview Panel (70% width -> full width when expanded)
                             Column(
                                 modifier = Modifier
-                                    .weight(0.7f)
+                                    .weight(1f - listWeight)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF0E1016).copy(alpha = 0.85f))
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .padding(16.dp),
+                                    .background(if (expanded) Color.Black else Color(0xFF0E1016).copy(alpha = 0.85f))
+                                    .clip(RoundedCornerShape(paneRadius))
+                                    .padding(panePad),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Preview header
+                                // Preview header (hidden in fullscreen: the image is the screen)
+                                if (!expanded) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -768,18 +808,19 @@ private fun LiveTvScreen(
                                         }
                                     }
                                 }
+                                }
 
                                 // Preview video
                                 Preview247(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp)),
+                                        .clip(RoundedCornerShape(if (expanded) 0.dp else 12.dp)),
                                     player = player,
                                     sceneName = sceneName,
                                     muted = muted,
                                     bufferStats = bufferStats,
-                                    expanded = false,
+                                    expanded = expanded,
                                     zapHint = zapHint,
                                     onToggleMute = onToggleMute,
                                     onFullScreen = onFullScreen,
@@ -788,8 +829,8 @@ private fun LiveTvScreen(
                                     fullscreenFocus = fullscreenFocus
                                 )
 
-                                // Quick info
-                                if (!channels.isEmpty()) {
+                                // Quick info (hidden in fullscreen)
+                                if (!expanded && !channels.isEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("PROVIDER", color = BX.Ink2, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                                         Text(
@@ -807,7 +848,6 @@ private fun LiveTvScreen(
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -891,27 +931,24 @@ private fun ChannelList(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(64.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(BX.Panel)
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
         } else {
-            lazyItems(channels, key = { (p, i, _) -> "${p}:${i}" }) { row ->
-                val provider = row.first
-                val index = row.second
-                val ch = row.third
+            itemsIndexed(channels, key = { _, row -> "${row.first}:${row.second}" }) { position, row ->
                 CompactChannelRow(
-                    channel = ch,
-                    provider = provider,
-                    index = index,
+                    channel = row.third,
+                    provider = row.first,
+                    index = row.second,
                     selected = false,
                     onClick = { onPreview(row) },
                     muteFocus = muteFocus,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (channels.indexOfFirst { it.second == index && it.first == provider } == 0) Modifier.focusRequester(listFocus) else Modifier)
+                        .then(if (position == 0) Modifier.focusRequester(listFocus) else Modifier)
                 )
             }
         }
@@ -932,7 +969,7 @@ private fun CompactChannelRow(
     Box(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(64.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(
                 when {
@@ -957,7 +994,7 @@ private fun CompactChannelRow(
                 } else false
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Row(
@@ -977,12 +1014,14 @@ private fun CompactChannelRow(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            // Name and source
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Name and source. Explicit lineHeights keep the 13sp name + 10sp source inside the
+            // 64.dp row at any TV font scale; the source line used to be clipped by the row clip.
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     channel.name,
-                    color = if (focused) Color.White else Color.White,
+                    color = Color.White,
                     fontSize = 13.sp,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -991,7 +1030,10 @@ private fun CompactChannelRow(
                     provider.replace("_", " ").uppercase(),
                     color = if (focused) Color.White.copy(alpha = 0.7f) else BX.Ink2,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.weight(1f))
