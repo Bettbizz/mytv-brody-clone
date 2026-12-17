@@ -1,69 +1,74 @@
-# LiveTV / 24-7 / Fullscreen — working queue
+# Request queue (all asks, open + done)
 
-Running list of the Live TV + fullscreen issues being worked on. Newest status at the top of each
-item. TV runs the CI release (`vNN` = run number); the owner's TV auto-updates from GitHub.
-
-## Done in this push
-
-- [x] **Channel list never finished loading ("Loading..." forever).**
-      Root cause found with a paused-thread dump: `LiveTvRepository.parseM3u` used
-      `text.lineSequence()`, and the Kotlin stdlib sequence splitter
-      (`splitToSequence` → `findAnyOf`/`rangesDelimitedBy`) is effectively **quadratic** on this
-      device. On the 954 KB `PLUTO_TV.m3u` (3050 channels) the parse thread was `Runnable` burning
-      **21.7 s of CPU** and still going after 90 s — so the "N channels" count and the grid never
-      appeared. Replaced with a plain index scan (`parseM3u`), which does the same work in a few
-      milliseconds. Added `LiveTvRepository.warmUp()` (background pre-parse at app start) so the
-      24/7 grid paints with channels straight away.
-- [x] **Clipped "PLUTO TV" subtitle in the channel list.**
-      `CompactChannelRow` was 56 dp tall with 8 dp vertical padding, which did not fit the 13 sp
-      name + 10 sp source. Row is now 64 dp, 6 dp padding, explicit `lineHeight` on both lines, so
-      the source line can never be clipped at any TV font scale.
-- [x] **"Fullscreen selected doesn't go to fullscreen".**
-      The `expanded` state was dead: `previewH`/`restAlpha` were computed and never used, so
-      pressing Fullscreen changed nothing visually. Now the whole screen animates around the
-      **same** preview player (no second activity, no re-prepare): the title/tabs collapse, the
-      channel column animates to zero width, the outer padding and panel radius go to 0, and the
-      preview grows to fill the screen.
-- [x] **Fullscreen should look like the preview expanding, not a reload.**
-      Both the Fullscreen button and a double-click on a channel now set `expanded = true` (grow
-      the existing ExoPlayer) instead of starting `PlayerActivity`. Same player, same stream, no
-      black frame, no audio gap. (`PlayerActivity` with the rich player is still reachable with
-      MENU.)
-- [x] Removed a per-row `channels.indexOfFirst{}` in `ChannelList` (O(n²) during composition);
-      now uses `itemsIndexed`.
-
-## Verified on device (v261, before this push)
-
-- [x] Channel list D-pad nav: **Right** → Muted focused → **Right** → Fullscreen focused;
-      **Left** reverses back to the list (measured by the focused pill turning solid white).
+Living list of every request, newest context at the top of each section. TV runs CI builds:
+Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`).
 
 ## Open
 
-- [ ] **Fullscreen should "expose all player settings".** After the animated expansion the picture
-      is full screen but there is no settings surface yet — MENU still jumps to the rich
-      `PlayerActivity`. Decide: an in-place overlay/settings sheet on the expanded preview, or keep
-      the rich player as the settings screen. **Needs owner's choice.**
-- [ ] **Switchers.** 24/7 / LiveTV / Sports tabs and the Sports chips (Live Now / Live Others /
-      Today / Football, default Football) still need a clean device pass: selectable, Football
-      default, Left/Right moves chips. (Tab focus works; Sports chips not yet confirmed on v261.)
-- [ ] **Launcher PiP expansion.** In Bizzfy TV's Orbit home the PiP card mirrors the stream Bizflix
-      is playing; OK currently hands back to Bizflix (`returnToPip()`) which reloads the player.
-      It should expand in place the same way (animate the PiP rectangle to full screen on its own
-      ExoPlayer), then collapse on Back. **Requested by the owner.** (Launcher repo.)
-- [ ] **Two audio streams at once.** `dumpsys media.audio_flinger` showed two active tracks:
-      Bizflix (`app.bizflix.tv`) and the **launcher** (`app.tvhome.launcher`). The launcher's is the
-      Orbit PiP player (`OrbitHomeView.showPipVideo`) still running when Bizflix is in front.
-      Ensure the PiP player is released/paused whenever the launcher is not the visible app.
-- [ ] **~10 s cold start.** CI builds `assembleDebug` and `release { isMinifyEnabled = false }`, so
-      the TV runs an unoptimized *debuggable* APK: `Displayed ... +9s812ms` and a single
-      **7.16 s** frame at startup. The in-app fixes above remove the *wait* for channels, but the
-      launch itself stays slow until CI ships a release build (R8 + baseline profile). Needs owner
-      sign-off because it changes signing/minify.
-- [ ] **Orbit home long-press** lists fewer running apps than the stock TV launcher's horizontal
-      recents. (Lower priority.)
+- [ ] **Low-internet friendliness** (owner asked "what more can we implement"). Candidates, best first:
+  1. **Quality cap / Data saver**: constrain HLS renditions on slow links
+     (`TrackSelectionParameters.setMaxVideoBitrate` / `setMaxVideoSize`) with a visible Quality menu:
+     Auto / 720p / 480p / Data saver. The player already has a quality control to hang this on.
+  2. **Adaptive live offset**: when `LiveBufferMeter` records a rebuffer, raise the live offset
+     (8 s → 12–15 s) for that session; relax it back when stable. This is the real lever for live
+     resilience (see the buffer discussion — `maxBufferMs` alone is capped by the live edge).
+  3. **Stall-aware resume**: after a rebuffer, wait for more than 4 s before resuming
+     (`bufferForPlaybackAfterRebufferMs`) so it does not immediately stall again.
+  4. **Automatic source failover**: on error or a stall longer than N seconds, try the channel's next
+     source automatically (the M3U lists are multi-source per channel) instead of showing an error.
+  5. **Faster failover timeouts**: shorter `DefaultHttpDataSource` connect/read timeouts so a dead
+     CDN is abandoned in a few seconds rather than tens.
+  6. **Fast start on slow links**: lower `bufferForPlaybackMs` (6 s → 3 s) in a low-bandwidth mode,
+     then grow the buffer; today a 6 s fill makes a slow link feel like a hang.
+  7. **Prefer a lower rendition** for the 24/7 channels on weak links (720p cap by default there).
+  8. **Retry with backoff + rejoin live edge** (BehindLiveWindow is already handled).
+  9. **Weak-connection indicator**: surface the buffer badge/health as a small "weak connection"
+     hint, and suggest a lower quality.
+  10. **Trim background data**: skip/limit thumbnails and trending artwork while a stream is playing
+      on a slow link.
 
-## Source quality (cannot be fixed in-app)
+- [ ] **Verify the hold gestures on the real remote** (adb cannot inject them):
+      PiP hold-OK → back to the playing channel; and PiP Back → close.
+- [ ] **Remove the temporary diagnostic logs** on the PiP path if not wanted
+      (`longPress pip=…`, `returnToPip …`, `startPrivate …`).
+- [ ] Optional: make the 4 one-off `smoothScrollTo` menu jumps instant too (Home/Apps menu items).
+- [ ] "Expose all player settings" — decided: use the **rich `PlayerActivity`**; done (v264 / v268).
+- [ ] Player → PiP "no stopping the player" — **impossible on this firmware**
+      (`android.software.picture_in_picture` absent); the mirror is the best available.
+- [ ] Crest colours are initials placeholders (no licensed logo feed).
+- [ ] Some sources are genuinely bad/flaky (Sky Sports Football ~48 % freeze, Nuvio 502s, Darts
+      stream `{"streams":[]}`) — source-side, not fixable in-app.
 
-- [ ] Some provider streams are genuinely bad/flaky (e.g. Sky Sports Football via LiveTV ~48 %
-      freeze / 8 rebuffers; one NCAA match via Nuvio). The Nuvio Darts id `dami_tsdb-2635234`
-      returns `{"streams":[]}` (silent no-op). Nothing the app can do — these are source problems.
+## Done (this stretch), with version
+
+- [x] **Fullscreen button → normal (rich) player** — `1f6261f`, CI **v268**. The button and a
+      double-click now call `openFullScreen()` (`PlayerActivity`, Pause/seek/subtitles/quality),
+      starting from the already-resolved `directUrl`.
+- [x] **LIVE / channel-name tag fades away in fullscreen** — `3b48365`, CI **v267**. Shows ~3 s then
+      fades (420 ms); reappears on zap and when leaving fullscreen.
+- [x] **Sports league chips reachable again** — v265/v266. Up from the grid row and from the feature
+      card returns to the chips; Football is the default; moving focus selects and filters.
+- [x] **Two audio streams** — `100485f`, CI **v263**. Bizflix only paused in `onStop`, but the
+      launcher's `moveTaskToFront` leaves it PAUSED (never STOPPED), so it kept playing under the
+      PiP. Now both screens pause in `onPause` (PlayerActivity also auto-resumes if it paused for
+      leaving). Verified: after Home only the launcher PiP holds an active audio track.
+- [x] **24/7 list never loading** — `2b9cf22`, CI **v262**. `text.lineSequence()` →
+      `splitToSequence`/`findAnyOf` is quadratic on this TV (21.7 s CPU on the 954 KB Pluto
+      playlist, never finished). Replaced with an index scan + `warmUp()`.
+- [x] **Clipped "PLUTO TV" subtitle** — v262 (64 dp row, explicit line height).
+- [x] **Fullscreen didn't work** — v262 (dead `previewH`/`restAlpha`).
+- [x] **Launcher: Recent apps lists what is actually open and closes it** — `da87a6a`.
+      Same set as the "N apps open" note; Close all force-stops them.
+- [x] **Launcher: panel scroll overshoot** — `da87a6a`. One clamped instant `scrollTo` per press
+      instead of `smoothScrollTo` on every focus change.
+- [x] **Launcher `main` = Orbit** — force-push with the Glow work preserved on
+      `origin/glow-home`, `origin/glow-overlay-fix`, `origin/auto-update`, plus an `orbit` branch.
+- [x] **PiP expand / collapse on the same player** — OK grows the card to full screen, OK/Back
+      shrinks it; no re-prepare.
+- [x] **PiP Back closes it** — `dcdba3c` (launcher). Releases the mirrored player, hides the card,
+      remembers the URL so it does not pop back up; re-armed when you leave Home.
+- [x] **PiP live-window slip** — `BehindLiveWindowException` now rejoins the live edge instead of
+      releasing the player (which left a black card).
+- [x] **PiP return resumes the playing screen** — `returnToPip` starts `Channels247Activity`
+      (singleTask ⇒ resumes the paused instance), and `startPrivate` treats
+      "…brought to the front" as success instead of falling back to Bizflix's home.
