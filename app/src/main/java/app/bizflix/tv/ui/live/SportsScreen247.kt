@@ -281,7 +281,7 @@ private fun FeatureMatchCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -314,7 +314,7 @@ private fun FeatureMatchCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -524,7 +524,7 @@ private fun Crest(name: String, size: Dp, font: androidx.compose.ui.unit.TextUni
 }
 
 private fun initials(name: String): String {
-    val words = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val words = name.trim().split(Regex("\\s+")).map { w -> w.replace(Regex("[^A-Za-z0-9]"), "") }.filter { it.isNotBlank() }
     if (words.isEmpty()) return "?"
     return when {
         words.size == 1 -> words[0].take(2).uppercase(Locale.ROOT)
@@ -533,9 +533,14 @@ private fun initials(name: String): String {
 }
 
 private fun teams(m: NuvioSportsApi.Match): Pair<String, String> {
-    val parts = m.title.split(Regex("\\s+(?:vs\\.?|v\\.?)\\s+", RegexOption.IGNORE_CASE))
-    if (parts.size >= 2) return parts[0].trim() to parts.drop(1).joinToString(" vs ").trim()
-    return m.title.trim() to ""
+    val title = m.title.trim()
+    var parts = title.split(Regex("\\s+(?:vs\\.?|v\\.?|at|@)\\s+", RegexOption.IGNORE_CASE))
+    if (parts.size < 2) parts = title.split(Regex("\\s+[-–]\\s+"))
+    if (parts.size >= 2) {
+        val filtered = parts.map { it.trim() }.filter { it.isNotBlank() }
+        if (filtered.size >= 2) return filtered[0] to filtered.drop(1).joinToString(" / ")
+    }
+    return title to ""
 }
 
 private fun scorePair(m: NuvioSportsApi.Match): Pair<String?, String?> {
@@ -548,6 +553,15 @@ private fun scorePair(m: NuvioSportsApi.Match): Pair<String?, String?> {
 
 private fun parseDate(raw: String?): Calendar? {
     if (raw.isNullOrBlank()) return null
+    val trimmed = raw.trim()
+    // Nuvio's /api/matches sends epoch milliseconds as a string.
+    if (trimmed.all { it.isDigit() }) {
+        val v = trimmed.toLongOrNull() ?: return null
+        val ms = if (v < 100_000_000_000L) v * 1000L else v
+        val c = Calendar.getInstance()
+        c.timeInMillis = ms
+        return c
+    }
     val patterns = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'",
