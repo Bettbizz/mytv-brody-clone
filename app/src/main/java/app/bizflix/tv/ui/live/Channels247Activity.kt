@@ -1272,7 +1272,7 @@ private fun Preview247(
                 Text("· muted", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
-        if (bufferStats.label.isNotEmpty()) {
+        if (expanded && bufferStats.label.isNotEmpty()) {
             Row(
                 Modifier.align(Alignment.TopEnd).padding(16.dp)
                     .clip(RoundedCornerShape(8.dp))
