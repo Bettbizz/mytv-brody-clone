@@ -242,7 +242,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                         kidsOnly = kidsOnly,
                         onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
                         onMatch = { playNuvioMatch(it) },
-                        onFullScreen = { openFullScreen() },
+                        onFullScreen = { expanded = true },
                         player = previewPlayer,
                         sceneName = previewName,
                         muted = previewMuted,
@@ -344,9 +344,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                // Fullscreen is the picture only, so OK hands over to the rich player: every setting
-                // (sources, quality, subtitles, mute, scores) lives there.
-                openFullScreen()
+                // The on-video control sheet goes here (phase 2). For now the picture is the screen.
                 true
             }
             // The rich player (subtitles, scores ticker, channel folders, live sports) is still one key away.
@@ -388,8 +386,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         if (key == lastClickedKey && now - lastClickTime < 500) {
             lastClickedKey = ""
             lastClickTime = 0L
-            // Double-click goes to the normal (rich) player, the same screen as the Fullscreen button.
-            openFullScreen()
+            // Grow the same preview player to full screen (no second player, no reload).
+            expanded = true
             return
         }
         lastClickedKey = key
@@ -739,39 +737,47 @@ private fun LiveTvScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
-        // Fullscreen = the *same* preview player stretched over the whole screen. No second
-        // activity, no pause, no re-prepare: the picture just grows, so there is no black frame,
-        // spinner or audio gap. These animate the shrink of the chrome and of the channel column
-        // so it reads as the preview expanding rather than a hard cut.
-        val outerPad by animateDpAsState(
-            targetValue = if (expanded) 0.dp else 32.dp,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "outerPad"
+        // Bleed layout: the preview is already full-screen behind this chrome, so Fullscreen only fades
+        // the chrome out — the same ExoPlayer, never a second activity, no reload.
+        val chromeAlpha by animateFloatAsState(
+            targetValue = if (expanded) 0f else 1f,
+            animationSpec = tween(durationMillis = 240),
+            label = "chromeAlpha"
         )
-        val listWeight by animateFloatAsState(
-            targetValue = if (expanded) 0f else 0.3f,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "listWeight"
-        )
-        val paneGap by animateDpAsState(
-            targetValue = if (expanded) 0.dp else 12.dp,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "paneGap"
-        )
-        val panePad by animateDpAsState(
-            targetValue = if (expanded) 0.dp else 16.dp,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "panePad"
-        )
-        val paneRadius by animateDpAsState(
-            targetValue = if (expanded) 0.dp else 16.dp,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            label = "paneRadius"
-        )
+        // Full-bleed picture (same preview player), behind the chrome.
+        if (tab != Tab247.SPORTS) {
+            Preview247(
+                modifier = Modifier.fillMaxSize(),
+                player = player,
+                sceneName = sceneName,
+                muted = muted,
+                bufferStats = bufferStats,
+                expanded = expanded,
+                zapHint = zapHint,
+                onToggleMute = onToggleMute,
+                onFullScreen = onFullScreen,
+                onNavigateBackToList = { listFocus.requestFocus() },
+                muteFocus = muteFocus,
+                fullscreenFocus = fullscreenFocus
+            )
+        }
+        // Chrome over the picture: left scrim + header + folder/channel list.
+        if (chromeAlpha > 0.01f) {
+        Box(Modifier.fillMaxSize().alpha(chromeAlpha)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.52f)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xF00A0A0C), Color(0xD00A0A0C), Color(0x000A0A0C))
+                        )
+                    )
+            )
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(start = outerPad, end = outerPad, top = if (expanded) 0.dp else 4.dp)
+                .padding(start = 32.dp, end = 32.dp, top = 4.dp)
         ) {
 
                 AnimatedVisibility(
@@ -877,20 +883,18 @@ private fun LiveTvScreen(
                         // animates to zero width and the preview takes the whole row.
                         Row(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(paneGap)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (listWeight > 0.01f) {
-                            // LEFT: Channel/Match List (30% width)
+                            // LEFT: folder / channel list, floating over the picture on the scrim.
                             Column(
                                 modifier = Modifier
-                                    .weight(listWeight)
+                                    .weight(0.36f)
                                     .fillMaxHeight()
                                     .clipToBounds()
                                     .padding(end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (folder == null) {
-                                    // Folders: genres for 24/7, countries/sources for LiveTV.
                                     FolderList(
                                         folders = folders,
                                         listFocus = listFocus,
@@ -932,7 +936,6 @@ private fun LiveTvScreen(
                                     }
                                     Spacer(Modifier.height(8.dp))
 
-                                    // Channel list - vertical, compact (LAZY to avoid ANR)
                                     ChannelList(
                                         channels = channels,
                                         loading = loading,
@@ -943,84 +946,14 @@ private fun LiveTvScreen(
                                     )
                                 }
                             }
-                            }
 
-                            // RIGHT: Preview Panel (70% width -> full width when expanded)
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f - listWeight)
-                                    .fillMaxHeight()
-                                    .background(if (expanded) Color.Black else Color(0xFF0E1016).copy(alpha = 0.85f))
-                                    .clip(RoundedCornerShape(paneRadius))
-                                    .padding(panePad),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                // Preview header (hidden in fullscreen: the image is the screen)
-                                if (!expanded) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        sceneName,
-                                        color = Color.White,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (muted) {
-                                        Box(
-                                            Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(BX.Red)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        ) {
-                                            Text("MUTED", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                        }
-                                    }
-                                }
-                                }
-
-                                // Preview video
-                                Preview247(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(if (expanded) 0.dp else 12.dp)),
-                                    player = player,
-                                    sceneName = sceneName,
-                                    muted = muted,
-                                    bufferStats = bufferStats,
-                                    expanded = expanded,
-                                    zapHint = zapHint,
-                                    onToggleMute = onToggleMute,
-                                    onFullScreen = onFullScreen,
-                                    onNavigateBackToList = { listFocus.requestFocus() },
-                                    muteFocus = muteFocus,
-                                    fullscreenFocus = fullscreenFocus
-                                )
-
-                                // Quick info (hidden in fullscreen)
-                                if (!expanded && !channels.isEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("PROVIDER", color = BX.Ink2, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                                        Text(
-                                            channels.firstOrNull()?.first ?: "—",
-                                            color = BX.Ink,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        if (channels.size > 1) {
-                                            Text("${channels.size} channels available", color = BX.Ink2, fontSize = 11.sp)
-                                        }
-                                    }
-                                }
-                            }
+                            // The picture fills the screen behind this row; the rest is the scrim.
+                            Spacer(Modifier.weight(0.64f))
                         }
                     }
                 }
+        }
+        }
         }
     }
 }
@@ -1293,7 +1226,7 @@ private fun Preview247(
         }
     }
     val tagAlpha by animateFloatAsState(
-        targetValue = if (!expanded || tagVisible) 1f else 0f,
+        targetValue = if (expanded && tagVisible) 1f else 0f,
         animationSpec = tween(durationMillis = 420),
         label = "liveTagAlpha"
     )
