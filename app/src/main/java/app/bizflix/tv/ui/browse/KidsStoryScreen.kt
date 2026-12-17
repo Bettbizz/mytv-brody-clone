@@ -253,42 +253,12 @@ fun KidsStoryScreen(
                             )
                         }
                     }
-                    StoryOrbitBadge(
-                        heroKey = heroTile?.key ?: "storybook",
-                        compact = compact,
-                        spinState = spinState,
-                        pulseState = pulseState
-                    )
-                }
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                Crossfade(targetState = heroTile, animationSpec = tween(280), label = "kidsHero") { tile ->
-                    Column {
-                        Text(
-                            text = tile?.title ?: "Storybook",
-                            color = StoryCream,
-                            fontSize = if (compact) 28.sp else 42.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = tile?.hero?.overview?.takeIf { it.isNotBlank() }
-                                ?: "Pick a Story Trail below and choose a story to read together.",
-                            color = Color(0xFFF1DCC5),
-                            fontSize = if (compact) 13.sp else 17.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${trailStories.size} STORIES", color = StoryMint, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
-                            tile?.hero?.meta?.take(2)?.forEach { tag ->
-                                Text(tag, color = StoryCream, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
                 }
                 Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${trailStories.size} STORIES", color = StoryMint, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StoryButton(
                         label = "Read",

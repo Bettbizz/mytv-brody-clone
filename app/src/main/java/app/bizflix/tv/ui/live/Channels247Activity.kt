@@ -479,17 +479,10 @@ private fun LiveTvScreen(
             label = "restAlpha"
         )
         Column(Modifier.fillMaxSize()) {
-            Preview247(
-                Modifier.fillMaxWidth().height(previewH).clip(RoundedCornerShape(0.dp)),
-                player = player,
-                sceneName = sceneName,
-                muted = muted,
-                expanded = expanded,
-                zapHint = zapHint,
-                onToggleMute = onToggleMute,
-                onFullScreen = onFullScreen
-            )
-            Column(Modifier.weight(1f).padding(start = 32.dp, end = 32.dp, top = 4.dp).alpha(restAlpha)) {
+            Column(Modifier
+                .fillMaxSize()
+                .padding(start = 32.dp, end = 32.dp, top = 4.dp)
+            ) {
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
