@@ -249,7 +249,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     /**
      * Fullscreen keys, handled here so the (invisible) grid never sees them:
      *   LEFT / RIGHT  zap to the previous / next channel in the same line-up
-     *   OK            mute / unmute
+     *   OK / MENU     open the rich player (subtitles, sources, quality, mute, sports ticker)
      *   BACK          shrink back to the grid (nothing is re-created)
      */
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
@@ -267,8 +267,9 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { zap(-1); true }
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { zap(1); true }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                previewMuted = !previewMuted
-                previewPlayer?.volume = if (previewMuted) 0f else 1f
+                // Fullscreen is the picture only, so OK hands over to the rich player: every setting
+                // (sources, quality, subtitles, mute, scores) lives there.
+                openFullScreen()
                 true
             }
             // The rich player (subtitles, scores ticker, channel folders, live sports) is still one key away.
@@ -1151,6 +1152,17 @@ private fun Preview247(
                 ) {
                     Text(zapHint, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    "OK  player settings   ·   ◀ ▶  channel   ·   BACK  guide",
+                    color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                )
             }
         } else {
             Row(
