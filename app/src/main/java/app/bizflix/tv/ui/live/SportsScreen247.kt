@@ -263,6 +263,7 @@ fun SportsScreen(
                 FeatureMatchCard(
                     match = featured,
                     modifier = Modifier.weight(1.4f).fillMaxHeight(),
+                    onUp = { chipFocusRequesters[filter]?.requestFocus() },
                     onMatch = onMatch
                 )
                 Column(
@@ -323,6 +324,7 @@ fun SportsScreen(
 private fun FeatureMatchCard(
     match: NuvioSportsApi.Match,
     modifier: Modifier = Modifier,
+    onUp: (() -> Unit)? = null,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -339,6 +341,12 @@ private fun FeatureMatchCard(
             )
             .border(2.dp, if (focused) SP_GOLD else SP_LINE, shape)
             .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && onUp != null) {
+                    onUp()
+                    true
+                } else false
+            }
             .clickable { onMatch(match) }
             .padding(16.dp)
     ) {
