@@ -41,6 +41,10 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Done (this stretch), with version
 
+- [x] **Sports match feedback** — v270. Picking a match now shows a blocking **"Finding a stream…"**
+      card with a spinner and the match title while `resolveMatch` runs, then either opens the player
+      or shows a red **"No streams"** card with the match title for ~4.5 s (it used to be a silent
+      no-op).
 - [x] **Fullscreen button → normal (rich) player** — `1f6261f`, CI **v268**. The button and a
       double-click now call `openFullScreen()` (`PlayerActivity`, Pause/seek/subtitles/quality),
       starting from the already-resolved `directUrl`.
