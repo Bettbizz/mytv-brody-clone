@@ -308,6 +308,9 @@ fun SportsScreen(
                     SportsGridCard(
                         match = m,
                         modifier = Modifier.fillMaxWidth().height(124.dp),
+                        onUp = if (gridMatches.indexOf(m) < 4) {
+                            { chipFocusRequesters[filter]?.requestFocus() }
+                        } else null,
                         onMatch = onMatch
                     )
                 }
@@ -527,6 +530,7 @@ private fun StartingSoonRow(
 private fun SportsGridCard(
     match: NuvioSportsApi.Match,
     modifier: Modifier = Modifier,
+    onUp: (() -> Unit)? = null,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -545,6 +549,14 @@ private fun SportsGridCard(
             .background(SP_PANEL)
             .border(2.dp, if (focused) SP_GOLD else SP_LINE, shape)
             .onFocusChanged { focused = it.isFocused }
+            // Up from the top row goes back to the league chips; the grid otherwise swallows Up and the
+            // chips become unreachable after the first entry.
+            .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && onUp != null) {
+                    onUp()
+                    true
+                } else false
+            }
             .clickable { onMatch(match) }
     ) {
         Box(Modifier.fillMaxWidth().height(3.dp).background(barColor))
