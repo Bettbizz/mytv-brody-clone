@@ -5,6 +5,10 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Open
 
+- [ ] **Live channel folders** (owner request):
+      Under **24/7 (Pluto)** group channels into **genre folders** (Action, Comedy, Drama, Kids, …);
+      under **LiveTV** group them into **country folders** (UK, US, Kenya, South Africa, …).
+      Opening a folder shows its channels; remember the **last opened folder** per tab and restore it.
 - [ ] **Low-internet friendliness** (owner asked "what more can we implement"). Candidates, best first:
   1. **Quality cap / Data saver**: constrain HLS renditions on slow links
      (`TrackSelectionParameters.setMaxVideoBitrate` / `setMaxVideoSize`) with a visible Quality menu:
@@ -22,10 +26,8 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
      then grow the buffer; today a 6 s fill makes a slow link feel like a hang.
   7. **Prefer a lower rendition** for the 24/7 channels on weak links (720p cap by default there).
   8. **Retry with backoff + rejoin live edge** (BehindLiveWindow is already handled).
-  9. **Weak-connection indicator**: surface the buffer badge/health as a small "weak connection"
-     hint, and suggest a lower quality.
-  10. **Trim background data**: skip/limit thumbnails and trending artwork while a stream is playing
-      on a slow link.
+  9. **Weak-connection indicator**: surface the buffer badge/health as a small "weak connection" hint.
+  10. **Trim background data**: skip/limit thumbnails and trending artwork while a stream is playing.
 
 - [ ] **Verify the hold gestures on the real remote** (adb cannot inject them):
       PiP hold-OK → back to the playing channel; and PiP Back → close.
@@ -41,10 +43,17 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Done (this stretch), with version
 
-- [x] **Sports match feedback** — v270. Picking a match now shows a blocking **"Finding a stream…"**
-      card with a spinner and the match title while `resolveMatch` runs, then either opens the player
-      or shows a red **"No streams"** card with the match title for ~4.5 s (it used to be a silent
-      no-op).
+- [x] **"N apps open" counted background processes** — launcher `ad02dd6`. Tailscale and the Play
+      Store keep a service process, so the note claimed 4 apps with nothing open and "Close all" killed
+      the VPN (restarted by the keeper). The note and the Recent apps panel now count **apps with an
+      open task** — the same set the TV's recents row shows. (The native recents row itself is history,
+      so it can list apps that are not running.)
+- [x] **Live TV crash on entry** — `ccad5b1`. `IllegalStateException` reading `ChannelFilter.version`
+      (global Compose state created on the background `warmUp()` thread's snapshot). Created on the main
+      thread in `BizflixApp.onCreate`, and the screen reads it defensively.
+- [x] **Sports match feedback** — v270. Blocking **"Finding a stream…"** card + spinner while resolving,
+      then the player or a red **"No streams"** card with the match title (~4.5 s). It used to be a
+      silent no-op.
 - [x] **Fullscreen button → normal (rich) player** — `1f6261f`, CI **v268**. The button and a
       double-click now call `openFullScreen()` (`PlayerActivity`, Pause/seek/subtitles/quality),
       starting from the already-resolved `directUrl`.
