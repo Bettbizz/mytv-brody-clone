@@ -208,7 +208,6 @@ fun KidsStoryScreen(
                 Brush.verticalGradient(listOf(Color(0xFF56351E).copy(alpha = .72f), Color.Transparent))
             )
         )
-        KidsMagicBackdrop()
 
         Row(Modifier.fillMaxSize()) {
             Sidebar(
@@ -392,77 +391,6 @@ fun KidsStoryScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Soft animated storybook backdrop: drifting warm glows, slow clouds and twinkling stars.
- * Reads the animation state only inside the draw pass so it never recomposes the screen.
- */
-@Composable
-private fun KidsMagicBackdrop() {
-    val transition = rememberInfiniteTransition(label = "kidsBackdrop")
-    val driftState = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
-        label = "drift"
-    )
-    val twinkleState = transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "twinkle"
-    )
-    Canvas(Modifier.fillMaxSize()) {
-        val drift = driftState.value
-        val twinkle = twinkleState.value
-        val w = size.width
-        val h = size.height
-
-        // Drifting colour glows.
-        drawCircle(
-            color = Color(0xFFFFB35C).copy(alpha = 0.10f * twinkle),
-            radius = w * 0.28f,
-            center = Offset(w * (((drift * 2f) % 1.2f) - 0.1f), h * 0.22f)
-        )
-        drawCircle(
-            color = Color(0xFF71E0B1).copy(alpha = 0.08f * twinkle),
-            radius = w * 0.22f,
-            center = Offset(w * (1.05f - drift * 0.6f), h * 0.78f)
-        )
-        drawCircle(
-            color = Color(0xFFE584A4).copy(alpha = 0.07f),
-            radius = w * 0.18f,
-            center = Offset(w * (0.35f + drift * 0.5f), h * 0.92f)
-        )
-
-        // Soft clouds sliding across the top.
-        val clouds = listOf(0.08f to 0.18f, 0.55f to 0.34f, 0.76f to 0.62f)
-        clouds.forEachIndexed { i, (bx, by) ->
-            val cx = (((bx + drift * (0.10f + i * 0.03f)) % 1.15f) - 0.08f) * w
-            val cy = by * h
-            val c = Color(0xFFFFE9D0).copy(alpha = 0.055f)
-            drawCircle(c, radius = 66f * density, center = Offset(cx, cy))
-            drawCircle(c, radius = 48f * density, center = Offset(cx - 58f * density, cy + 12f * density))
-            drawCircle(c, radius = 42f * density, center = Offset(cx + 62f * density, cy + 14f * density))
-        }
-
-        // Twinkling story stars.
-        val stars = listOf(
-            0.10f to 0.14f, 0.22f to 0.32f, 0.78f to 0.12f, 0.90f to 0.42f,
-            0.62f to 0.08f, 0.48f to 0.50f, 0.94f to 0.82f, 0.70f to 0.92f,
-            0.15f to 0.78f, 0.55f to 0.70f
-        )
-        stars.forEachIndexed { i, (x, y) ->
-            val phase = (drift + i * 0.11f) % 1f
-            val tw = 0.35f + 0.65f * kotlin.math.abs(sin(phase * 6.283f * 3f + i))
-            val r = (if (i % 3 == 0) 5.5f else 3.2f) * density
-            val cx = w * x + sin(phase * 6.283f * 2f + i) * 18f * density
-            val cy = h * y + cos(phase * 6.283f * 2f + i) * 14f * density
-            drawCircle(color = Color(0xFFFFF3C4).copy(alpha = 0.30f * tw), radius = r * 2.2f, center = Offset(cx, cy))
-            drawCircle(color = Color(0xFFFFF6D8).copy(alpha = 0.85f * tw), radius = r * 0.65f, center = Offset(cx, cy))
         }
     }
 }
