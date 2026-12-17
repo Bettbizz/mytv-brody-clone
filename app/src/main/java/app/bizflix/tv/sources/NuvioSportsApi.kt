@@ -106,10 +106,10 @@ object NuvioSportsApi {
         runCatching {
             val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(id, "UTF-8")}.json"
             val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) return@use null
+            val candidates = client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
                 val root = gson.fromJson(response.body?.string().orEmpty(), Map::class.java)
-                val rows = root["streams"] as? List<*> ?: return@use null
+                val rows = root["streams"] as? List<*> ?: return@use emptyList()
                 rows.asSequence().mapNotNull { it as? Map<*, *> }.mapNotNull { row ->
                     val streamUrl = row["url"] as? String ?: return@mapNotNull null
                     StreamUrl(
@@ -118,8 +118,22 @@ object NuvioSportsApi {
                         isDirect = true,
                         mimeType = if (streamUrl.contains("m3u8", true)) "application/x-mpegURL" else null
                     )
-                }.firstOrNull()
+                }.distinctBy { it.url }.toList()
             }
+            if (candidates.isEmpty()) return@runCatching null
+            if (candidates.size == 1) return@runCatching candidates.first()
+            // Nuvio lists several direct sources per match and the first one is often dead
+            // (upstream proxy answers 502). Probe them so we open the first working source.
+            val probe = client.newBuilder()
+                .callTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(7, TimeUnit.SECONDS)
+                .build()
+            candidates.firstOrNull { c ->
+                runCatching {
+                    val pq = Request.Builder().url(c.url).get().build()
+                    probe.newCall(pq).execute().use { r -> r.isSuccessful && !r.body?.string().isNullOrBlank() }
+                }.onFailure { Log.w(TAG, "probe failed ${c.url.take(60)}: ${it.message}") }.getOrDefault(false)
+            } ?: candidates.first()
         }.onFailure { Log.w(TAG, "stream resolve: ${it.message}") }.getOrNull()
     }
 
