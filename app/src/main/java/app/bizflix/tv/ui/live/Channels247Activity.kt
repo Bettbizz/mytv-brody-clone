@@ -559,10 +559,8 @@ private data class LiveFolder(val key: String, val label: String, val providers:
 private val GENRE_FOLDERS = GENRES_247.map { LiveFolder(it, it, listOf("PLUTO_TV")) }
 
 /**
- * LiveTV country folders shown for now: Africa, UK, US.
- * Australia is on hold until an AU playlist exists (no empty folder), and the other providers
- * (DOCUMENTARY, FREE_SPORTS, SAMSUNG_TV, SPORTS_WORLD, WORLD_MOVIES, WORLD_NEWS, WORLD_SPORTS,
- * channels) stay in assets/livetv untouched but are not listed while on hold.
+ * LiveTV folders: the three country folders first, then the remaining sources. (Australia is not
+ * listed because there is no AU playlist yet; no empty folder.)
  */
 private val COUNTRY_FOLDERS = listOf(
     LiveFolder(
@@ -570,7 +568,14 @@ private val COUNTRY_FOLDERS = listOf(
         listOf("KENYA", "SOUTH_AFRICA", "NIGERIA", "GHANA", "EGYPT", "TANZANIA", "UGANDA", "AFRICA_ALL")
     ),
     LiveFolder("UK", "United Kingdom", listOf("UK_TV", "UK_SPORTS")),
-    LiveFolder("US", "United States", listOf("US_TV"))
+    LiveFolder("US", "United States", listOf("US_TV")),
+    LiveFolder("WORLD_NEWS", "World News", listOf("WORLD_NEWS")),
+    LiveFolder("WORLD_MOVIES", "World Movies", listOf("WORLD_MOVIES")),
+    LiveFolder("WORLD_SPORTS", "World Sports", listOf("WORLD_SPORTS")),
+    LiveFolder("SPORTS_WORLD", "Sports World", listOf("SPORTS_WORLD")),
+    LiveFolder("FREE_SPORTS", "Free Sports", listOf("FREE_SPORTS")),
+    LiveFolder("DOCUMENTARY", "Documentary", listOf("DOCUMENTARY")),
+    LiveFolder("SAMSUNG_TV", "Samsung TV", listOf("SAMSUNG_TV"))
 )
 
 private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
