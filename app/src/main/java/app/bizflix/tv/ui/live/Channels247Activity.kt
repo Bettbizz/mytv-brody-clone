@@ -230,7 +230,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                     kidsOnly = kidsOnly,
                     onPreview = { c -> tunePreview(c.first, c.second, c.third.name) },
                     onMatch = { playNuvioMatch(it) },
-                    onFullScreen = { expanded = true },
+                    onFullScreen = { openFullScreen() },
                     player = previewPlayer,
                     sceneName = previewName,
                     muted = previewMuted,
@@ -311,9 +311,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         if (key == lastClickedKey && now - lastClickTime < 500) {
             lastClickedKey = ""
             lastClickTime = 0L
-            // Stretch the preview that is already tuned instead of starting a second player:
-            // same ExoPlayer, same stream, no re-resolve, no black frame.
-            expanded = true
+            // Double-click goes to the normal (rich) player, the same screen as the Fullscreen button.
+            openFullScreen()
             return
         }
         lastClickedKey = key
