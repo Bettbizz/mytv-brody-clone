@@ -222,6 +222,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         setContent {
             BackHandler {
                 when {
+                    // The "No streams" card takes Back first; it also fades after a few seconds.
+                    sportsNotice != null -> sportsNotice = null
                     // Fullscreen: Back shrinks the same picture back into the preview, grid and all.
                     expanded -> expanded = false
                     isTaskRoot -> {
@@ -626,11 +628,13 @@ private fun LiveTvScreen(
         loading = true
         if (tab == Tab247.SPORTS) {
             channels = emptyList()
-            // Show the cached feed instantly, then refresh from Nuvio in the background.
+            // Only matches that actually have a stream are useful — most of the fixture list is posted
+            // hours ahead with no source yet. Show the cached feed instantly, then refresh from Nuvio.
             val cached = withContext(Dispatchers.IO) { NuvioSportsApi.cachedMatches(ctx) }
+                .filter { it.sources.isNotEmpty() }
             sports = cached
             loading = cached.isEmpty()
-            val fresh = NuvioSportsApi.refreshMatches(ctx)
+            val fresh = NuvioSportsApi.refreshMatches(ctx).filter { it.sources.isNotEmpty() }
             sports = fresh
         } else channels = withContext(Dispatchers.IO) {
             val providers = when (tab) {
@@ -647,6 +651,18 @@ private fun LiveTvScreen(
             }.take(if (tab == Tab247.ALWAYS_ON) 240 else 400)
         }
         loading = false
+    }
+    // Streams are posted closer to kick-off: while the Sports tab is open, re-check the feed every minute
+    // so newly added streams appear without leaving the screen.
+    LaunchedEffect(tab) {
+        if (tab != Tab247.SPORTS) return@LaunchedEffect
+        while (true) {
+            delay(60_000L)
+            val fresh = runCatching { NuvioSportsApi.refreshMatches(ctx) }.getOrNull()
+                ?.filter { it.sources.isNotEmpty() }
+                ?: continue
+            sports = fresh
+        }
     }
     // First-time focus: only claim 24/7 focus on real cold start, not on every recomposition.
     val firstComposition = remember { mutableStateOf(true) }
