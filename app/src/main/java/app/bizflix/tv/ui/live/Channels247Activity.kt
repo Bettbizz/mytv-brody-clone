@@ -3,6 +3,7 @@ package app.bizflix.tv.ui.live
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -506,6 +507,7 @@ private fun LiveTvScreen(
     val listFocus = remember { FocusRequester() }
     val muteFocus = remember { FocusRequester() }
     val fullscreenFocus = remember { FocusRequester() }
+    val tabFocusRequesters = remember { mutableMapOf<Tab247, FocusRequester>() }
     val ctx = LocalContext.current.applicationContext
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
@@ -548,6 +550,13 @@ private fun LiveTvScreen(
     // Coming back from fullscreen: give the grid a moment, then let its own focus handle it.
     LaunchedEffect(expanded) {
         if (!expanded) { delay(140); runCatching { firstTab.requestFocus() } }
+    }
+
+    // Keep focus on the selected tab when tab changes
+    LaunchedEffect(tab) {
+        val req = tabFocusRequesters.getOrPut(tab) { FocusRequester() }
+        delay(50) // let composition settle
+        runCatching { req.requestFocus() }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF0A0A0C))))) {
@@ -610,11 +619,12 @@ private fun LiveTvScreen(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         tabs.forEach { t ->
+                            val tabReq = tabFocusRequesters.getOrPut(t) { FocusRequester() }
                             var f by remember(t) { mutableStateOf(false) }
                             Box(
                                 Modifier
                                     .height(38.dp)
-                                    .then(if (t == Tab247.ALWAYS_ON) Modifier.focusRequester(firstTab) else Modifier)
+                                    .focusRequester(tabReq)
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(if (tab == t) BX.Ink else Color.Transparent)
                                     .border(if (f) 2.dp else 0.dp, BX.Red, RoundedCornerShape(20.dp))
@@ -1110,12 +1120,34 @@ private fun Preview247(
                 PreviewAct(
                     label = if (muted) "Muted" else "Sound on",
                     onClick = onToggleMute,
-                    focusRequester = muteFocus
+                    focusRequester = muteFocus,
+                    onKeyEvent = { event ->
+                        if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionRight -> {
+                                    fullscreenFocus.requestFocus()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else false
+                    }
                 )
                 PreviewAct(
                     label = "Fullscreen",
                     onClick = onFullScreen,
-                    focusRequester = fullscreenFocus
+                    focusRequester = fullscreenFocus,
+                    onKeyEvent = { event ->
+                        if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    muteFocus.requestFocus()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else false
+                    }
                 )
             }
         }
@@ -1126,7 +1158,8 @@ private fun Preview247(
 private fun PreviewAct(
     label: String,
     onClick: () -> Unit,
-    focusRequester: FocusRequester
+    focusRequester: FocusRequester,
+    onKeyEvent: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null
 ) {
     var f by remember { mutableStateOf(false) }
     Box(
@@ -1137,6 +1170,7 @@ private fun PreviewAct(
             .onFocusChanged { f = it.isFocused }
             .clickable(onClick = onClick)
             .focusRequester(focusRequester)
+            .onKeyEvent { event -> onKeyEvent?.invoke(event) ?: false }
             .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(label, color = if (f) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
