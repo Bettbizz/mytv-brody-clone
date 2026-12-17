@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +82,8 @@ import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.sources.NuvioSportsApi
+import app.bizflix.tv.ui.player.LiveBufferMeter
+import app.bizflix.tv.ui.player.LiveBufferStats
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -102,6 +105,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private var previewPlayer: ExoPlayer? = null
     private var previewName by mutableStateOf("Select a channel")
     private var previewMuted by mutableStateOf(true)
+    private var previewBufferStats by mutableStateOf(LiveBufferStats())
+    private var previewMeter: LiveBufferMeter? = null
     private var previewKey: String = ""
     /** Already-resolved URL of the tuned preview, handed to fullscreen so nothing re-resolves. */
     private var previewUrl: String? = null
@@ -123,6 +128,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         override fun run() {
             val p = previewPlayer
             if (p == null || previewUrl.isNullOrBlank()) return
+            previewMeter?.tick((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L))
             if (p.isPlaying) sendPreviewInfo("playing")
             // Same trap as the movie player: re-post from outside the "is playing" branch, otherwise
             // a tick that lands during the first buffer ends the heartbeat before the channel starts.
@@ -155,17 +161,28 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         LiveTvRepository.ensureInit(this)
         kidsOnly = intent.getBooleanExtra("kidsOnly", false)
 
+        previewMeter = LiveBufferMeter(applicationContext) { previewBufferStats = it }
         val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    // 20 s cushion for live 24/7 (preview + fullscreen share this player).
-                    .setBufferDurationsMs(20_000, 90_000, 20_000, 20_000)
+                    // 20 s live cushion target, but only wait 8 s to start and 6 s to recover so a
+                    // rebuffer is not a 20 s black screen (and short-window feeds can still start).
+                    .setBufferDurationsMs(20_000, 90_000, 8_000, 6_000)
                     .setTargetBufferBytes(32 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             )
             .build()
         exo.volume = 0f
+        exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                previewMeter?.onState(playbackState)
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w("BizflixBuffer", "preview error ${error.errorCodeName}")
+            }
+        })
         previewPlayer = exo
         startPreview()
 
@@ -194,6 +211,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                     player = previewPlayer,
                     sceneName = previewName,
                     muted = previewMuted,
+                    bufferStats = previewBufferStats,
                     expanded = expanded,
                     zapHint = zapHint,
                     onToggleMute = {
@@ -305,8 +323,20 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             } else {
                 ch.url
             }
+            previewMeter?.reset(name ?: ch.name)
+            val item = MediaItem.Builder()
+                .setUri(playable)
+                .setMimeType("application/x-mpegURL")
+                .setLiveConfiguration(
+                    MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(20_000)
+                        .setMinOffsetMs(10_000)
+                        .setMaxOffsetMs(45_000)
+                        .build()
+                )
+                .build()
             previewPlayer?.apply {
-                setMediaItem(MediaItem.fromUri(playable))
+                setMediaItem(item)
                 prepare()
                 playWhenReady = true
             }
@@ -369,6 +399,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
     override fun onDestroy() {
         infoHandler.removeCallbacks(previewInfoTick)
+        previewMeter?.finish("preview closed")
         previewPlayer?.release()
         previewPlayer = null
         super.onDestroy()
@@ -425,6 +456,7 @@ private fun LiveTvScreen(
     player: ExoPlayer?,
     sceneName: String,
     muted: Boolean,
+    bufferStats: LiveBufferStats,
     expanded: Boolean,
     zapHint: String,
     onToggleMute: () -> Unit
@@ -698,6 +730,7 @@ private fun LiveTvScreen(
                                     player = player,
                                     sceneName = sceneName,
                                     muted = muted,
+                                    bufferStats = bufferStats,
                                     expanded = false,
                                     zapHint = zapHint,
                                     onToggleMute = onToggleMute,
@@ -918,6 +951,7 @@ private fun Preview247(
     player: ExoPlayer?,
     sceneName: String,
     muted: Boolean,
+    bufferStats: LiveBufferStats,
     expanded: Boolean,
     zapHint: String,
     onToggleMute: () -> Unit,
@@ -963,6 +997,28 @@ private fun Preview247(
             if (muted) {
                 Spacer(Modifier.width(12.dp))
                 Text("· muted", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        if (bufferStats.label.isNotEmpty()) {
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(16.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(6.dp).clip(CircleShape)
+                        .background(if (bufferStats.totalBufferedMs > 0L) BX.Red else Color(0xFF4CAF50))
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Buffers ${bufferStats.rebuffers} · ${LiveBufferStats.fmtSecs(bufferStats.totalBufferedMs)}" +
+                        (if (bufferStats.aheadMs > 0L) " · ahead ${LiveBufferStats.fmtSecs(bufferStats.aheadMs)}" else ""),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
         if (expanded) {

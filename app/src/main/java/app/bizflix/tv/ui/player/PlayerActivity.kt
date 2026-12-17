@@ -210,6 +210,8 @@ private data class SwitchFolder(
     private val episodeText = mutableStateOf("")
     private val sourceLabel = mutableStateOf("")
     private val overlay = mutableStateOf(false)
+    private val bufferStats = mutableStateOf(LiveBufferStats())
+    private var bufferMeter: LiveBufferMeter? = null
     private val pipMode = mutableStateOf(false)
     private val seekBarFocused = mutableStateOf(false)
     private val panel = mutableStateOf<Panel?>(null)
@@ -404,13 +406,23 @@ private data class SwitchFolder(
         val loadControl = DefaultLoadControl.Builder()
             // Large read-ahead for VOD, but the byte cap must be a hard cap: this TV only has
             // ~1 GB of RAM, and a time-prioritised 180 MB target caused GC thrash and stalls.
-            // Live TV waits for a 20 s cushion before starting/resuming so a Wi-Fi dip doesn't
-            // turn into a visible rebuffer.
+            // Live TV still aims for a 20 s cushion (liveConfig), but waits for at most 8 s before
+            // starting and 6 s after a rebuffer: forcing a full 20 s refill made every hiccup a
+            // 20 s black screen, and short-window HLS feeds can never reach it at all.
+            // Nuvio sports feeds only have 10-20 s windows -> short live offset and 4 s thresholds.
             .setBufferDurationsMs(
                 60_000,
                 300_000,
-                if (liveSession) 20_000 else 2_500,
-                if (liveSession) 20_000 else 5_000
+                when {
+                    !liveSession -> 2_500
+                    isNuvioSport -> 4_000
+                    else -> 8_000
+                },
+                when {
+                    !liveSession -> 5_000
+                    isNuvioSport -> 4_000
+                    else -> 6_000
+                }
             )
             .setTargetBufferBytes(96 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
@@ -457,6 +469,7 @@ private data class SwitchFolder(
 
     private fun newPlayerListener(): Player.Listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (isLiveSession) bufferMeter?.onState(playbackState)
             if (playbackState == Player.STATE_ENDED) {
                 if (!isLiveSession) Library.clearPosition(resumeKey)
                 if (isChannel247) {
@@ -562,6 +575,7 @@ private data class SwitchFolder(
         stallRecoveries = 0
         bufferingSince = 0L
         lastStallPosition = 0L
+        if (isLiveSession) bufferMeter().reset(name)
         if (isReplaySession) {
             startReplay()
             return
@@ -1085,14 +1099,30 @@ private data class SwitchFolder(
         }
     }
 
+    /** True for Nuvio Sports match streams (short 10-20 s HLS windows). */
+    private val isNuvioSport: Boolean
+        get() = queryOverride?.startsWith("NUVIO_SPORT:") == true
+
+    private fun bufferMeter(): LiveBufferMeter {
+        val m = bufferMeter ?: LiveBufferMeter(applicationContext) { bufferStats.value = it }
+            .also { bufferMeter = it }
+        return m
+    }
+
     /**
-     * Live playout shape, shared by the main player and the channel-switch preflight: sit ~20 s
-     * behind the live edge (never closer than 10 s) and let playout drift up to 45 s back, so a
-     * bandwidth dip is absorbed instead of pushing playback off the live window and forcing a
-     * visible rejoin at the edge.
+     * Live playout shape, shared by the main player and the channel-switch preflight.
+     * Channels sit ~20 s behind the live edge (never closer than 10 s, drift up to 45 s) so a
+     * Wi-Fi dip is absorbed instead of forcing a visible rejoin.
+     * Nuvio Sports feeds only carry a 10-20 s sliding window, so a 20 s offset sits at or before
+     * the oldest segment and throws BehindLiveWindow; they use a 4 s offset instead.
      */
     private fun liveConfig(): MediaItem.LiveConfiguration =
-        MediaItem.LiveConfiguration.Builder()
+        if (isNuvioSport) MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(4_000)
+            .setMinOffsetMs(2_000)
+            .setMaxOffsetMs(8_000)
+            .build()
+        else MediaItem.LiveConfiguration.Builder()
             .setTargetOffsetMs(20_000)
             .setMinOffsetMs(10_000)
             .setMaxOffsetMs(45_000)
@@ -1564,6 +1594,7 @@ private data class SwitchFolder(
             titleText.value = name
             episodeText.value = ""
             queryOverride = key
+            bufferMeter()?.reset(channelName)
             Library.lastWatchedChannel = key
             Library.lastWatchedChannelName = channelName
             phase.value = Phase.PLAYING
@@ -1877,6 +1908,9 @@ private data class SwitchFolder(
     private val playInfoTick = object : Runnable {
         override fun run() {
             val p = player
+            if (isLiveSession) {
+                bufferMeter?.tick(p?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L)
+            }
             if (phase.value == Phase.PLAYING && p?.isPlaying == true) {
                 sendPlayInfo("playing")
                 // Remember the position so this title resumes where it was left (movies and episodes).
@@ -2046,6 +2080,7 @@ private data class SwitchFolder(
         unregisterPipReceiver()
         playHandler.removeCallbacks(playInfoTick)
         stallHandler.removeCallbacks(stallCheck)
+        if (isLiveSession) bufferMeter?.finish("closed")
         job?.cancel()
         sniffer.stop()
         player?.release()
@@ -2103,7 +2138,38 @@ private data class SwitchFolder(
                         SwitchErrorBox(msg, Modifier.align(Alignment.BottomEnd).padding(28.dp))
                     }
                 }
+                if (ph == Phase.PLAYING && isLiveSession) {
+                    BufferProbeBadge(
+                        bufferStats.value,
+                        Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 22.dp)
+                    )
+                }
             }
+        }
+    }
+
+    /** Small on-screen live buffer counter so a channel can be left running and checked by eye. */
+    @Composable
+    private fun BufferProbeBadge(stats: LiveBufferStats, modifier: Modifier = Modifier) {
+        Row(
+            modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(6.dp).clip(CircleShape)
+                    .background(if (stats.totalBufferedMs > 0L) BX.Red else Color(0xFF4CAF50))
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Buffers ${stats.rebuffers} · ${LiveBufferStats.fmtSecs(stats.totalBufferedMs)}" +
+                    (if (stats.aheadMs > 0L) " · ahead ${LiveBufferStats.fmtSecs(stats.aheadMs)}" else ""),
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 

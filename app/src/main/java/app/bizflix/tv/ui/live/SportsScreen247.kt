@@ -75,7 +75,13 @@ fun SportsScreen(
             "Live now" -> sports.filter { it.isLive || it.score.isNullOrBlank() }
             "Today" -> sports
             "Football" -> sports.filter {
-                it.category.equals("football", true) || it.league.contains("football", true)
+                // Soccer only: the feed puts American football under category "college" / "american_football"
+                // with leagues like "NCAA American Football" - those must not leak into the Football chip.
+                val soccerCategory = it.category.equals("football", true) || it.category.equals("soccer", true)
+                val soccerLeague = it.league.contains("football", true) || it.league.contains("soccer", true)
+                val american = it.league.contains("american", true) ||
+                    it.category.equals("american_football", true) || it.category.equals("college", true)
+                soccerCategory || (soccerLeague && !american)
             }
             else -> sports.filter { it.league == filter }
         }
@@ -85,6 +91,8 @@ fun SportsScreen(
         )
     }
     // Dedupe by id so a match never shows in two places.
+    // Feature card criterion: first live match in the selected filter (sorted live-first, then
+    // earliest kickoff); if nothing is live, the next match up in the filter.
     val live = filtered.filter { it.isLive }
     val featured = live.firstOrNull() ?: filtered.firstOrNull()
     val nowMs = System.currentTimeMillis()
