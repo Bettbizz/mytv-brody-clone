@@ -619,7 +619,10 @@ private fun LiveTvScreen(
 
     // Load only what the current tab needs: keeps first paint light and scrolling smooth.
     // ChannelFilter.version is a key so unticking a folder in Settings refreshes a live screen.
-    LaunchedEffect(tab, filter, genre, ChannelFilter.version) {
+    // Read defensively: a global Compose state can throw here if it was created on another thread's
+    // snapshot; a crash on entering Live TV is far worse than missing one auto-refresh.
+    val filterVersion = runCatching { ChannelFilter.version }.getOrDefault(0)
+    LaunchedEffect(tab, filter, genre, filterVersion) {
         loading = true
         if (tab == Tab247.SPORTS) {
             channels = emptyList()
