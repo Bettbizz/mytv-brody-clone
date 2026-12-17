@@ -239,6 +239,8 @@ private data class SwitchFolder(
     // a fresh prepare at the same position fixes it without making the viewer restart the player.
     private var bufferingSince = 0L
     private var stallRecoveries = 0
+    /** Times the hardware decoder died on this session; stop()+prepare() rebuilds it. */
+    private var decoderRecoveries = 0
     // Last position seen while the picture was actually moving. Used to tell "genuinely dead source"
     // (position frozen) from "healthy again" (position advancing), so the recovery budget refills.
     private var lastStallPosition = 0L
@@ -556,6 +558,22 @@ private data class SwitchFolder(
                     }
                     return
                 }
+                // The HiSilicon H.264 decoder can die mid-stream (MediaCodec CodecException -110, seen
+                // on First Blood). stop()+prepare() tears down and rebuilds the codec; retry twice.
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && decoderRecoveries < 2) {
+                    decoderRecoveries++
+                    val pos = player?.currentPosition ?: 0L
+                    Log.w(TAG, "decoder died; rebuilding (try $decoderRecoveries) at ${pos}ms")
+                    player?.let { p ->
+                        runCatching {
+                            p.stop()
+                            p.prepare()
+                            if (!isLiveSession && pos > 0L) p.seekTo(pos)
+                            p.playWhenReady = true
+                        }
+                    }
+                    return
+                }
                 // Sporty-style recovery: live and replay URLs expire. Re-sign/re-resolve once
                 // or twice before giving up, so a mid-match 403 doesn't end the stream.
                 if (tryRefreshStream()) return
@@ -592,6 +610,7 @@ private data class SwitchFolder(
         refreshBudget = 2
         subsDefaultApplied = false
         stallRecoveries = 0
+        decoderRecoveries = 0
         bufferingSince = 0L
         lastStallPosition = 0L
         if (isLiveSession) bufferMeter().reset(name)
