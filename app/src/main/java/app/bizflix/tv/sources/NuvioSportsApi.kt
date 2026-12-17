@@ -54,11 +54,22 @@ object NuvioSportsApi {
             memory?.let { return it }
             val list = runCatching {
                 val f = File(context.filesDir, CACHE_FILE)
-                if (!f.exists()) return@runCatching emptyList()
-                val env = gson.fromJson(f.readText(), CacheEnvelope::class.java)
-                    ?: return@runCatching emptyList()
-                freshOnly(env.matches)
-            }.getOrDefault(emptyList())
+                if (!f.exists()) {
+                    Log.i(TAG, "cache: no file yet")
+                    return@runCatching emptyList()
+                }
+                val txt = f.readText().trim()
+                val raw: List<Match> = if (txt.startsWith("[")) {
+                    // Current format: plain array of matches.
+                    val type = object : TypeToken<List<Match>>() {}.type
+                    gson.fromJson<List<Match>>(txt, type).orEmpty()
+                } else {
+                    // Legacy envelope {savedAt, matches} (files written before v256).
+                    gson.fromJson(txt, CacheEnvelope::class.java)?.matches.orEmpty()
+                }
+                freshOnly(raw)
+            }.onFailure { Log.w(TAG, "cache read failed: ${it.message}") }.getOrDefault(emptyList())
+            Log.i(TAG, "cache: loaded ${list.size} matches")
             memory = list
             return list
         }
@@ -80,11 +91,13 @@ object NuvioSportsApi {
             memory = net
             runCatching {
                 val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
-                tmp.writeText(gson.toJson(CacheEnvelope(System.currentTimeMillis(), net)))
+                tmp.writeText(gson.toJson(net))
                 tmp.renameTo(File(context.filesDir, CACHE_FILE))
             }.onFailure { Log.w(TAG, "match cache write: ${it.message}") }
+            Log.i(TAG, "feed refreshed: ${net.size} matches")
             net
         } else {
+            Log.w(TAG, "feed refresh failed; using cache")
             cachedMatches(context)
         }
     }

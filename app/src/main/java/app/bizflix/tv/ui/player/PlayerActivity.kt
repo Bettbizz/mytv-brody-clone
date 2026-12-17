@@ -416,12 +416,12 @@ private data class SwitchFolder(
                 when {
                     !liveSession -> 2_500
                     isNuvioSport -> 4_000
-                    else -> 8_000
+                    else -> 6_000
                 },
                 when {
                     !liveSession -> 5_000
                     isNuvioSport -> 4_000
-                    else -> 6_000
+                    else -> 4_000
                 }
             )
             .setTargetBufferBytes(96 * 1024 * 1024)
@@ -1111,10 +1111,10 @@ private data class SwitchFolder(
 
     /**
      * Live playout shape, shared by the main player and the channel-switch preflight.
-     * Channels sit ~20 s behind the live edge (never closer than 10 s, drift up to 45 s) so a
-     * Wi-Fi dip is absorbed instead of forcing a visible rejoin.
-     * Nuvio Sports feeds only carry a 10-20 s sliding window, so a 20 s offset sits at or before
-     * the oldest segment and throws BehindLiveWindow; they use a 4 s offset instead.
+     * Channels sit ~8 s behind the live edge (min 4 s, drift up to 20 s): IPTV feeds often only
+     * keep a 10-20 s sliding window, and a 20 s offset sat at/before the oldest segment and threw
+     * BehindLiveWindow after a long black start (seen on Sky Sports Football).
+     * Nuvio Sports feeds are even shorter (3-5 segments), so they use a 4 s offset.
      */
     private fun liveConfig(): MediaItem.LiveConfiguration =
         if (isNuvioSport) MediaItem.LiveConfiguration.Builder()
@@ -1123,9 +1123,9 @@ private data class SwitchFolder(
             .setMaxOffsetMs(8_000)
             .build()
         else MediaItem.LiveConfiguration.Builder()
-            .setTargetOffsetMs(20_000)
-            .setMinOffsetMs(10_000)
-            .setMaxOffsetMs(45_000)
+            .setTargetOffsetMs(8_000)
+            .setMinOffsetMs(4_000)
+            .setMaxOffsetMs(20_000)
             .build()
 
     private fun chooseQuality(maxHeight: Int) {

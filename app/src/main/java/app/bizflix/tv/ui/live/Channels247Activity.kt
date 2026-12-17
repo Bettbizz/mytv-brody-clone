@@ -165,9 +165,10 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    // 20 s live cushion target, but only wait 8 s to start and 6 s to recover so a
-                    // rebuffer is not a 20 s black screen (and short-window feeds can still start).
-                    .setBufferDurationsMs(20_000, 90_000, 8_000, 6_000)
+                    // Keep up to 90 s of read-ahead when the stream has it, but only wait 6 s to
+                    // start and 4 s to recover: IPTV windows are short and a 20 s wait made every
+                    // hiccup a long black screen.
+                    .setBufferDurationsMs(20_000, 90_000, 6_000, 4_000)
                     .setTargetBufferBytes(32 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
@@ -181,6 +182,16 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 android.util.Log.w("BizflixBuffer", "preview error ${error.errorCodeName}")
+                // Sliding-window HLS: rejoin at the live edge instead of staying on a black frame.
+                if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    previewPlayer?.let { p ->
+                        runCatching {
+                            p.seekToDefaultPosition()
+                            p.prepare()
+                            p.playWhenReady = true
+                        }
+                    }
+                }
             }
         })
         previewPlayer = exo
@@ -312,6 +323,7 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
     private fun loadPreview(key: String, name: String?) {
         val provider = key.substringBefore(':')
         val index = key.substringAfter(':', "").toIntOrNull() ?: return
+        previewMeter?.reset(name ?: previewName)
         lifecycleScope.launch {
             val ch = withContext(Dispatchers.IO) {
                 runCatching { LiveTvRepository.getChannels(provider).getOrNull(index) }.getOrNull()
@@ -323,15 +335,14 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             } else {
                 ch.url
             }
-            previewMeter?.reset(name ?: ch.name)
             val item = MediaItem.Builder()
                 .setUri(playable)
                 .setMimeType("application/x-mpegURL")
                 .setLiveConfiguration(
                     MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(20_000)
-                        .setMinOffsetMs(10_000)
-                        .setMaxOffsetMs(45_000)
+                        .setTargetOffsetMs(8_000)
+                        .setMinOffsetMs(4_000)
+                        .setMaxOffsetMs(20_000)
                         .build()
                 )
                 .build()
