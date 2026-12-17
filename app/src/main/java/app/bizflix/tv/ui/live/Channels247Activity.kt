@@ -553,6 +553,30 @@ private val GENRES_247 = listOf(
     "Animation", "Family", "Documentary", "Crime", "Reality"
 )
 
+/** One folder in the left pane: a genre for 24/7, a country/source for LiveTV. */
+private data class LiveFolder(val key: String, val label: String)
+
+private val GENRE_FOLDERS = GENRES_247.map { LiveFolder(it, it) }
+
+private val COUNTRY_FOLDERS = listOf(
+    LiveFolder("KENYA", "Kenya"),
+    LiveFolder("SOUTH_AFRICA", "South Africa"),
+    LiveFolder("NIGERIA", "Nigeria"),
+    LiveFolder("GHANA", "Ghana"),
+    LiveFolder("EGYPT", "Egypt"),
+    LiveFolder("TANZANIA", "Tanzania"),
+    LiveFolder("UGANDA", "Uganda"),
+    LiveFolder("AFRICA_ALL", "Africa"),
+    LiveFolder("UK_TV", "United Kingdom"),
+    LiveFolder("US_TV", "United States"),
+    LiveFolder("WORLD_NEWS", "World News"),
+    LiveFolder("DOCUMENTARY", "Documentary"),
+    LiveFolder("UK_SPORTS", "UK Sports"),
+    LiveFolder("WORLD_SPORTS", "World Sports"),
+    LiveFolder("SPORTS_WORLD", "Sports World"),
+    LiveFolder("FREE_SPORTS", "Free Sports")
+)
+
 private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
     if (genre == "All") return true
     val s = "${ch.name} ${ch.group.orEmpty()}".lowercase()
@@ -609,9 +633,24 @@ private fun LiveTvScreen(
     var tab by remember { mutableStateOf(Tab247.ALWAYS_ON) }
     var filter by remember { mutableStateOf(LiveFilter.SPORTS) }
     var genre by remember { mutableStateOf(initial) }
+    // Folders: a genre for 24/7, a country/source for LiveTV. Null = the folder list itself is showing.
+    // The last folder opened on each tab is remembered.
+    val prefs = remember { Library.prefsRef() }
+    val folderPref = if (tab == Tab247.ALWAYS_ON) "live_folder_247" else "live_folder_live"
+    val folders = if (tab == Tab247.ALWAYS_ON) GENRE_FOLDERS else COUNTRY_FOLDERS
+    var folder by remember(tab) {
+        val saved = runCatching { prefs.getString(folderPref, null) }.getOrNull()
+            ?.takeIf { k -> folders.any { it.key == k } }
+        val fromIntent = if (tab == Tab247.ALWAYS_ON && initialGenre.isNotBlank()) {
+            initialGenre.takeIf { g -> folders.any { it.key == g } }
+        } else null
+        mutableStateOf(saved ?: fromIntent)
+    }
     var channels by remember { mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList()) }
     var sports by remember { mutableStateOf<List<NuvioSportsApi.Match>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    // Back inside a folder returns to the folder list (sports has no folders).
+    BackHandler(enabled = folder != null && tab != Tab247.SPORTS) { folder = null }
     val firstTab = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }
     val muteFocus = remember { FocusRequester() }
@@ -624,8 +663,9 @@ private fun LiveTvScreen(
     // Read defensively: a global Compose state can throw here if it was created on another thread's
     // snapshot; a crash on entering Live TV is far worse than missing one auto-refresh.
     val filterVersion = runCatching { ChannelFilter.version }.getOrDefault(0)
-    LaunchedEffect(tab, filter, genre, filterVersion) {
+    LaunchedEffect(tab, folder, filterVersion) {
         loading = true
+        val folderKey = folder
         if (tab == Tab247.SPORTS) {
             channels = emptyList()
             // Only matches that actually have a stream are useful — most of the fixture list is posted
@@ -636,19 +676,19 @@ private fun LiveTvScreen(
             loading = cached.isEmpty()
             val fresh = NuvioSportsApi.refreshMatches(ctx).filter { it.sources.isNotEmpty() }
             sports = fresh
+        } else if (folderKey == null) {
+            // The folder list is showing; there is no channel list to load yet.
+            channels = emptyList()
         } else channels = withContext(Dispatchers.IO) {
-            val providers = when (tab) {
-                Tab247.ALWAYS_ON -> listOf("PLUTO_TV")
-                Tab247.LIVE -> filter.providers
-                Tab247.SPORTS -> emptyList()
-            }
+            val providers = if (tab == Tab247.ALWAYS_ON) listOf("PLUTO_TV") else listOf(folderKey)
             providers.flatMap { p ->
                 runCatching { LiveTvRepository.getChannels(p) }
                     .getOrDefault(emptyList())
                     .mapIndexed { i, ch -> Triple(p, i, ch) }
             }.let { all ->
-                if (tab == Tab247.ALWAYS_ON) all.filter { genreMatches(genre, it.third) } else all
-            }.take(if (tab == Tab247.ALWAYS_ON) 240 else 400)
+                // 24/7 folders are genres; LiveTV folders are their own provider.
+                if (tab == Tab247.ALWAYS_ON) all.filter { genreMatches(folderKey, it.third) } else all
+            }.take(400)
         }
         loading = false
     }
@@ -662,6 +702,13 @@ private fun LiveTvScreen(
                 ?.filter { it.sources.isNotEmpty() }
                 ?: continue
             sports = fresh
+        }
+    }
+    // Opening a folder puts focus on its first channel.
+    LaunchedEffect(folder) {
+        if (folder != null) {
+            delay(120)
+            runCatching { listFocus.requestFocus() }
         }
     }
     // First-time focus: only claim 24/7 focus on real cold start, not on every recomposition.
@@ -799,6 +846,7 @@ private fun LiveTvScreen(
                     Text(
                         if (loading) "Loading..."
                         else if (tab == Tab247.SPORTS) "${sports.count { it.isLive }} live · ${sports.size} matches today"
+                        else if (folder == null) "${folders.size} folders"
                         else "${channels.size} channels",
                         color = BX.Ink2,
                         fontSize = 13.sp
@@ -835,57 +883,59 @@ private fun LiveTvScreen(
                                     .padding(end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Genre/Filter chips
-                                if (tab == Tab247.ALWAYS_ON) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        lazyItems(genres, key = { it }) { g ->
-                                            var f by remember(g) { mutableStateOf(false) }
-                                            Box(
-                                                Modifier
-                                                    .height(32.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(if (g == genre) BX.Ink else Color.White.copy(alpha = 0.06f))
-                                                    .border(1.5.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(16.dp))
-                                                    .onFocusChanged { f = it.isFocused }
-                                                    .clickable { genre = g }
-                                                    .padding(horizontal = 12.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(g, color = if (g == genre) BX.Black else BX.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                if (folder == null) {
+                                    // Folders: genres for 24/7, countries/sources for LiveTV.
+                                    FolderList(
+                                        folders = folders,
+                                        listFocus = listFocus,
+                                        onPick = { key ->
+                                            folder = key
+                                            runCatching { prefs.edit().putString(folderPref, key).apply() }
                                         }
-                                    }
+                                    )
                                 } else {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        lazyItems(LiveFilter.entries, key = { it.name }) { option ->
-                                            var f by remember(option) { mutableStateOf(false) }
-                                            Box(
-                                                Modifier
-                                                    .height(32.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(if (filter == option) BX.Ink else Color.White.copy(alpha = 0.06f))
-                                                    .border(1.5.dp, if (f) BX.Red else Color.Transparent, RoundedCornerShape(16.dp))
-                                                    .onFocusChanged { f = it.isFocused }
-                                                    .clickable { filter = option }
-                                                    .padding(horizontal = 12.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(option.label, color = if (filter == option) BX.Black else BX.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        var bf by remember { mutableStateOf(false) }
+                                        Box(
+                                            Modifier
+                                                .height(32.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color.White.copy(alpha = 0.06f))
+                                                .border(1.5.dp, if (bf) BX.Red else Color.Transparent, RoundedCornerShape(16.dp))
+                                                .onFocusChanged { bf = it.isFocused }
+                                                .clickable {
+                                                    folder = null
+                                                    runCatching { prefs.edit().remove(folderPref).apply() }
+                                                }
+                                                .padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("‹ Folders", color = BX.Ink2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
+                                        Text(
+                                            folders.firstOrNull { it.key == folder }?.label ?: folder.orEmpty(),
+                                            color = BX.Ink,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                }
-                                Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(8.dp))
 
-                                // Channel list - vertical, compact (LAZY to avoid ANR)
-                                ChannelList(
-                                    channels = channels,
-                                    loading = loading,
-                                    listFocus = listFocus,
-                                    muteFocus = muteFocus,
-                                    onPreview = onPreview,
-                                    modifier = Modifier.weight(1f).fillMaxWidth()
-                                )
+                                    // Channel list - vertical, compact (LAZY to avoid ANR)
+                                    ChannelList(
+                                        channels = channels,
+                                        loading = loading,
+                                        listFocus = listFocus,
+                                        muteFocus = muteFocus,
+                                        onPreview = onPreview,
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
+                                    )
+                                }
                             }
                             }
 
@@ -1026,6 +1076,42 @@ private fun ChannelTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun FolderList(
+    folders: List<LiveFolder>,
+    listFocus: FocusRequester,
+    onPick: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(bottom = 40.dp)
+    ) {
+        itemsIndexed(folders, key = { _, f -> f.key }) { i, f ->
+            var focused by remember(f.key) { mutableStateOf(false) }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .then(if (i == 0) Modifier.focusRequester(listFocus) else Modifier)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (focused) Color.White.copy(alpha = 0.18f) else Color(0xFF1A1D24))
+                    .border(
+                        if (focused) 2.dp else 1.dp,
+                        if (focused) BX.Red else Color.White.copy(alpha = 0.05f),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .onFocusChanged { focused = it.isFocused }
+                    .clickable { onPick(f.key) }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(f.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
