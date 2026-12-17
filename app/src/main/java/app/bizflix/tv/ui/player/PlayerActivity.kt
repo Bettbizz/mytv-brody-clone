@@ -455,8 +455,27 @@ private data class SwitchFolder(
         start()
     }
 
+    private var pausedByLeave = false
+
+    override fun onPause() {
+        super.onPause()
+        // This TV brings the launcher forward with moveTaskToFront, so leaving often goes PAUSED without ever
+        // reaching onStop — the video (and its audio) kept playing behind the launcher / its PiP. Resume on
+        // return, but only when we paused it for leaving (a manual pause stays paused).
+        if (isInPictureInPictureMode) return
+        val p = player ?: return
+        if (p.isPlaying) {
+            pausedByLeave = true
+            p.pause()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (pausedByLeave) {
+            pausedByLeave = false
+            player?.playWhenReady = true
+        }
         // Remember whether the app should come back to a live channel or to Home.
         if (isLiveSession) {
             Library.lastScreen = "live_player"

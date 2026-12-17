@@ -430,6 +430,16 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         infoHandler.postDelayed(previewInfoTick, 1_000L)
     }
 
+    override fun onPause() {
+        super.onPause()
+        // The launcher is brought forward with moveTaskToFront, so this screen often goes PAUSED and is never
+        // STOPPED — the preview kept playing under the launcher's PiP, which is the second audio stream the
+        // viewer hears. Pausing here leaves exactly one player: the one on screen.
+        if (previewPlayer?.isPlaying == true) sendPreviewInfo("playing")
+        infoHandler.removeCallbacks(previewInfoTick)
+        previewPlayer?.pause()
+    }
+
     override fun onStop() {
         // Home pressed while a live channel is tuned: the launcher's Orbit card takes the stream over.
         // Tell it the URL, then let the preview stop so only one decoder runs.
