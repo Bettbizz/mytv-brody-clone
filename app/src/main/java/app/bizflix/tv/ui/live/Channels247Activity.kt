@@ -677,6 +677,8 @@ private fun LiveTvScreen(
             loading = cached.isEmpty()
             val fresh = NuvioSportsApi.refreshMatches(ctx).filter { it.sources.isNotEmpty() }
             sports = fresh
+            // The feed's sources are only a hint; keep the matches that really have a stream.
+            sports = NuvioSportsApi.onlyWithStreams(fresh)
         } else if (folderKey == null) {
             // The folder list is showing; there is no channel list to load yet.
             channels = emptyList()
@@ -703,7 +705,7 @@ private fun LiveTvScreen(
             val fresh = runCatching { NuvioSportsApi.refreshMatches(ctx) }.getOrNull()
                 ?.filter { it.sources.isNotEmpty() }
                 ?: continue
-            sports = fresh
+            sports = NuvioSportsApi.onlyWithStreams(fresh)
         }
     }
     // Opening a folder puts focus on its first channel.

@@ -5,7 +5,12 @@ Bizflix `vNN` (auto-updates) and launcher `1.0.NNN` (updater pulls `branch=main`
 
 ## Open
 
-- [ ] **EPG (programme guide)** — owner asked. Feasible: every M3U channel carries a `tvg-id`
+- [ ] **Favorites folder on every LiveTV screen** — a "★ Favorites" folder at the top of the 24/7
+      folder list and the LiveTV folder list; long-press OK on a channel toggles favorite (persisted),
+      favorites show in that folder across both tabs.
+- [ ] **Channel list presentation** — improve the look of the channel rows (logos, typography,
+      favorite star, accent on the currently tuned channel, spacing).
+- [ ] **EPG (programme guide)** — owner asked (priority after sports streams). Feasible: every M3U channel carries a `tvg-id`
       (PLUTO_TV 3050/3050 = Pluto channel ids like `64b585f84ea480000838e446`; LiveTV ids are
       iptv-org style like `AathavanTV.uk@SD`). **Where to put the files:** XMLTV files in
       `app/src/main/assets/epg/<PROVIDER>.xml` (provider = the M3U name, e.g. `PLUTO_TV.xml`,

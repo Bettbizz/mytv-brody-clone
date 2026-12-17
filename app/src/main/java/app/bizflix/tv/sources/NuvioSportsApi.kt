@@ -115,6 +115,47 @@ object NuvioSportsApi {
         }.onFailure { Log.w(TAG, "match feed: ${it.message}") }.getOrDefault(emptyList())
     }
 
+    /**
+     * True when the stream endpoint actually lists at least one stream for this match. The feed's
+     * `sources` array is only a hint: many fixtures carry sources while `/stream/...` answers
+     * `{"streams":[]}`, which is why ~90 % of the list had nothing to play. Cached briefly so the
+     * 60 s refresh does not hammer the endpoint.
+     */
+    fun hasStream(matchId: String): Boolean {
+        if (matchId.isBlank()) return false
+        val now = System.currentTimeMillis()
+        availability[matchId]?.let { (ok, at) -> if (now - at < AVAIL_TTL) return ok }
+        val ok = runCatching {
+            val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(matchId, "UTF-8")}.json"
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@use false
+                val root = gson.fromJson(r.body?.string().orEmpty(), Map::class.java)
+                val rows = root["streams"] as? List<*> ?: emptyList<Any>()
+                rows.isNotEmpty()
+            }
+        }.onFailure { Log.w(TAG, "availability ${matchId.take(24)}: ${it.message}") }.getOrDefault(false)
+        availability[matchId] = ok to now
+        return ok
+    }
+
+    /** Keep only matches whose stream endpoint really lists streams (limited parallelism). */
+    suspend fun onlyWithStreams(matches: List<Match>): List<Match> = withContext(Dispatchers.IO) {
+        if (matches.isEmpty()) return@withContext matches
+        val ok = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        try {
+            matches.map { m -> pool.submit { if (hasStream(m.id)) ok.add(m.id) } }
+                .forEach { runCatching { it.get(20, TimeUnit.SECONDS) } }
+        } finally {
+            pool.shutdownNow()
+        }
+        matches.filter { it.id in ok }
+    }
+
+    private val availability = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private const val AVAIL_TTL = 2 * 60_000L
+
     suspend fun resolveMatch(id: String): StreamUrl? = withContext(Dispatchers.IO) {
         runCatching {
             val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(id, "UTF-8")}.json"
