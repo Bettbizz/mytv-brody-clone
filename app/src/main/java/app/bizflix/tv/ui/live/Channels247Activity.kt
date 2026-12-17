@@ -554,27 +554,26 @@ private val GENRES_247 = listOf(
 )
 
 /** One folder in the left pane: a genre for 24/7, a country/source for LiveTV. */
-private data class LiveFolder(val key: String, val label: String)
+private data class LiveFolder(val key: String, val label: String, val providers: List<String>)
 
-private val GENRE_FOLDERS = GENRES_247.map { LiveFolder(it, it) }
+private val GENRE_FOLDERS = GENRES_247.map { LiveFolder(it, it, listOf("PLUTO_TV")) }
 
+/** Placeholder provider name for Australia; its playlist is not in assets yet. */
+private const val AU_PROVIDER = "AUSTRALIA"
+
+/**
+ * LiveTV country folders shown for now: Africa, UK, Australia, US.
+ * The other providers (DOCUMENTARY, FREE_SPORTS, SAMSUNG_TV, SPORTS_WORLD, WORLD_MOVIES, WORLD_NEWS,
+ * WORLD_SPORTS, channels) are left in assets/livetv untouched and just not listed while on hold.
+ */
 private val COUNTRY_FOLDERS = listOf(
-    LiveFolder("KENYA", "Kenya"),
-    LiveFolder("SOUTH_AFRICA", "South Africa"),
-    LiveFolder("NIGERIA", "Nigeria"),
-    LiveFolder("GHANA", "Ghana"),
-    LiveFolder("EGYPT", "Egypt"),
-    LiveFolder("TANZANIA", "Tanzania"),
-    LiveFolder("UGANDA", "Uganda"),
-    LiveFolder("AFRICA_ALL", "Africa"),
-    LiveFolder("UK_TV", "United Kingdom"),
-    LiveFolder("US_TV", "United States"),
-    LiveFolder("WORLD_NEWS", "World News"),
-    LiveFolder("DOCUMENTARY", "Documentary"),
-    LiveFolder("UK_SPORTS", "UK Sports"),
-    LiveFolder("WORLD_SPORTS", "World Sports"),
-    LiveFolder("SPORTS_WORLD", "Sports World"),
-    LiveFolder("FREE_SPORTS", "Free Sports")
+    LiveFolder(
+        "AFRICA", "Africa",
+        listOf("KENYA", "SOUTH_AFRICA", "NIGERIA", "GHANA", "EGYPT", "TANZANIA", "UGANDA", "AFRICA_ALL")
+    ),
+    LiveFolder("UK", "United Kingdom", listOf("UK_TV", "UK_SPORTS")),
+    LiveFolder("AU", "Australia", listOf(AU_PROVIDER)),
+    LiveFolder("US", "United States", listOf("US_TV"))
 )
 
 private fun genreMatches(genre: String, ch: LiveChannel): Boolean {
@@ -680,7 +679,8 @@ private fun LiveTvScreen(
             // The folder list is showing; there is no channel list to load yet.
             channels = emptyList()
         } else channels = withContext(Dispatchers.IO) {
-            val providers = if (tab == Tab247.ALWAYS_ON) listOf("PLUTO_TV") else listOf(folderKey)
+            val providers = if (tab == Tab247.ALWAYS_ON) listOf("PLUTO_TV")
+                else folders.firstOrNull { it.key == folderKey }?.providers ?: emptyList()
             providers.flatMap { p ->
                 runCatching { LiveTvRepository.getChannels(p) }
                     .getOrDefault(emptyList())
