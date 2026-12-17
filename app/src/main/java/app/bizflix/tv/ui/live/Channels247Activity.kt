@@ -1077,6 +1077,23 @@ private fun Preview247(
     fullscreenFocus: FocusRequester
 ) {
     val controlsFocus = remember { FocusRequester() }
+    // In fullscreen the LIVE / channel-name tag shows for a moment, then fades away — the picture is the screen.
+    // It comes back whenever the channel changes (sceneName) or when leaving fullscreen.
+    var tagVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(expanded, sceneName) {
+        if (expanded) {
+            tagVisible = true
+            delay(3_000L)
+            tagVisible = false
+        } else {
+            tagVisible = true
+        }
+    }
+    val tagAlpha by animateFloatAsState(
+        targetValue = if (!expanded || tagVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 420),
+        label = "liveTagAlpha"
+    )
     Box(modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -1103,7 +1120,7 @@ private fun Preview247(
             )
         )
         Row(
-            Modifier.align(Alignment.TopStart).padding(16.dp),
+            Modifier.align(Alignment.TopStart).padding(16.dp).alpha(tagAlpha),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
