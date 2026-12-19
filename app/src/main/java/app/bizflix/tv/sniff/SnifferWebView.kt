@@ -38,6 +38,8 @@ class SnifferWebView(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val seen = ConcurrentHashMap.newKeySet<String>()
     private var landingHost: String? = null
+    /** Current page URL cached on the UI thread; WebView.url must never be read off-thread. */
+    @Volatile private var pageUrl: String? = null
     /** Lean mode: let the page's own player run untouched (no injected auto-click/scans). */
     private var leanMode = false
 
@@ -95,6 +97,7 @@ class SnifferWebView(private val context: Context) {
         wrapReferrer?.let { headers["Referer"] = it }
         headers["User-Agent"] = USER_AGENT
         landingHost = runCatching { java.net.URI(url).host }.getOrNull()
+        pageUrl = url
         wv.loadUrl(url, headers)
     }
 
@@ -144,6 +147,7 @@ class SnifferWebView(private val context: Context) {
         seen.clear()
         onFoundCallback = null
         leanMode = false
+        pageUrl = null
     }
 
     private fun report(url: String, how: String) {
@@ -156,7 +160,7 @@ class SnifferWebView(private val context: Context) {
         if (!isPlaylist && !isFile) return
         if (!seen.add(url)) return
 
-        val page = webView?.url
+        val page = pageUrl
         val stream = StreamUrl(
             url = url,
             sourceName = "Sniffed:$how",
@@ -178,6 +182,7 @@ class SnifferWebView(private val context: Context) {
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
+            if (url != null && url.startsWith("http")) pageUrl = url
             // VidUp (lean mode) runs a heavy anti-bot VM; injecting extra JS or auto-clicking
             // makes it many times slower on this TV. Its own player auto-plays and the network
             // interceptor already catches the .m3u8 manifest.
