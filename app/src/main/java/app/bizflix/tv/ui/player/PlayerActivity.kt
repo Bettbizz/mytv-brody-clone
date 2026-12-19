@@ -292,6 +292,9 @@ private data class SwitchFolder(
     private var directReferer: String? = null
     private var directOrigin: String? = null
     private var directCookie: String? = null
+    // Player page handed over by Nuvio sports (PPV.st Web Stream): needs WebView sniffing, not ExoPlayer direct.
+    private var embedUrl: String? = null
+    private var embedReferer: String? = null
 
     // SportsGo replay context (present when playing a past match's half).
     private var sportsGoSlug: String? = null
@@ -336,6 +339,8 @@ private data class SwitchFolder(
         directReferer = intent.getStringExtra("referer")
         directOrigin = intent.getStringExtra("origin")
         directCookie = intent.getStringExtra("cookie")
+        embedUrl = intent.getStringExtra("embedUrl")
+        embedReferer = intent.getStringExtra("embedReferer")
         sportsGoSlug = intent.getStringExtra("sportsgo_slug")
         sportsGoFixture.value = intent.getStringExtra("sportsgo_fixture")
         @Suppress("UNCHECKED_CAST")
@@ -646,7 +651,28 @@ private data class SwitchFolder(
             val ok = try {
                 // Seamless handoff from the Live TV preview: play the known URL immediately.
                 val direct = directUrl
-                if (!direct.isNullOrBlank()) {
+                val embed = embedUrl
+                if (!embed.isNullOrBlank()) {
+                    // Sports "Web Stream" page: let the page's own player run in the hidden WebView
+                    // and catch the playlist it loads.
+                    log("Opening ${name}…")
+                    val page = StreamUrl(
+                        url = embed,
+                        sourceName = name,
+                        referer = embedReferer,
+                        userAgent = SnifferWebView.USER_AGENT,
+                        isDirect = false
+                    )
+                    val caught = sniff(page, EMBED_SNIFF_TIMEOUT_MS)
+                    sniffer.stop()
+                    if (caught != null) {
+                        log("Found a stream")
+                        attemptPlay(caught, if (isLiveSession) LIVE_ATTEMPT_TIMEOUT_MS else ATTEMPT_TIMEOUT_MS)
+                    } else {
+                        errorText.value = "No playable stream found on this page."
+                        false
+                    }
+                } else if (!direct.isNullOrBlank()) {
                     val stream = StreamUrl(
                         url = direct,
                         sourceName = name,
@@ -3633,6 +3659,8 @@ private data class SwitchFolder(
         private const val PROBE_BUDGET_MS = 5_000L
         private const val SNIFF_TIMEOUT_MS = 12_000L
         private const val SNIFF_BUDGET_MS = 20_000L
+        /** Sports Web Stream pages load a full third-party player (ads, bundles), so give them longer. */
+        private const val EMBED_SNIFF_TIMEOUT_MS = 22_000L
         private const val RESOLVE_TIMEOUT_MS = 12_000L
     }
 }

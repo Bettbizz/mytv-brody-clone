@@ -1,6 +1,7 @@
 package app.bizflix.tv.sources
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -128,29 +129,65 @@ object NuvioSportsApi {
         val ok = runCatching {
             val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(matchId, "UTF-8")}.json"
             val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { r ->
+            // Short timeout: the service is slow for some fixtures and we only need a yes/no.
+            val probe = client.newBuilder()
+                .callTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+            probe.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@use false
                 val root = gson.fromJson(r.body?.string().orEmpty(), Map::class.java)
                 val rows = root["streams"] as? List<*> ?: emptyList<Any>()
-                rows.isNotEmpty()
+                // Plenty of Nuvio rows (PPV.st football, etc.) carry only an `externalUrl` to the
+                // addon's own player page instead of a direct `url`; those are still watchable.
+                // Only the "Support Us" / donate card has to be ignored.
+                rows.any { row ->
+                    val m = row as? Map<*, *>
+                    if (m == null) {
+                        false
+                    } else {
+                        val u = m["url"] as? String
+                        val ext = m["externalUrl"] as? String
+                        val extOk = ext != null && ext.isNotBlank() && !isDonateCard(m, ext)
+                        !u.isNullOrBlank() || extOk
+                    }
+                }
             }
         }.onFailure { Log.w(TAG, "availability ${matchId.take(24)}: ${it.message}") }.getOrDefault(false)
         availability[matchId] = ok to now
         return ok
     }
 
-    /** Keep only matches whose stream endpoint really lists streams (limited parallelism). */
+    /** Keep only matches whose stream endpoint really lists a playable stream (limited parallelism). */
     suspend fun onlyWithStreams(matches: List<Match>): List<Match> = withContext(Dispatchers.IO) {
         if (matches.isEmpty()) return@withContext matches
+        val now = System.currentTimeMillis()
+        // Do not probe the whole 9k fixture list: only matches that are live or kicking off around now
+        // can have a stream yet. Older/newer ones appear as their time comes (the tab refreshes each minute).
+        val candidates = matches.filter { m ->
+            if (m.isLive) return@filter true
+            val t = dateMs(m.date) ?: return@filter false
+            t in (now - 3 * 3600_000L)..(now + 8 * 3600_000L)
+        }.take(120)
+        if (candidates.isEmpty()) return@withContext emptyList()
         val ok = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
-            matches.map { m -> pool.submit { if (hasStream(m.id)) ok.add(m.id) } }
+            candidates.map { m -> pool.submit { if (hasStream(m.id)) ok.add(m.id) } }
                 .forEach { runCatching { it.get(20, TimeUnit.SECONDS) } }
         } finally {
             pool.shutdownNow()
         }
         matches.filter { it.id in ok }
+    }
+
+    /** Match date as epoch ms: the feed sends either epoch ms or `yyyy-MM-dd`. */
+    private fun dateMs(s: String?): Long? {
+        if (s.isNullOrBlank()) return null
+        s.toLongOrNull()?.let { return it }
+        return runCatching {
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(s)?.time
+        }.getOrNull()
     }
 
     private val availability = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
@@ -160,35 +197,63 @@ object NuvioSportsApi {
         runCatching {
             val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(id, "UTF-8")}.json"
             val req = Request.Builder().url(url).get().build()
-            val candidates = client.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyList()
+            val rows = client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList<Map<*, *>>()
                 val root = gson.fromJson(response.body?.string().orEmpty(), Map::class.java)
-                val rows = root["streams"] as? List<*> ?: return@use emptyList()
-                rows.asSequence().mapNotNull { it as? Map<*, *> }.mapNotNull { row ->
-                    val streamUrl = row["url"] as? String ?: return@mapNotNull null
-                    StreamUrl(
-                        streamUrl,
-                        row["name"] as? String ?: "Nuvio",
-                        isDirect = true,
-                        mimeType = if (streamUrl.contains("m3u8", true)) "application/x-mpegURL" else null
-                    )
-                }.distinctBy { it.url }.toList()
+                (root["streams"] as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
             }
-            if (candidates.isEmpty()) return@runCatching null
-            if (candidates.size == 1) return@runCatching candidates.first()
-            // Nuvio lists several direct sources per match and the first one is often dead
-            // (upstream proxy answers 502). Probe them so we open the first working source.
-            val probe = client.newBuilder()
-                .callTimeout(7, TimeUnit.SECONDS)
-                .readTimeout(7, TimeUnit.SECONDS)
-                .build()
-            candidates.firstOrNull { c ->
-                runCatching {
-                    val pq = Request.Builder().url(c.url).get().build()
-                    probe.newCall(pq).execute().use { r -> r.isSuccessful && !r.body?.string().isNullOrBlank() }
-                }.onFailure { Log.w(TAG, "probe failed ${c.url.take(60)}: ${it.message}") }.getOrDefault(false)
-            } ?: candidates.first()
+            val direct = rows.mapNotNull { row ->
+                val streamUrl = row["url"] as? String ?: return@mapNotNull null
+                if (streamUrl.isBlank()) return@mapNotNull null
+                StreamUrl(
+                    streamUrl,
+                    row["name"] as? String ?: "Nuvio",
+                    isDirect = true,
+                    mimeType = if (streamUrl.contains("m3u8", true)) "application/x-mpegURL" else null
+                )
+            }.distinctBy { it.url }
+            // PPV.st / Web Stream rows only expose an externalUrl: the addon's /watch page wraps
+            // the real player in an iframe. Unwrap `?url=` and hand the page to the WebView sniffer.
+            val pages = rows.mapNotNull { row ->
+                val ext = row["externalUrl"] as? String ?: return@mapNotNull null
+                if (ext.isBlank() || isDonateCard(row, ext)) return@mapNotNull null
+                StreamUrl(
+                    url = openPageOf(ext),
+                    sourceName = row["name"]?.toString() ?: "Nuvio",
+                    isDirect = false
+                )
+            }.distinctBy { it.url }
+            if (direct.isNotEmpty()) {
+                if (direct.size == 1) return@runCatching direct.first()
+                // Nuvio lists several direct sources per match and the first one is often dead
+                // (upstream proxy answers 502). Probe them so we open the first working source.
+                val probe = client.newBuilder()
+                    .callTimeout(7, TimeUnit.SECONDS)
+                    .readTimeout(7, TimeUnit.SECONDS)
+                    .build()
+                direct.firstOrNull { c ->
+                    runCatching {
+                        val pq = Request.Builder().url(c.url).get().build()
+                        probe.newCall(pq).execute().use { r -> r.isSuccessful && !r.body?.string().isNullOrBlank() }
+                    }.onFailure { Log.w(TAG, "probe failed ${c.url.take(60)}: ${it.message}") }.getOrDefault(false)
+                } ?: direct.first()
+            } else {
+                pages.firstOrNull()
+            }
         }.onFailure { Log.w(TAG, "stream resolve: ${it.message}") }.getOrNull()
+    }
+
+    /** The "Support Us" donation card is not a stream. */
+    private fun isDonateCard(row: Map<*, *>, externalUrl: String): Boolean {
+        val name = row["name"]?.toString().orEmpty()
+        return name.contains("support us", true) || externalUrl.contains("/donate", true)
+    }
+
+    /** `/watch?url=<encoded player>` -> the player page itself, so it loads as a top-level frame. */
+    private fun openPageOf(externalUrl: String): String {
+        if (!externalUrl.contains("/watch", true)) return externalUrl
+        val inner = runCatching { Uri.parse(externalUrl).getQueryParameter("url") }.getOrNull()
+        return if (!inner.isNullOrBlank() && inner.startsWith("http")) inner else externalUrl
     }
 
     /**

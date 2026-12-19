@@ -452,8 +452,19 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 putExtra("channel247", true)
                 // Mark the session as live so it gets live timing + the 20 s live buffer.
                 putExtra("queryOverride", "NUVIO_SPORT:${match.id}")
-                putExtra("directUrl", stream.url)
-                stream.mimeType?.let { putExtra("mime", it) }
+                if (stream.isDirect) {
+                    putExtra("directUrl", stream.url)
+                    stream.mimeType?.let { putExtra("mime", it) }
+                    stream.userAgent?.let { putExtra("ua", it) }
+                    stream.referer?.let { putExtra("referer", it) }
+                    stream.origin?.let { putExtra("origin", it) }
+                    stream.cookie?.let { putExtra("cookie", it) }
+                } else {
+                    // Web Stream page (PPV.st etc.): the player lives inside the page, so the
+                    // rich player opens it in its hidden WebView and sniffs the real playlist.
+                    putExtra("embedUrl", stream.url)
+                    stream.referer?.let { putExtra("embedReferer", it) }
+                }
             })
         }
     }
@@ -693,6 +704,11 @@ private fun LiveTvScreen(
     BackHandler(enabled = folder != null && tab != Tab247.SPORTS) { folder = null }
     val firstTab = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }
+    // Which row currently owns listFocus: the row the user focused last, so Left from the
+    // preview controls returns to THAT channel/folder (even when it was scrolled down), and
+    // the FocusRequester stays attached instead of pointing at an off-screen item 0.
+    var lastChannelPos by remember { mutableStateOf(0) }
+    var lastFolderPos by remember { mutableStateOf(0) }
     val muteFocus = remember { FocusRequester() }
     val fullscreenFocus = remember { FocusRequester() }
     val tabFocusRequesters = remember { mutableMapOf<Tab247, FocusRequester>() }
@@ -751,9 +767,14 @@ private fun LiveTvScreen(
     // Opening a folder puts focus on its first channel.
     LaunchedEffect(folder) {
         if (folder != null) {
+            lastChannelPos = 0
             delay(120)
             runCatching { listFocus.requestFocus() }
         }
+    }
+    LaunchedEffect(tab) {
+        lastChannelPos = 0
+        lastFolderPos = 0
     }
     // First-time focus: only claim 24/7 focus on real cold start, not on every recomposition.
     val firstComposition = remember { mutableStateOf(true) }
@@ -796,7 +817,13 @@ private fun LiveTvScreen(
                 zapHint = zapHint,
                 onToggleMute = onToggleMute,
                 onFullScreen = onFullScreen,
-                onNavigateBackToList = { listFocus.requestFocus() },
+                onNavigateBackToList = {
+                    // The list may not be attached yet (loading / empty folder): never let a
+                    // missing FocusRequester crash the whole player - fall back to the tab row.
+                    if (runCatching { listFocus.requestFocus() }.isFailure) {
+                        runCatching { firstTab.requestFocus() }
+                    }
+                },
                 muteFocus = muteFocus,
                 fullscreenFocus = fullscreenFocus
             )
@@ -938,7 +965,10 @@ private fun LiveTvScreen(
                                     FolderList(
                                         folders = folders,
                                         listFocus = listFocus,
+                                        focusAt = lastFolderPos,
+                                        onRowFocused = { lastFolderPos = it },
                                         onPick = { key ->
+                                            lastFolderPos = folders.indexOfFirst { it.key == key }.coerceAtLeast(0)
                                             folder = key
                                             runCatching { prefs.edit().putString(folderPref, key).apply() }
                                         }
@@ -980,6 +1010,8 @@ private fun LiveTvScreen(
                                         channels = channels,
                                         loading = loading,
                                         listFocus = listFocus,
+                                        focusAt = lastChannelPos,
+                                        onRowFocused = { lastChannelPos = it },
                                         muteFocus = muteFocus,
                                         onPreview = onPreview,
                                         modifier = Modifier.weight(1f).fillMaxWidth()
@@ -1062,8 +1094,11 @@ private fun ChannelTile(
 private fun FolderList(
     folders: List<LiveFolder>,
     listFocus: FocusRequester,
+    focusAt: Int,
+    onRowFocused: (Int) -> Unit,
     onPick: (String) -> Unit
 ) {
+    val focusIndex = focusAt.coerceIn(0, (folders.size - 1).coerceAtLeast(0))
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1075,7 +1110,7 @@ private fun FolderList(
                 Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .then(if (i == 0) Modifier.focusRequester(listFocus) else Modifier)
+                    .then(if (i == focusIndex) Modifier.focusRequester(listFocus) else Modifier)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (focused) Color.White.copy(alpha = 0.18f) else Color(0xFF1A1D24))
                     .border(
@@ -1083,7 +1118,10 @@ private fun FolderList(
                         if (focused) BX.Red else Color.White.copy(alpha = 0.05f),
                         RoundedCornerShape(10.dp)
                     )
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onRowFocused(i)
+                    }
                     .clickable { onPick(f.key) }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.CenterStart
@@ -1099,10 +1137,13 @@ private fun ChannelList(
     channels: List<Triple<String, Int, LiveTvRepository.LiveChannel>>,
     loading: Boolean,
     listFocus: FocusRequester,
+    focusAt: Int,
+    onRowFocused: (Int) -> Unit,
     muteFocus: FocusRequester,
     onPreview: (Triple<String, Int, LiveTvRepository.LiveChannel>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusIndex = focusAt.coerceIn(0, (channels.size - 1).coerceAtLeast(0))
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1127,10 +1168,11 @@ private fun ChannelList(
                     index = row.second,
                     selected = false,
                     onClick = { onPreview(row) },
+                    onFocused = { onRowFocused(position) },
                     muteFocus = muteFocus,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (position == 0) Modifier.focusRequester(listFocus) else Modifier)
+                        .then(if (position == focusIndex) Modifier.focusRequester(listFocus) else Modifier)
                 )
             }
         }
@@ -1145,6 +1187,7 @@ private fun CompactChannelRow(
     selected: Boolean,
     onClick: () -> Unit,
     muteFocus: FocusRequester,
+    onFocused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var focused by remember("${provider}:${index}") { mutableStateOf(false) }
@@ -1170,7 +1213,10 @@ private fun CompactChannelRow(
                 if (focused) BX.Red else Color.White.copy(alpha = 0.05f),
                 RoundedCornerShape(8.dp)
             )
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             // onKeyEvent MUST sit before clickable(): the clickable modifier creates this node's focus
             // target, so a key handler placed after it is a descendant of that target and never sees the
             // event. Before it, the handler is an ancestor of the focus target and gets D-pad keys.
@@ -1385,7 +1431,7 @@ private fun Preview247(
                         if (event.type == KeyEventType.KeyDown) {
                             when (event.key) {
                                 Key.DirectionRight -> {
-                                    fullscreenFocus.requestFocus()
+                                    runCatching { fullscreenFocus.requestFocus() }
                                     true
                                 }
                                 else -> false
@@ -1401,7 +1447,7 @@ private fun Preview247(
                         if (event.type == KeyEventType.KeyDown) {
                             when (event.key) {
                                 Key.DirectionLeft -> {
-                                    muteFocus.requestFocus()
+                                    runCatching { muteFocus.requestFocus() }
                                     true
                                 }
                                 else -> false
