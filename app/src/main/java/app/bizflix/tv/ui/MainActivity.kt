@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.playback.VidUpResolver
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.tmdb.Title
@@ -233,6 +234,19 @@ private fun BizflixApp(
     // Any library change (mark watched, add to list) rebuilds the local rows.
     val libVersion = Library.version
     val localRows = remember(libVersion, actions) { buildLocalRows(actions) }
+
+    // Warm the VidUp resolver for the newest Continue Watching item(s) while Home is on screen,
+    // so pressing a VidUp-only title (e.g. a brand-new release) finds the URL already cached.
+    LaunchedEffect(Unit) {
+        if (VidUpResolver.configured()) {
+            runCatching {
+                val recent = Library.continueWatching.take(2)
+                withContext(Dispatchers.IO) {
+                    recent.forEach { s -> VidUpResolver.prewarm(s.id, s.isTv, s.season, s.episode) }
+                }
+            }
+        }
+    }
 
     // Home is painted from the cached snapshot immediately; refresh it quietly in the background.
     LaunchedEffect(Unit) {

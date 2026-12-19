@@ -438,7 +438,10 @@ private data class SwitchFolder(
                     else -> 4_000
                 }
             )
-            .setTargetBufferBytes(96 * 1024 * 1024)
+            // Hard RAM cap. The app heap on this TV is only 100 MB; 96 MB of read-ahead left no
+            // room and caused an OutOfMemoryError after a few minutes. 24 MB is ~20-40 s at
+            // typical 720p/1080p and leaves plenty of headroom for decoders and images.
+            .setTargetBufferBytes(24 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val exo = PlaybackTuning.builder(this)

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.playback.VidUpResolver
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.browse.CountryTag
@@ -73,6 +74,8 @@ class DetailsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Library.init(this)
         val title = titleFromIntent(intent)
+        // Warm the VidUp resolver while the viewer reads the details page, so Play is instant.
+        VidUpResolver.prewarm(title.id, title.isTv, 1, 1)
 
         setContent {
             BackHandler {

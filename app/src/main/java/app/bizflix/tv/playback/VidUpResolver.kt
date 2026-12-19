@@ -3,6 +3,7 @@ package app.bizflix.tv.playback
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.StreamUrl
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,6 +23,17 @@ object VidUpResolver {
         .build()
 
     fun configured(): Boolean = Library.Settings.vidupResolverUrl.isNotBlank()
+
+    /**
+     * Ask the server to resolve a title in the background so pressing Play later finds it cached.
+     * Used when opening a details page and for Continue Watching items.
+     */
+    fun prewarm(tmdbId: Int, isSeries: Boolean, season: Int = 1, episode: Int = 1) {
+        if (!configured() || tmdbId <= 0) return
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { resolve(ResolveRequest(tmdbId, isSeries = isSeries, season = season, episode = episode)) }
+        }
+    }
 
     suspend fun resolve(request: ResolveRequest): StreamUrl? = withContext(Dispatchers.IO) {
         val base = Library.Settings.vidupResolverUrl.trim().trimEnd('/')
