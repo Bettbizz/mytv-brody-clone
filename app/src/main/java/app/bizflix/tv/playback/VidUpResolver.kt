@@ -24,6 +24,19 @@ object VidUpResolver {
 
     fun configured(): Boolean = Library.Settings.vidupResolverUrl.isNotBlank()
 
+    @Volatile private var lastKey: String? = null
+    @Volatile private var lastStream: StreamUrl? = null
+
+    private fun key(request: ResolveRequest): String =
+        if (request.isSeries) "tv:${request.tmdbId}:${request.season}:${request.episode}"
+        else "movie:${request.tmdbId}"
+
+    /** Result already fetched by Home/Details prewarm in this app process (no network). */
+    fun cached(request: ResolveRequest): StreamUrl? {
+        val s = lastStream ?: return null
+        return if (key(request) == lastKey) s else null
+    }
+
     /**
      * Ask the server to resolve a title in the background so pressing Play later finds it cached.
      * Used when opening a details page and for Continue Watching items.
@@ -36,6 +49,7 @@ object VidUpResolver {
     }
 
     suspend fun resolve(request: ResolveRequest): StreamUrl? = withContext(Dispatchers.IO) {
+        cached(request)?.let { return@withContext it }
         val base = Library.Settings.vidupResolverUrl.trim().trimEnd('/')
         if (base.isEmpty() || request.tmdbId <= 0) return@withContext null
         val url = if (request.isSeries) {
@@ -62,6 +76,9 @@ object VidUpResolver {
             cookie = o.optString("cookie").ifBlank { null },
             isDirect = true,
             mimeType = o.optString("mime").ifBlank { "application/x-mpegURL" }
-        )
+        ).also {
+            lastKey = key(request)
+            lastStream = it
+        }
     }
 }
