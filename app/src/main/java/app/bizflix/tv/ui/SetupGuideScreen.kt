@@ -49,10 +49,11 @@ private val GUIDE_PAGES = listOf(
     ),
     GuidePage(
         title = "Playback provider",
-        subtitle = "Auto uses VidUp for now.",
+        subtitle = "Auto picks the fastest working source.",
         points = listOf(
+            "Auto tries VixSrc and VidLink first, then VidUp as the fallback.",
             "If a title won't play, switch the Playback provider in Settings.",
-            "Auto follows the current default (VidUp). You can also pick another available provider."
+            "You can also force VidUp or any other available provider."
         )
     ),
     GuidePage(

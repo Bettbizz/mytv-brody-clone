@@ -108,6 +108,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.playback.PlaybackProvider
 import app.bizflix.tv.playback.PlaybackResolver
 import app.bizflix.tv.playback.ProviderRegistry
 import app.bizflix.tv.playback.ResolveRequest
@@ -124,7 +125,6 @@ import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.MainActivity
-import app.bizflix.tv.ui.BrandIntroOverlay
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -143,6 +143,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import okio.Buffer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -198,6 +199,8 @@ private data class SwitchFolder(
     private val sniffer = SnifferWebView(this)
     private val playbackResolver = PlaybackResolver()
     private val sourceCache by lazy { getSharedPreferences("bizflix_sources", MODE_PRIVATE) }
+    /** Short-lived per-title cache for resolved embed streams (skips VidUp's slow VM on replay). */
+    private val embedCache by lazy { getSharedPreferences("bizflix_embed_cache", MODE_PRIVATE) }
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)
@@ -207,9 +210,6 @@ private data class SwitchFolder(
 
     // ---- UI state (written by player/resolver, read by Compose)
     private val phase = mutableStateOf(Phase.RESOLVING)
-    /** Netflix-style "b" sting at the start of a movie/series (once per PlayerActivity). */
-    private val brandIntro = mutableStateOf(false)
-    private var brandIntroShown = false
     private val status = mutableStateOf("Starting…")
     private val errorText = mutableStateOf("")
     private val titleText = mutableStateOf("")
@@ -620,10 +620,6 @@ private data class SwitchFolder(
     private fun start() {
         refreshBudget = 2
         subsDefaultApplied = false
-        if (!brandIntroShown && tmdbId > 0 && !isLiveSession && !isReplaySession && !isNuvioSport) {
-            brandIntroShown = true
-            brandIntro.value = true
-        }
         stallRecoveries = 0
         decoderRecoveries = 0
         bufferingSince = 0L
@@ -845,6 +841,16 @@ private data class SwitchFolder(
             return false
         }
         for (provider in embeds) {
+            val saved = loadEmbedStream(provider, request)
+            if (saved != null) {
+                log("Trying ${provider.displayName} (saved).")
+                if (attemptPlay(saved, ATTEMPT_TIMEOUT_MS)) {
+                    playbackResolver.reportEmbedResult(provider, true)
+                    rememberSource(provider.displayName)
+                    return true
+                }
+                clearEmbedStream(provider, request)
+            }
             val started = System.currentTimeMillis()
             val pages = runCatching { playbackResolver.resolveEmbedPage(provider, request) }
                 .getOrDefault(emptyList())
@@ -853,10 +859,10 @@ private data class SwitchFolder(
                 continue
             }
             val page = pages.first().toStreamUrl()
-            log("Scanning ${provider.displayName} for a stream.")
             // VidUp runs its own heavy protected player; sniffer stays out of its way (lean mode)
             // and gets one longer attempt instead of a retry that doubles the wait.
             val lean = provider.id == "vidup"
+            log(if (lean) "Starting ${provider.displayName}. This can take a moment on this TV." else "Scanning ${provider.displayName} for a stream.")
             val caught = sniff(page, provider.timeoutMs.coerceAtMost(45_000L), lean)
             sniffer.stop()
             val elapsed = System.currentTimeMillis() - started
@@ -870,6 +876,7 @@ private data class SwitchFolder(
             val ok = attemptPlay(stream, ATTEMPT_TIMEOUT_MS)
             if (ok) {
                 playbackResolver.reportEmbedResult(provider, true, elapsed)
+                saveEmbedStream(provider, request, stream)
                 rememberSource(provider.displayName)
                 return true
             }
@@ -969,6 +976,47 @@ private data class SwitchFolder(
         // Series is keyed by series id only, so a source that works for one episode is reused
         // for every episode of that series.
         "${if (isSeries) "tv" else "m"}_${tmdbId}"
+
+    private fun embedCacheKey(provider: PlaybackProvider, request: ResolveRequest): String =
+        "${provider.id}|${request.key}"
+
+    private fun loadEmbedStream(provider: PlaybackProvider, request: ResolveRequest): StreamUrl? {
+        return runCatching {
+            val raw = embedCache.getString(embedCacheKey(provider, request), null) ?: return null
+            val o = JSONObject(raw)
+            if (System.currentTimeMillis() - o.optLong("at", 0L) > EMBED_CACHE_TTL_MS) return null
+            val url = o.optString("url")
+            if (url.isBlank()) return null
+            StreamUrl(
+                url = url,
+                sourceName = provider.displayName,
+                referer = o.optString("referer").ifBlank { null },
+                origin = o.optString("origin").ifBlank { null },
+                userAgent = o.optString("ua").ifBlank { null },
+                cookie = o.optString("cookie").ifBlank { null },
+                isDirect = true,
+                mimeType = o.optString("mime").ifBlank { null }
+            )
+        }.getOrNull()
+    }
+
+    private fun saveEmbedStream(provider: PlaybackProvider, request: ResolveRequest, stream: StreamUrl) {
+        runCatching {
+            val o = JSONObject()
+                .put("at", System.currentTimeMillis())
+                .put("url", stream.url)
+                .put("referer", stream.referer ?: "")
+                .put("origin", stream.origin ?: "")
+                .put("ua", stream.userAgent ?: "")
+                .put("cookie", stream.cookie ?: "")
+                .put("mime", stream.mimeType ?: "")
+            embedCache.edit().putString(embedCacheKey(provider, request), o.toString()).apply()
+        }
+    }
+
+    private fun clearEmbedStream(provider: PlaybackProvider, request: ResolveRequest) {
+        runCatching { embedCache.edit().remove(embedCacheKey(provider, request)).apply() }
+    }
 
     private fun rememberSource(name: String) {
         runCatching { sourceCache.edit().putString(cacheKey(), name).apply() }
@@ -2208,9 +2256,6 @@ private data class SwitchFolder(
                         Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 22.dp)
                     )
                 }
-            }
-            if (brandIntro.value && !pipMode.value) {
-                BrandIntroOverlay(onFinished = { brandIntro.value = false })
             }
         }
     }
@@ -3665,6 +3710,7 @@ private data class SwitchFolder(
         /** Sports Web Stream pages load a full third-party player (ads, bundles), so give them longer. */
         private const val EMBED_SNIFF_TIMEOUT_MS = 22_000L
         private const val RESOLVE_TIMEOUT_MS = 12_000L
+        private const val EMBED_CACHE_TTL_MS = 45 * 60_000L
     }
 }
 

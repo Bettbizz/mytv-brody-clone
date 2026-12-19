@@ -23,17 +23,18 @@ object ProviderRegistry {
     )
 
     /**
-     * Providers used by the "Auto" playback setting. For now Auto = VidUp only; later this can
-     * grow back into a chain without changing the setting or the UI.
+     * Providers used by the "Auto" setting. Native VixSrc/VidLink are fast on this TV; VidUp is
+     * kept as the fallback for titles the native pair does not carry. VidUp alone is still
+     * selectable explicitly in Settings.
      */
-    val autoProviders: List<PlaybackProvider> = listOf(vidUp)
+    val autoProviders: List<PlaybackProvider> = listOf(vixSrc, vidLink, vidUp)
     val autoIds: Set<String> = autoProviders.map { it.id }.toSet()
 
     /** Provider ids offered in Settings (Auto is handled separately). */
     val selectableIds: List<String> = providers.map { it.id }
 
     fun label(id: String): String = when (id) {
-        "auto" -> "Auto (${autoProviders.joinToString(", ") { it.displayName }})"
+        "auto" -> "Auto (fast)"
         else -> byId(id)?.displayName ?: id.replaceFirstChar { it.uppercase() }
     }
 
