@@ -437,11 +437,12 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         sportsNotice = null
         sportsNoticeHandler.removeCallbacks(clearSportsNotice)
         lifecycleScope.launch {
-            val stream = runCatching { NuvioSportsApi.resolveMatch(match.id) }.getOrNull()
+            val stream = runCatching { NuvioSportsApi.resolveMatch(this@Channels247Activity, match.id) }.getOrNull()
             sportsBusy = false
             if (stream == null) {
                 // Say so on screen both ways: a notice card, not a silent no-op.
-                sportsNotice = "No stream available for $title"
+                val why = NuvioSportsApi.lastResolveError
+                sportsNotice = if (why != null) "$why Can't play $title." else "No stream available for $title"
                 sportsNoticeHandler.postDelayed(clearSportsNotice, 4500L)
                 return@launch
             }
@@ -699,6 +700,8 @@ private fun LiveTvScreen(
     }
     var channels by remember { mutableStateOf<List<Triple<String, Int, LiveChannel>>>(emptyList()) }
     var sports by remember { mutableStateOf<List<NuvioSportsApi.Match>>(emptyList()) }
+    /** Non-null when the sports addon is unreachable / not configured; shown above the board. */
+    var sportsError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     // Back inside a folder returns to the folder list (sports has no folders).
     BackHandler(enabled = folder != null && tab != Tab247.SPORTS) { folder = null }
@@ -730,10 +733,16 @@ private fun LiveTvScreen(
                 .filter { it.sources.isNotEmpty() }
             sports = cached
             loading = cached.isEmpty()
-            val fresh = NuvioSportsApi.refreshMatches(ctx).filter { it.sources.isNotEmpty() }
-            sports = fresh
-            // The feed's sources are only a hint; keep the matches that really have a stream.
-            sports = NuvioSportsApi.onlyWithStreams(fresh)
+            val result = runCatching { NuvioSportsApi.refreshMatchesWithStatus(ctx) }.getOrNull()
+            sportsError = result?.error
+            if (result != null && result.reachable) {
+                // The feed's sources are only a hint; keep the matches that really have a stream.
+                val fresh = result.matches.filter { it.sources.isNotEmpty() }
+                sports = NuvioSportsApi.onlyWithStreams(ctx, fresh)
+            } else if (result != null) {
+                // Addon unreachable: keep whatever the last successful feed saved on this TV.
+                sports = result.matches.filter { it.sources.isNotEmpty() }
+            }
         } else if (folderKey == null) {
             // The folder list is showing; there is no channel list to load yet.
             channels = emptyList()
@@ -758,10 +767,15 @@ private fun LiveTvScreen(
         if (tab != Tab247.SPORTS) return@LaunchedEffect
         while (true) {
             delay(60_000L)
-            val fresh = runCatching { NuvioSportsApi.refreshMatches(ctx) }.getOrNull()
-                ?.filter { it.sources.isNotEmpty() }
+            val result = runCatching { NuvioSportsApi.refreshMatchesWithStatus(ctx) }.getOrNull()
                 ?: continue
-            sports = NuvioSportsApi.onlyWithStreams(fresh)
+            sportsError = result.error
+            if (!result.reachable) {
+                sports = result.matches.filter { it.sources.isNotEmpty() }
+                continue
+            }
+            val fresh = result.matches.filter { it.sources.isNotEmpty() }
+            sports = NuvioSportsApi.onlyWithStreams(ctx, fresh)
         }
     }
     // Opening a folder puts focus on its first channel.
@@ -941,6 +955,7 @@ private fun LiveTvScreen(
                         SportsScreen(
                             sports = sports,
                             loading = loading,
+                            error = sportsError,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onMatch = onMatch
                         )

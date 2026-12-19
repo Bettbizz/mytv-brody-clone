@@ -112,7 +112,17 @@ object Library {
         var playlistUrl: String
             get() = p().getString("playlist_url", "") ?: ""
             set(v) { p().edit().putString("playlist_url", v.trim()).apply(); Library.version++ }
+        /**
+         * Optional Nuvio sports addon address (the LAN service that serves `/api/matches` and
+         * `/stream/tv/...`). Empty disables the Sports tab's addon feed. Editable in Settings so the
+         * same APK works on any TV / network; defaults to the owner's current addon.
+         */
+        var nuvioSportsUrl: String
+            get() = p().getString("nuvio_sports_url", DEF_NUVIO_SPORTS_URL) ?: DEF_NUVIO_SPORTS_URL
+            set(v) { p().edit().putString("nuvio_sports_url", v.trim()).apply(); Library.version++ }
     }
+
+    const val DEF_NUVIO_SPORTS_URL = "http://192.168.3.13:7000"
 
     // ------------------------------------------------------------------ lists
 

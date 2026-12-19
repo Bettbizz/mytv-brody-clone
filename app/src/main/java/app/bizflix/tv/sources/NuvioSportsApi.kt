@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import app.bizflix.tv.data.Library
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -16,16 +17,40 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** Read-only bridge to the LAN Nuvio addon. */
+/** Read-only bridge to the (configurable) Nuvio sports addon. */
 object NuvioSportsApi {
     private const val TAG = "NuvioSports"
-    private const val BASE = "http://192.168.3.13:7000"
     private const val CACHE_FILE = "sports_matches.json"
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
     private val gson = Gson()
+
+    /** Result of a feed refresh, including whether the addon was reachable at all. */
+    data class FeedResult(
+        /** Matches to show: fresh when the addon answered, otherwise the saved cache. */
+        val matches: List<Match>,
+        val reachable: Boolean,
+        /** Human-readable reason when [reachable] is false (safe to show on screen). */
+        val error: String? = null
+    )
+
+    /** Set when the last [resolveMatch] failed because the addon itself was unreachable. */
+    @Volatile
+    var lastResolveError: String? = null
+        private set
+
+    /** Configured addon base URL (trimmed, no trailing slash). */
+    private fun base(context: Context): String = Library.Settings.nuvioSportsUrl.trim().trimEnd('/')
+
+    /** Null when [base] looks usable, otherwise the message to show on screen. */
+    private fun baseError(base: String): String? = when {
+        base.isEmpty() -> "No sports addon address set. Add it in Bizflix Settings."
+        !base.startsWith("http://") && !base.startsWith("https://") ->
+            "Sports addon address isn't a valid http(s) URL. Fix it in Bizflix Settings."
+        else -> null
+    }
 
     data class Match(
         val id: String = "",
@@ -77,43 +102,53 @@ object NuvioSportsApi {
     }
 
     /** Fetch the feed, drop yesterday's stale matches, persist the trimmed list; falls back to cache. */
-    suspend fun refreshMatches(context: Context): List<Match> = withContext(Dispatchers.IO) {
-        val net = runCatching {
-            val req = Request.Builder().url("$BASE/api/matches").get().build()
-            client.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val type = object : TypeToken<List<Match>>() {}.type
-                val parsed: List<Match> = gson.fromJson<List<Match>>(response.body?.string().orEmpty(), type).orEmpty()
-                freshOnly(parsed)
-            }
-        }.onFailure { Log.w(TAG, "match feed: ${it.message}") }.getOrNull()
+    suspend fun refreshMatches(context: Context): List<Match> = refreshMatchesWithStatus(context).matches
 
-        if (!net.isNullOrEmpty()) {
-            memory = net
-            runCatching {
-                val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
-                tmp.writeText(gson.toJson(net))
-                tmp.renameTo(File(context.filesDir, CACHE_FILE))
-            }.onFailure { Log.w(TAG, "match cache write: ${it.message}") }
-            Log.i(TAG, "feed refreshed: ${net.size} matches")
-            net
-        } else {
-            Log.w(TAG, "feed refresh failed; using cache")
-            cachedMatches(context)
+    /**
+     * Same as [refreshMatches] but also tells the caller whether the addon answered, so the UI can
+     * say "addon unreachable" clearly instead of showing a silently empty board.
+     */
+    suspend fun refreshMatchesWithStatus(context: Context): FeedResult = withContext(Dispatchers.IO) {
+        val base = base(context)
+        baseError(base)?.let { msg ->
+            Log.w(TAG, "feed skipped: $msg")
+            return@withContext FeedResult(cachedMatches(context), reachable = false, error = msg)
         }
-    }
-
-    /** Back-compat entry point without cache. */
-    suspend fun fetchMatches(): List<Match> = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder().url("$BASE/api/matches").get().build()
+        var reachable = false
+        var failure: String? = null
+        val net: List<Match>? = runCatching {
+            val req = Request.Builder().url("$base/api/matches").get().build()
             client.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyList()
+                if (!response.isSuccessful) {
+                    failure = "Sports addon answered HTTP ${response.code}."
+                    return@use null
+                }
                 val type = object : TypeToken<List<Match>>() {}.type
                 val parsed: List<Match> = gson.fromJson<List<Match>>(response.body?.string().orEmpty(), type).orEmpty()
+                reachable = true
                 freshOnly(parsed)
             }
-        }.onFailure { Log.w(TAG, "match feed: ${it.message}") }.getOrDefault(emptyList())
+        }.onFailure {
+            Log.w(TAG, "match feed: ${it.message}")
+            failure = "Sports addon unreachable (${it.javaClass.simpleName})."
+        }.getOrNull()
+
+        if (reachable) {
+            val fresh = net ?: emptyList()
+            memory = fresh
+            if (fresh.isNotEmpty()) {
+                runCatching {
+                    val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
+                    tmp.writeText(gson.toJson(fresh))
+                    tmp.renameTo(File(context.filesDir, CACHE_FILE))
+                }.onFailure { Log.w(TAG, "match cache write: ${it.message}") }
+            }
+            Log.i(TAG, "feed refreshed: ${fresh.size} matches")
+            FeedResult(fresh, reachable = true, error = null)
+        } else {
+            Log.w(TAG, "feed refresh failed (${failure ?: "unknown"}); using cache")
+            FeedResult(cachedMatches(context), reachable = false, error = failure ?: "Sports addon unreachable.")
+        }
     }
 
     /**
@@ -122,12 +157,14 @@ object NuvioSportsApi {
      * `{"streams":[]}`, which is why ~90 % of the list had nothing to play. Cached briefly so the
      * 60 s refresh does not hammer the endpoint.
      */
-    fun hasStream(matchId: String): Boolean {
+    fun hasStream(context: Context, matchId: String): Boolean {
         if (matchId.isBlank()) return false
+        val base = base(context)
+        if (baseError(base) != null) return false
         val now = System.currentTimeMillis()
         availability[matchId]?.let { (ok, at) -> if (now - at < AVAIL_TTL) return ok }
         val ok = runCatching {
-            val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(matchId, "UTF-8")}.json"
+            val url = "$base/stream/tv/nuvio_sport_${URLEncoder.encode(matchId, "UTF-8")}.json"
             val req = Request.Builder().url(url).get().build()
             // Short timeout: the service is slow for some fixtures and we only need a yes/no.
             val probe = client.newBuilder()
@@ -159,7 +196,7 @@ object NuvioSportsApi {
     }
 
     /** Keep only matches whose stream endpoint really lists a playable stream (limited parallelism). */
-    suspend fun onlyWithStreams(matches: List<Match>): List<Match> = withContext(Dispatchers.IO) {
+    suspend fun onlyWithStreams(context: Context, matches: List<Match>): List<Match> = withContext(Dispatchers.IO) {
         if (matches.isEmpty()) return@withContext matches
         val now = System.currentTimeMillis()
         // Do not probe the whole 9k fixture list: only matches that are live or kicking off around now
@@ -173,7 +210,7 @@ object NuvioSportsApi {
         val ok = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
-            candidates.map { m -> pool.submit { if (hasStream(m.id)) ok.add(m.id) } }
+            candidates.map { m -> pool.submit { if (hasStream(context, m.id)) ok.add(m.id) } }
                 .forEach { runCatching { it.get(20, TimeUnit.SECONDS) } }
         } finally {
             pool.shutdownNow()
@@ -193,12 +230,21 @@ object NuvioSportsApi {
     private val availability = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
     private const val AVAIL_TTL = 2 * 60_000L
 
-    suspend fun resolveMatch(id: String): StreamUrl? = withContext(Dispatchers.IO) {
+    suspend fun resolveMatch(context: Context, id: String): StreamUrl? = withContext(Dispatchers.IO) {
+        lastResolveError = null
+        val base = base(context)
+        baseError(base)?.let { msg ->
+            lastResolveError = msg
+            return@withContext null
+        }
         runCatching {
-            val url = "$BASE/stream/tv/nuvio_sport_${URLEncoder.encode(id, "UTF-8")}.json"
+            val url = "$base/stream/tv/nuvio_sport_${URLEncoder.encode(id, "UTF-8")}.json"
             val req = Request.Builder().url(url).get().build()
             val rows = client.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyList<Map<*, *>>()
+                if (!response.isSuccessful) {
+                    lastResolveError = "Sports addon answered HTTP ${response.code}."
+                    return@use emptyList<Map<*, *>>()
+                }
                 val root = gson.fromJson(response.body?.string().orEmpty(), Map::class.java)
                 (root["streams"] as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: emptyList()
             }
@@ -240,7 +286,10 @@ object NuvioSportsApi {
             } else {
                 pages.firstOrNull()
             }
-        }.onFailure { Log.w(TAG, "stream resolve: ${it.message}") }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "stream resolve: ${it.message}")
+            lastResolveError = "Sports addon unreachable (${it.javaClass.simpleName})."
+        }.getOrNull()
     }
 
     /** The "Support Us" donation card is not a stream. */

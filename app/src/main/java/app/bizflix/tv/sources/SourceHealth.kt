@@ -21,7 +21,9 @@ object SourceHealth {
         var fail: Int = 0,
         var avgMs: Long = 4_000,
         var lastFailAt: Long = 0,
-        var lastOkAt: Long = 0
+        var lastOkAt: Long = 0,
+        /** Consecutive failures since the last success; used for the 10 minute demotion. */
+        var streak: Int = 0
     )
 
     fun init(context: Context) {
@@ -36,7 +38,8 @@ object SourceHealth {
             fail = p?.getInt("fail_$name", 0) ?: 0,
             avgMs = p?.getLong("ms_$name", 4_000) ?: 4_000,
             lastFailAt = p?.getLong("lfail_$name", 0) ?: 0,
-            lastOkAt = p?.getLong("lok_$name", 0) ?: 0
+            lastOkAt = p?.getLong("lok_$name", 0) ?: 0,
+            streak = p?.getInt("streak_$name", 0) ?: 0
         )
     }
 
@@ -45,6 +48,7 @@ object SourceHealth {
         val e = load(name)
         e.ok = (e.ok + 1).coerceAtMost(999)
         e.lastOkAt = System.currentTimeMillis()
+        e.streak = 0
         if (elapsedMs > 0) e.avgMs = (e.avgMs * 3 + elapsedMs) / 4
         persist(name, e)
     }
@@ -54,6 +58,7 @@ object SourceHealth {
         val e = load(name)
         e.fail = (e.fail + 1).coerceAtMost(999)
         e.lastFailAt = System.currentTimeMillis()
+        e.streak = (e.streak + 1).coerceAtMost(99)
         persist(name, e)
     }
 
@@ -64,6 +69,7 @@ object SourceHealth {
             ?.putLong("ms_$name", e.avgMs)
             ?.putLong("lfail_$name", e.lastFailAt)
             ?.putLong("lok_$name", e.lastOkAt)
+            ?.putInt("streak_$name", e.streak)
             ?.apply()
     }
 
@@ -81,7 +87,10 @@ object SourceHealth {
      */
     fun isCoolingDown(name: String): Boolean {
         val e = load(name)
+        val now = System.currentTimeMillis()
+        // Two failures in a row demote a provider for 10 minutes.
+        if (e.streak >= 2 && now - e.lastFailAt < 10 * 60_000L) return true
         return e.fail >= 2 && e.fail > e.ok && e.lastFailAt > e.lastOkAt &&
-            System.currentTimeMillis() - e.lastFailAt < 15 * 60_000L
+            now - e.lastFailAt < 15 * 60_000L
     }
 }

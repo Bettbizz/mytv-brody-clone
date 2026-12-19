@@ -69,6 +69,8 @@ class SettingsActivity : ComponentActivity() {
     private var cacheLabel by mutableStateOf("…")
     private var playlistUrl by mutableStateOf(Library.Settings.playlistUrl)
     private var showUrlDialog by mutableStateOf(false)
+    private var nuvioUrl by mutableStateOf(Library.Settings.nuvioSportsUrl)
+    private var showNuvioDialog by mutableStateOf(false)
 
     // Settings -> "Channel groups": which Live TV folders and single channels are kept.
     private var showGroups by mutableStateOf(false)
@@ -199,6 +201,12 @@ class SettingsActivity : ComponentActivity() {
                         }
                     },
                     playlistUrl = playlistUrl,
+                    nuvioUrl = nuvioUrl,
+                    onEditNuvio = { showNuvioDialog = true },
+                    onResetNuvio = {
+                        Library.Settings.nuvioSportsUrl = Library.DEF_NUVIO_SPORTS_URL
+                        nuvioUrl = Library.Settings.nuvioSportsUrl
+                    },
                     onAddPlaylist = { showUrlDialog = true },
                     onClearPlaylist = {
                         Library.Settings.playlistUrl = ""
@@ -245,6 +253,41 @@ class SettingsActivity : ComponentActivity() {
                                     showUrlDialog = false
                                 }
                                 DialogButton("Cancel") { showUrlDialog = false }
+                            }
+                        }
+                    }
+                }
+                if (showNuvioDialog) {
+                    var text by remember { mutableStateOf(nuvioUrl) }
+                    Dialog(onDismissRequest = { showNuvioDialog = false }) {
+                        Column(
+                            Modifier.width(760.dp).clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1A1B20)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(16.dp))
+                                .padding(26.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text("Sports addon address", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                "Base URL of the Nuvio sports addon (e.g. http://192.168.1.20:7000). It must be reachable from this TV. Leave empty to turn the addon Sports feed off.",
+                                color = BX.Muted, fontSize = 13.sp
+                            )
+                            BasicTextField(
+                                value = text,
+                                onValueChange = { text = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                                cursorBrush = SolidColor(BX.Red),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0F1014)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 14.dp, vertical = 16.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                DialogButton("Save") {
+                                    Library.Settings.nuvioSportsUrl = text
+                                    nuvioUrl = Library.Settings.nuvioSportsUrl
+                                    showNuvioDialog = false
+                                }
+                                DialogButton("Cancel") { showNuvioDialog = false }
                             }
                         }
                     }
@@ -410,6 +453,9 @@ private fun SettingsScreen(
     onClearMyList: () -> Unit,
     onClearCache: () -> Unit,
     playlistUrl: String,
+    nuvioUrl: String,
+    onEditNuvio: () -> Unit,
+    onResetNuvio: () -> Unit,
     onAddPlaylist: () -> Unit,
     onClearPlaylist: () -> Unit,
     onOpenGroups: () -> Unit,
@@ -466,6 +512,17 @@ private fun SettingsScreen(
                 "Tick which folders and channels show up in Live TV",
                 onOpenGroups
             )
+
+            SectionLabel("Sports addon")
+            ActionRow(
+                "Sports addon address",
+                if (nuvioUrl.isBlank()) "Not set - addon Sports feed off"
+                else nuvioUrl,
+                onEditNuvio
+            )
+            if (nuvioUrl.trim() != Library.DEF_NUVIO_SPORTS_URL) {
+                ActionRow("Reset to default addon", Library.DEF_NUVIO_SPORTS_URL, onResetNuvio)
+            }
 
             SectionLabel("Kids")
             ToggleRow("Lock app to Kids section (PIN 1234)", kidsLocked, onToggleKidsLock)

@@ -134,6 +134,7 @@ fun SportsScreen(
     sports: List<NuvioSportsApi.Match>,
     loading: Boolean,
     modifier: Modifier = Modifier,
+    error: String? = null,
     onMatch: (NuvioSportsApi.Match) -> Unit
 ) {
     // The switcher opens on "Football" (a full slate) instead of "Live Now", which is often empty.
@@ -238,6 +239,25 @@ fun SportsScreen(
             }
         }
 
+        if (error != null) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF3A1418))
+                    .border(1.dp, SP_LIVE.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(error, color = Color(0xFFFFD4D4), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                if (sports.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("Showing last saved fixtures", color = SP_MUT, fontSize = 12.sp)
+                }
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
 
         if (loading) {
@@ -253,7 +273,13 @@ fun SportsScreen(
             }
         } else if (featured == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No matches right now", color = SP_MUT, fontSize = 15.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (error != null) "Sports addon unreachable" else "No matches right now", color = SP_MUT, fontSize = 15.sp)
+                    if (error != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Check the addon address in Bizflix Settings.", color = SP_MUT, fontSize = 13.sp)
+                    }
+                }
             }
         } else {
             Row(

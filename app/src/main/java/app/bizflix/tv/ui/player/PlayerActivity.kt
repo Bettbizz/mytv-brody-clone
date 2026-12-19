@@ -108,17 +108,18 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.playback.PlaybackResolver
+import app.bizflix.tv.playback.ProviderRegistry
+import app.bizflix.tv.playback.ResolveRequest
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
-import app.bizflix.tv.sources.EmbedSource
 import app.bizflix.tv.sources.LiveTvRepository
+import app.bizflix.tv.sources.LiveTvSource
 import app.bizflix.tv.sources.IntroDb
 import app.bizflix.tv.sources.SportsGoApi
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.SportsApi
-import app.bizflix.tv.sources.Source
 import app.bizflix.tv.sources.SourceHealth
-import app.bizflix.tv.sources.SourceRegistry
 import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
@@ -194,6 +195,7 @@ private data class SwitchFolder(
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(20_000)
     private val sniffer = SnifferWebView(this)
+    private val playbackResolver = PlaybackResolver()
     private val sourceCache by lazy { getSharedPreferences("bizflix_sources", MODE_PRIVATE) }
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -723,22 +725,22 @@ private data class SwitchFolder(
         val targetSeason = season
         prefetchEp = nextNum
         prefetchUrl = null
-        val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull() ?: lastSessionSource
         lifecycleScope.launch {
-            val candidates = SourceRegistry.ordered(true, remembered, lastSessionSource)
-            for (src in candidates) {
-                val streams = runCatching {
-                    withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-                        src.resolve(tmdbId, true, targetSeason, nextNum, null)
-                    }
-                }.getOrNull().orEmpty().filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
-                if (streams.isEmpty()) continue
-                val ok = firstPlayable(streams)
-                if (ok != null && prefetchEp == nextNum) {
-                    prefetchUrl = ok
-                    Log.i(TAG, "prefetched S${targetSeason}E$nextNum via ${ok.sourceName}")
-                    return@launch
-                }
+            val request = ResolveRequest(
+                tmdbId = tmdbId,
+                isSeries = true,
+                season = targetSeason,
+                episode = nextNum,
+                title = name,
+                year = year
+            )
+            val streams = runCatching {
+                playbackResolver.resolveNative(request).map { it.toStreamUrl() }
+            }.getOrDefault(emptyList())
+            val ok = firstPlayable(streams)
+            if (ok != null && prefetchEp == nextNum) {
+                prefetchUrl = ok
+                Log.i(TAG, "prefetched S${targetSeason}E$nextNum via ${ok.sourceName}")
             }
         }
     }
@@ -772,140 +774,125 @@ private data class SwitchFolder(
         mediaType = if (isSeries) "tv" else "movie"
     )
 
-    /** One answer from a source: either a direct link to try or a stream caught from an embed page. */
-    private data class Resolved(
-        val sourceName: String,
-        val streams: List<StreamUrl>,
-        val sniffed: Boolean
-    )
-
     /**
-     * Resolution strategy, modelled on what Brody's TV does:
+     * Resolution strategy: the provider chain in [ProviderRegistry].
      *
-     *  - Every source that needs the network is asked at the same time, so one slow site
-     *    (Vidly can take half a minute) never holds up the others.
-     *  - Embed pages are sniffed in the hidden WebView while those requests are still running.
-     *  - A direct link is only handed to the player after a small HTTP probe proves it is a real
-     *    video playlist, so dead links are skipped in a second instead of timing out in ExoPlayer.
-     *  - Whichever answer plays first wins; everything else is cancelled.
+     *  - Native providers (VixSrc, VidLink) are plain HTTP and tried first; every returned link
+     *    is probed so dead/HTML links are skipped in a second.
+     *  - Embed providers (CineSrc, VidFast, VidUp, VidRock) are loaded one at a time in the hidden
+     *    WebView sniffer; the first verified playlist wins.
+     *  - Live TV channels keep their playlist resolver ([LiveTvSource]).
      */
     private suspend fun resolveAndPlay(): Boolean {
         LiveTvRepository.ensureInit(this)
-        val all = (if (isSeries) SourceRegistry.seriesSources else SourceRegistry.movieSources)
-            .filter { onlySource == null || it.name.equals(onlySource, ignoreCase = true) }
-        if (all.isEmpty()) {
-            errorText.value = "No sources are configured for this title."
+        if (isLiveSession) return resolveLiveAndPlay()
+
+        val filter: Set<String>? = onlySource?.let { src ->
+            ProviderRegistry.providers
+                .filter { it.id.equals(src, true) || it.displayName.equals(src, true) }
+                .map { it.id }
+                .toSet()
+                .ifEmpty { setOf(src.lowercase()) }
+        }
+        val request = ResolveRequest(
+            tmdbId = tmdbId,
+            isSeries = isSeries,
+            season = season,
+            episode = episode,
+            title = name,
+            year = year,
+            queryOverride = queryOverride
+        )
+        log("Looking for \u201C$name\u201D")
+
+        // 1) Native providers: fast, no WebView, verified before playback.
+        val natives = if (tmdbId > 0) {
+            runCatching {
+                playbackResolver.resolveNative(request, filter) { provider ->
+                    Log.i(TAG, "Trying native provider ${provider.id}")
+                }
+            }.getOrDefault(emptyList())
+        } else emptyList()
+        if (natives.isNotEmpty()) {
+            val ordered = natives.sortedByDescending { qualityRank(it.quality) }
+            log("${ordered.first().source}: ${ordered.size} link(s), checking.")
+            val playable = firstPlayable(ordered.map { it.toStreamUrl() })
+            if (playable != null) {
+                log("Trying ${playable.sourceName}.")
+                val ok = attemptPlay(playable, ATTEMPT_TIMEOUT_MS)
+                if (ok) {
+                    rememberSource(playable.sourceName)
+                    return true
+                }
+            }
+            // The native provider answered but nothing played: record the failure and fall back.
+            ordered.firstOrNull()?.source?.let { SourceHealth.failure(it) }
+            playbackResolver.invalidate(request)
+        }
+
+        // 2) Embed providers, one hidden-WebView sniff each, in health-aware order.
+        val embeds = playbackResolver.embedChain(filter)
+        if (embeds.isEmpty()) {
+            errorText.value = if (tmdbId <= 0) "No sources are configured for this title." else "Not on BIZFLIX yet."
             return false
         }
-
-        // The source that worked for this title last time goes first; for series this is
-        // remembered across ALL episodes (keyed by series id).
-        val remembered = runCatching { sourceCache.getString(cacheKey(), null) }.getOrNull()
-        val session = lastSessionSource
-        // Live zaps only need the playlist source; title-source health ordering doesn't apply.
-        val sources = if (isLiveSession) all.filter { it.name == "LiveTV" }
-                      else SourceRegistry.ordered(isSeries, remembered, session)
-
-        log("Looking for “$name”")
-
-        // Template embed pages are free to build, so the sniffer can start straight away.
-        val pages = Channel<StreamUrl>(Channel.UNLIMITED)
-        sources.filterIsInstance<EmbedSource>().forEach { source ->
-            runCatching {
-                source.resolve(tmdbId, isSeries, season, episode, queryOverride).firstOrNull()
-            }.getOrNull()?.let { pages.trySend(it) }
-        }
-
-        val won = try {
-            channelFlow {
-                // Network resolvers, all in flight together.
-                launch(Dispatchers.IO) {
-                    try {
-                        for (source in sources.filter { it !is EmbedSource }) {
-                            val streams = resolveSafely(source)
-                            val direct = streams.filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
-                            // Non-direct answers stay available as fallbacks even when this
-                            // source also produced a direct link.
-                            streams.filter { it !in direct }.forEach { pages.send(it) }
-                            if (direct.isEmpty()) {
-                                Log.i(TAG, "${source.name}: no direct link")
-                            } else {
-                                send(Resolved(source.name, direct, sniffed = false))
-                            }
-                        }
-                    } finally {
-                        pages.close()
-                    }
-                }
-
-                // The embed pages are read one at a time, as soon as each one is known.
-                launch {
-                    val deadline = System.currentTimeMillis() + SNIFF_BUDGET_MS
-                    for (page in pages) {
-                        val remaining = deadline - System.currentTimeMillis()
-                        if (remaining <= 1_500) {
-                            Log.i(TAG, "no time left for more embed pages")
-                            break
-                        }
-                        log("Scanning ${page.sourceName} for a stream…")
-                        val caught = sniff(page, minOf(SNIFF_TIMEOUT_MS, remaining))
-                        sniffer.stop()
-                        if (caught != null) {
-                            log("Found a stream on ${page.sourceName}")
-                            send(Resolved(page.sourceName, listOf(caught), sniffed = true))
-                        } else {
-                            log("${page.sourceName}: no stream on the page")
-                        }
-                    }
-                }
-            }.first { resolved ->
-                if (resolved.streams.isEmpty()) return@first false
-
-                val candidate = if (resolved.sniffed || resolved.sourceName == remembered || resolved.sourceName == lastSessionSource) {
-                    // Sniffed streams are already real video; a remembered/session source played before.
-                    resolved.streams.first()
-                } else {
-                    log("${resolved.sourceName}: ${resolved.streams.size} link(s), checking…")
-                    firstPlayable(resolved.streams)
-                }
-                if (candidate == null) {
-                    log("${resolved.sourceName}: its links were not video")
-                    return@first false
-                }
-
-                log("Trying ${candidate.sourceName}…")
-                val ok = attemptPlay(candidate, ATTEMPT_TIMEOUT_MS)
-                if (ok) rememberSource(candidate.sourceName)
-                ok
+        for (provider in embeds) {
+            val started = System.currentTimeMillis()
+            val pages = runCatching { playbackResolver.resolveEmbedPage(provider, request) }
+                .getOrDefault(emptyList())
+            if (pages.isEmpty()) {
+                Log.i(TAG, "${provider.displayName}: no embed page")
+                continue
             }
-            true
-        } catch (e: NoSuchElementException) {
-            false
-        } catch (e: Exception) {
-            Log.e(TAG, "resolution failed", e)
-            false
+            val page = pages.first().toStreamUrl()
+            log("Scanning ${provider.displayName} for a stream.")
+            var caught = sniff(page, provider.timeoutMs.coerceAtMost(22_000L))
+            if (caught == null && provider.id == "vidup") {
+                // VidUp sometimes needs a second load (slow player bootstrap).
+                sniffer.stop()
+                log("${provider.displayName}: no stream, retrying.")
+                caught = sniff(page, 22_000L)
+            }
+            sniffer.stop()
+            val elapsed = System.currentTimeMillis() - started
+            if (caught == null) {
+                log("${provider.displayName}: no stream on the page")
+                playbackResolver.reportEmbedResult(provider, false)
+                continue
+            }
+            log("Found a stream on ${provider.displayName}")
+            val stream = caught.copy(sourceName = provider.displayName)
+            val ok = attemptPlay(stream, ATTEMPT_TIMEOUT_MS)
+            if (ok) {
+                playbackResolver.reportEmbedResult(provider, true, elapsed)
+                rememberSource(provider.displayName)
+                return true
+            }
+            playbackResolver.reportEmbedResult(provider, false)
         }
-
         sniffer.stop()
-        if (!won) {
-            errorText.value = "Not on BIZFLIX yet."
-        }
-        return won
+        errorText.value = "Not on BIZFLIX yet."
+        return false
     }
 
-    private suspend fun resolveSafely(source: Source): List<StreamUrl> {
-        val started = System.currentTimeMillis()
-        val out = runCatching {
+    /** Live TV channels: playlist lookup only; title providers do not apply. */
+    private suspend fun resolveLiveAndPlay(): Boolean {
+        val streams = runCatching {
             withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-                source.resolve(tmdbId, isSeries, season, episode, queryOverride)
+                LiveTvSource().resolve(tmdbId, isSeries, season, episode, queryOverride)
             }
-        }.getOrNull().orEmpty()
-        if (!isLiveSession) {
-            if (out.isEmpty()) SourceHealth.failure(source.name)
-            else SourceHealth.success(source.name, System.currentTimeMillis() - started)
+        }.getOrNull().orEmpty().filter { it.isDirect || DirectResolver.isDirectUrl(it.url) }
+        val playable = firstPlayable(streams)
+        if (playable == null) {
+            errorText.value = "Not on BIZFLIX yet."
+            return false
         }
-        return out
+        log("Trying ${playable.sourceName}.")
+        return attemptPlay(playable, ATTEMPT_TIMEOUT_MS)
     }
+
+    private fun qualityRank(quality: String): Int =
+        quality.filter { it.isDigit() }.toIntOrNull() ?: 0
 
     /**
      * Probes every candidate in parallel and returns the first that really answers like video.
