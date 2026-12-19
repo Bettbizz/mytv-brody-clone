@@ -1,5 +1,6 @@
 package app.bizflix.tv.ui.browse
 
+import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -62,6 +63,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -194,9 +197,8 @@ fun ImmersiveBrowseScreen(
         val focus = pendingFocus ?: return@LaunchedEffect
         val h = focus.hero
         if (focusedHero == null) focusedHero = h else { delay(FOCUS_SETTLE_MS); focusedHero = h }
-        // Never derive this from the current focus after the delay. The candidate owns the row
-        // that produced the tile, so a later focus event cannot make another row move the backdrop.
-        if (focus.rowId in BACKDROP_ROWS) selectedBackdropUrl = h.backdropUrl
+        // Keep the billboard backdrop fixed while browsing: swapping the full-screen bitmap on
+        // every tile focus cost this TV seconds per move. The title/logo/description still update.
     }
 
     // On section change: default the billboard to Trending, jump to the top, focus the first tile.
@@ -254,13 +256,19 @@ fun ImmersiveBrowseScreen(
         }
 
         // ---------- backdrop ----------
-        // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
-        // 1 GB TV ~60% CPU just sitting on Home. A hard swap (Coil crossfade is disabled globally)
-        // is far lighter than a full-screen Crossfade, which composed two bitmaps every transition.
+        // Fixed per section; see the focus effect above. Keeps idle/focus browsing responsive.
         val backdropUrl = selectedBackdropUrl
         if (backdropUrl != null) {
+            val ctx = LocalContext.current
+            val backdropRequest = remember(backdropUrl, ctx) {
+                ImageRequest.Builder(ctx)
+                    .data(backdropUrl)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = backdropUrl,
+                model = backdropRequest,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
@@ -856,11 +864,10 @@ private fun TileView(
                 if (state.isFocused) onFocusHero(tile.hero)
             }
             .clickable(onClick = tile.onClick)
-            // White selection ring: the old red ring blended into the red tile/hero accents and
-            // was easy to miss from the sofa.
+            // Selection ring: bold red on the focused tile, thin white on the rest.
             .border(
                 width = if (focused) 5.dp else 0.dp,
-                color = Color.White,
+                color = if (focused) BX.Red else Color.White,
                 shape = RoundedCornerShape(10.dp)
             )
             .clip(RoundedCornerShape(8.dp))
@@ -896,8 +903,16 @@ private fun TileView(
                 }
             }
         } else if (!model.isNullOrBlank()) {
+            val ctx = LocalContext.current
+            val posterRequest = remember(model, ctx) {
+                ImageRequest.Builder(ctx)
+                    .data(model)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = model,
+                model = posterRequest,
                 contentDescription = tile.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop

@@ -265,7 +265,18 @@ class TmdbApi {
     ) : java.io.Serializable
 
     @Suppress("UNCHECKED_CAST")
-    fun extra(id: Int, isTv: Boolean): Extra? = try {
+    fun extra(id: Int, isTv: Boolean): Extra? {
+        val key = "${if (isTv) "tv" else "movie"}:$id"
+        extraCache[key]?.let { return it }
+        val e = loadExtra(id, isTv) ?: return null
+        extraCache[key] = e
+        return e
+    }
+
+    private val extraCache = java.util.concurrent.ConcurrentHashMap<String, Extra>()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun loadExtra(id: Int, isTv: Boolean): Extra? = try {
         val url = "https://api.themoviedb.org/3/${if (isTv) "tv" else "movie"}/$id?api_key=$apiKey&language=en-US"
         val m = getCachedOrFetch<Map<String, Any>>(url, object : TypeToken<Map<String, Any>>() {}.type)
         val runtime = (m["runtime"] as? Number)?.toInt()
