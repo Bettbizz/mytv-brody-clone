@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import app.bizflix.tv.sources.SportsApi
 import app.bizflix.tv.sources.SportsApi.Headline
 import app.bizflix.tv.sources.SportsApi.Match
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.MainActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -101,11 +102,9 @@ class SportsActivity : ComponentActivity() {
 private fun SportsBoardScreen(headlines: List<Headline>?, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(48.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            DrawIcon(Ic.Back, 26.dp, BX.Ink)
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Text("Sports Board", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("Back", color = BX.Muted, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onBack))
         }
         Spacer(Modifier.height(22.dp))
         when {
@@ -122,14 +121,11 @@ private fun SportsBoardScreen(headlines: List<Headline>?, onBack: () -> Unit) {
 
 @Composable
 private fun HeadlineRow(h: Headline) {
-    var focused by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) BX.PanelHi else BX.Panel)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = { })
+            .background(BX.Panel)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(h.title, color = BX.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -148,11 +144,9 @@ private fun HeadlineRow(h: Headline) {
 private fun LiveSportsScreen(matches: List<Match>?, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(48.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            DrawIcon(Ic.Back, 26.dp, BX.Ink)
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Text("Live Sports", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("Back", color = BX.Muted, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onBack))
         }
         Spacer(Modifier.height(22.dp))
         when {

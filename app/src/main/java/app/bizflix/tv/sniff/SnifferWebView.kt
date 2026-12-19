@@ -38,6 +38,8 @@ class SnifferWebView(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val seen = ConcurrentHashMap.newKeySet<String>()
     private var landingHost: String? = null
+    /** Lean mode: let the page's own player run untouched (no injected auto-click/scans). */
+    private var leanMode = false
 
     fun onFound(callback: (StreamUrl) -> Unit) {
         onFoundCallback = callback
@@ -86,8 +88,9 @@ class SnifferWebView(private val context: Context) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun load(url: String, wrapReferrer: String? = null) {
+    fun load(url: String, wrapReferrer: String? = null, lean: Boolean = false) {
         val wv = webView ?: return
+        leanMode = lean
         val headers = HashMap<String, String>()
         wrapReferrer?.let { headers["Referer"] = it }
         headers["User-Agent"] = USER_AGENT
@@ -140,6 +143,7 @@ class SnifferWebView(private val context: Context) {
         webView = null
         seen.clear()
         onFoundCallback = null
+        leanMode = false
     }
 
     private fun report(url: String, how: String) {
@@ -174,7 +178,10 @@ class SnifferWebView(private val context: Context) {
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
-            view?.let { injectSnifferJS(it) }
+            // VidUp (lean mode) runs a heavy anti-bot VM; injecting extra JS or auto-clicking
+            // makes it many times slower on this TV. Its own player auto-plays and the network
+            // interceptor already catches the .m3u8 manifest.
+            if (!leanMode) view?.let { injectSnifferJS(it) }
         }
 
         override fun shouldInterceptRequest(
@@ -183,7 +190,23 @@ class SnifferWebView(private val context: Context) {
         ): WebResourceResponse? {
             val url = request?.url?.toString() ?: return null
             if (killAds(url)) return emptyAdResponse()
-            Log.d(TAG, "req: $url")
+            if (leanMode) {
+                val lower = url.lowercase()
+                val path = lower.substringBefore('?')
+                // Skip decorative/analytics traffic so the TV spends its CPU on the player.
+                if (lower.contains("wsrv.nl") || lower.contains("image.tmdb.org") ||
+                    lower.contains("flagsapi.com") || lower.contains("cloudflareinsights") ||
+                    lower.contains("umami.vidup.to") || lower.contains("gstatic.com/cv") ||
+                    lower.contains("gstatic.com/cast") || lower.contains("cloudflare-terms-of-service")
+                ) return emptyResource("application/javascript")
+                if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+                    path.endsWith(".webp") || path.endsWith(".gif") || path.endsWith(".ico")
+                ) return emptyResource("image/png")
+                if (path.endsWith(".woff2") || path.endsWith(".woff") || path.endsWith(".ttf") ||
+                    path.endsWith(".css")
+                ) return emptyResource(if (path.endsWith(".css")) "text/css" else "font/woff2")
+            }
+            if (!leanMode) Log.d(TAG, "req: $url")
             if (url.contains(".m3u8", true) || url.contains(".mp4", true)) report(url, "network")
             return null
         }
@@ -221,6 +244,9 @@ class SnifferWebView(private val context: Context) {
 
     private fun emptyAdResponse(): WebResourceResponse =
         WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun emptyResource(mime: String): WebResourceResponse =
+        WebResourceResponse(mime, "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun injectSnifferJS(view: WebView) {
         val js = """

@@ -48,6 +48,7 @@ import coil.compose.AsyncImage
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.details.DetailsActivity
 import app.bizflix.tv.ui.putTitle
 import app.bizflix.tv.ui.theme.BX
@@ -115,9 +116,7 @@ private fun SearchScreen(
 
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(horizontal = 40.dp, vertical = 28.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                DrawIcon(Ic.Back, 24.dp, BX.Ink)
-            }
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(16.dp))
             Text("Search", color = BX.Ink, fontSize = 28.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.width(24.dp))

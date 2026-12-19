@@ -6,7 +6,7 @@ import app.bizflix.tv.tmdb.Title
 enum class TileKind { LANDSCAPE, POSTER, TOP10, CHANNEL, HUB }
 
 /** Sections switched by the left sidebar. */
-enum class Section { HOME, MOVIES, SERIES, ANIMATION, KIDS, LIVE, LIST }
+enum class Section { HOME, MOVIES, SERIES, LIVE, LIST }
 
 /** What the billboard shows while a tile has focus. */
 data class Hero(
@@ -59,9 +59,7 @@ class Actions(
     val openLiveSports: () -> Unit = {},
     val openSettings: () -> Unit = {},
     val openCatalog: (isTv: Boolean) -> Unit = {},
-    val openChannels247: () -> Unit = {},
-    /** Opens the Live TV hub already filtered to the 24/7 Kids channels. */
-    val openKids247: () -> Unit = {}
+    val openChannels247: () -> Unit = {}
 )
 
 private val WS = Regex("\\s+")

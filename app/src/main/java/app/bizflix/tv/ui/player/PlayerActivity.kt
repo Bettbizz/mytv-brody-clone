@@ -124,6 +124,7 @@ import app.bizflix.tv.sources.StreamUrl
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.MainActivity
+import app.bizflix.tv.ui.BrandIntroOverlay
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
@@ -206,6 +207,9 @@ private data class SwitchFolder(
 
     // ---- UI state (written by player/resolver, read by Compose)
     private val phase = mutableStateOf(Phase.RESOLVING)
+    /** Netflix-style "b" sting at the start of a movie/series (once per PlayerActivity). */
+    private val brandIntro = mutableStateOf(false)
+    private var brandIntroShown = false
     private val status = mutableStateOf("Starting…")
     private val errorText = mutableStateOf("")
     private val titleText = mutableStateOf("")
@@ -616,6 +620,10 @@ private data class SwitchFolder(
     private fun start() {
         refreshBudget = 2
         subsDefaultApplied = false
+        if (!brandIntroShown && tmdbId > 0 && !isLiveSession && !isReplaySession && !isNuvioSport) {
+            brandIntroShown = true
+            brandIntro.value = true
+        }
         stallRecoveries = 0
         decoderRecoveries = 0
         bufferingSince = 0L
@@ -846,13 +854,10 @@ private data class SwitchFolder(
             }
             val page = pages.first().toStreamUrl()
             log("Scanning ${provider.displayName} for a stream.")
-            var caught = sniff(page, provider.timeoutMs.coerceAtMost(22_000L))
-            if (caught == null && provider.id == "vidup") {
-                // VidUp sometimes needs a second load (slow player bootstrap).
-                sniffer.stop()
-                log("${provider.displayName}: no stream, retrying.")
-                caught = sniff(page, 22_000L)
-            }
+            // VidUp runs its own heavy protected player; sniffer stays out of its way (lean mode)
+            // and gets one longer attempt instead of a retry that doubles the wait.
+            val lean = provider.id == "vidup"
+            val caught = sniff(page, provider.timeoutMs.coerceAtMost(45_000L), lean)
             sniffer.stop()
             val elapsed = System.currentTimeMillis() - started
             if (caught == null) {
@@ -1083,11 +1088,11 @@ private data class SwitchFolder(
         }
     }
 
-    private suspend fun sniff(embed: StreamUrl, timeoutMs: Long): StreamUrl? {
+    private suspend fun sniff(embed: StreamUrl, timeoutMs: Long, lean: Boolean = false): StreamUrl? {
         val first = CompletableDeferred<StreamUrl?>()
         sniffer.onFound { found -> if (!first.isCompleted) first.complete(found) }
         sniffer.attachTo(window.decorView as ViewGroup)
-        sniffer.load(embed.url, wrapReferrer = embed.referer)
+        sniffer.load(embed.url, wrapReferrer = embed.referer, lean = lean)
         return withTimeoutOrNull(timeoutMs) { first.await() }
     }
 
@@ -2203,6 +2208,9 @@ private data class SwitchFolder(
                         Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 22.dp)
                     )
                 }
+            }
+            if (brandIntro.value && !pipMode.value) {
+                BrandIntroOverlay(onFinished = { brandIntro.value = false })
             }
         }
     }

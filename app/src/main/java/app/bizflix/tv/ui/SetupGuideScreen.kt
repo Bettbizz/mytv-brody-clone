@@ -66,12 +66,11 @@ private val GUIDE_PAGES = listOf(
         )
     ),
     GuidePage(
-        title = "Playlists, groups & kids",
+        title = "Playlists & groups",
         subtitle = "Make it yours.",
         points = listOf(
             "Add your own M3U or Xtream playlist in Settings > Live TV playlist.",
             "Use Channel groups to hide folders or channels you don't watch.",
-            "Kids lock (PIN 1234) keeps the app in the Kids section.",
             "Reopen this guide any time from Settings > Show setup guide."
         )
     )

@@ -37,8 +37,6 @@ import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.browse.Actions
 import app.bizflix.tv.ui.browse.Hero
 import app.bizflix.tv.ui.browse.ImmersiveBrowseScreen
-import app.bizflix.tv.ui.browse.KidsBedtime
-import app.bizflix.tv.ui.browse.KidsLock
 import app.bizflix.tv.ui.browse.RowSpec
 import app.bizflix.tv.ui.browse.Section
 import app.bizflix.tv.ui.browse.Tile
@@ -64,7 +62,6 @@ private var launchLogoShown = false
 class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
-    private var kidsDebugReceiver: BroadcastReceiver? = null
     private val guideVisible = mutableStateOf(false)
     private val launchVisible = mutableStateOf(false)
 
@@ -74,9 +71,6 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         // Init on-device library and the bundled Live TV playlists.
         Library.init(this)
         LiveTvRepository.init(this)
-        KidsBedtime.init(this)
-        KidsLock.init(this)
-        registerKidsDebugReceiver()
 
         // First-run guide: show once after install, or when reopened from Settings.
         val prefs = Library.prefsRef()
@@ -112,62 +106,48 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
             openDetails = { title -> openDetails(title) },
             play = { title, season, episode -> playTitle(title, season, episode) },
             playLive = { provider, index, name -> playLive(provider, index, name) },
-            search = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SearchActivity::class.java))
-            },
-            openLiveHub = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, Channels247Activity::class.java))
-            },
-            openLiveChannels = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, LiveChannelsActivity::class.java))
-            },
+            search = { startActivity(Intent(this, SearchActivity::class.java)) },
+            openLiveHub = { startActivity(Intent(this, Channels247Activity::class.java)) },
+            openLiveChannels = { startActivity(Intent(this, LiveChannelsActivity::class.java)) },
             openSportsBoard = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD"))
+                startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "SPORTS_BOARD"))
             },
             openLiveSports = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS"))
+                startActivity(Intent(this, SportsActivity::class.java).putExtra("mode", "LIVE_SPORTS"))
             },
-            openSettings = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, SettingsActivity::class.java))
-            },
+            openSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
             openCatalog = { isTv ->
-                if (!KidsLock.isLocked(this)) {
-                    startActivity(
-                        Intent(this, CatalogActivity::class.java)
-                            .putExtra("type", if (isTv) "tv" else "movie")
-                    )
-                }
-            },
-            openChannels247 = {
-                if (!KidsLock.isLocked(this)) startActivity(Intent(this, Channels247Activity::class.java))
-            },
-            openKids247 = {
                 startActivity(
-                    Intent(this, Channels247Activity::class.java)
-                        .putExtra("genre", "Kids")
-                        .putExtra("kidsOnly", true)
+                    Intent(this, CatalogActivity::class.java)
+                        .putExtra("type", if (isTv) "tv" else "movie")
                 )
-            }
+            },
+            openChannels247 = { startActivity(Intent(this, Channels247Activity::class.java)) }
         )
 
         setContent {
             MaterialTheme {
-                when {
-                    launchVisible.value -> LaunchLogoScreen(
-                        onDone = { launchVisible.value = false }
-                    )
-                    guideVisible.value -> SetupGuideScreen(
-                        onDone = {
-                            Library.prefsRef().edit().putBoolean("guide_seen", true).apply()
-                            guideVisible.value = false
-                        }
-                    )
-                    else -> BizflixApp(
-                        tmdb = tmdb,
-                        actions = actions,
-                        initialCached = cachedHome,
-                        onExit = { finish() }
-                    )
+                // Compose Home underneath the launch mark/guide so rows and images are already
+                // loading while the "b" builds; dismissing the overlay reveals a filled Home.
+                Box(Modifier.fillMaxSize()) {
+                    if (guideVisible.value) {
+                        SetupGuideScreen(
+                            onDone = {
+                                Library.prefsRef().edit().putBoolean("guide_seen", true).apply()
+                                guideVisible.value = false
+                            }
+                        )
+                    } else {
+                        BizflixApp(
+                            tmdb = tmdb,
+                            actions = actions,
+                            initialCached = cachedHome,
+                            onExit = { finish() }
+                        )
+                    }
+                    if (launchVisible.value) {
+                        LaunchLogoScreen(onDone = { launchVisible.value = false })
+                    }
                 }
             }
         }
@@ -183,37 +163,6 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
             prefs.edit().putBoolean("guide_requested", false).apply()
             guideVisible.value = true
         }
-    }
-
-    override fun onDestroy() {
-        kidsDebugReceiver?.let { runCatching { unregisterReceiver(it) } }
-        kidsDebugReceiver = null
-        super.onDestroy()
-    }
-
-    /** Receives `am broadcast -a app.bizflix.tv.DEBUG_KIDS_BEDTIME ...` for bedtime testing. */
-    private fun registerKidsDebugReceiver() {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    KidsBedtime.ACTION_DEBUG -> KidsBedtime.onDebugBroadcast(this@MainActivity, intent)
-                    KidsLock.ACTION_DEBUG -> KidsLock.onDebugBroadcast(this@MainActivity, intent)
-                }
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(KidsBedtime.ACTION_DEBUG)
-            addAction(KidsLock.ACTION_DEBUG)
-        }
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
-            )
-        }.onSuccess { kidsDebugReceiver = receiver }
-            .onFailure { Log.w("BizflixKids", "kids debug receiver NOT registered", it) }
     }
 
     private fun openDetails(title: Title) {
@@ -265,9 +214,8 @@ private fun BizflixApp(
     initialCached: List<CachedRow>,
     onExit: () -> Unit
 ) {
-    val kidsLocked by KidsLock.locked.collectAsState()
     val context = LocalContext.current.applicationContext
-    var section by remember { mutableStateOf(if (KidsLock.locked.value) Section.KIDS else Section.HOME) }
+    var section by remember { mutableStateOf(Section.HOME) }
     var cachedRows by remember { mutableStateOf(initialCached) }
     var homeReady by remember { mutableStateOf(HomeCache.hasSection(initialCached, Section.HOME)) }
     var sectionLoading by remember { mutableStateOf(false) }
@@ -278,16 +226,8 @@ private fun BizflixApp(
 
     // BACK belongs to the app, never to the launcher: inside a section it returns Home, and
     // at Home it does nothing. The sidebar's Exit item is the only way to close the app.
-    LaunchedEffect(kidsLocked) {
-        if (kidsLocked) section = Section.KIDS
-    }
-
     BackHandler {
-        if (kidsLocked) {
-            section = Section.KIDS
-        } else if (section != Section.HOME) {
-            section = Section.HOME
-        }
+        if (section != Section.HOME) section = Section.HOME
     }
 
     // Any library change (mark watched, add to list) rebuilds the local rows.
@@ -312,9 +252,7 @@ private fun BizflixApp(
     // Other sections load only when opened. A cached section shows at once; a cold section waits
     // for its full row set so rows never appear one by one.
     LaunchedEffect(section) {
-        if (section != Section.MOVIES && section != Section.SERIES &&
-            section != Section.ANIMATION && section != Section.KIDS
-        ) return@LaunchedEffect
+        if (section != Section.MOVIES && section != Section.SERIES) return@LaunchedEffect
         val hasCache = HomeCache.hasSection(cachedRows, section)
         if (!hasCache) sectionLoading = true
         val fresh = withContext(Dispatchers.IO) {
@@ -381,14 +319,11 @@ private fun BizflixApp(
             rows = shownRows,
             loading = sectionLoading || liveLoading || !homeReady,
             actions = actions,
-            kidsLocked = kidsLocked,
             onSection = { sec ->
-                if (!kidsLocked || sec == Section.KIDS) {
-                    when (sec) {
-                        Section.MOVIES -> actions.openCatalog(false)
-                        Section.SERIES -> actions.openCatalog(true)
-                        else -> section = sec
-                    }
+                when (sec) {
+                    Section.MOVIES -> actions.openCatalog(false)
+                    Section.SERIES -> actions.openCatalog(true)
+                    else -> section = sec
                 }
             },
             onExit = onExit
@@ -475,68 +410,8 @@ private suspend fun fetchSectionRows(tmdb: TmdbApi, section: Section): List<Cach
                 row("airing", "Currently Airing", airing.await(), setOf(Section.SERIES))
             )
         }
-        Section.ANIMATION -> {
-            val movies = async { fetch { tmdb.moviesByGenre(16) } }
-            val series = async { fetch { tmdb.seriesByGenre(16) } }
-            listOfNotNull(
-                row("animation_movies", "Animation Films", movies.await(), setOf(Section.ANIMATION)),
-                row("animation_series", "Animated Series", series.await(), setOf(Section.ANIMATION))
-            )
-        }
-        Section.KIDS -> {
-            val rawMovies = async { fetch { tmdb.kidsMovies() } }
-            val rawSeries = async { fetch { tmdb.kidsSeries() } }
-            val safeKidsMovies = kidsSafe(rawMovies.await())
-            val safeKidsSeries = kidsSafe(rawSeries.await())
-            val allKids = (safeKidsMovies + safeKidsSeries).distinctBy { "${it.isTv}:${it.id}" }
-            fun kidsWith(vararg genres: String): List<Title> = allKids.filter { title ->
-                title.genreNames.any { genre -> genres.any { it.equals(genre, ignoreCase = true) } }
-            }
-            val kidsAnimation = kidsWith("Animation")
-            val kidsComedy = kidsWith("Comedy")
-            val kidsAdventure = kidsWith("Adventure", "Fantasy")
-            // Calm picks for winding down: animation-first, no peril/adventure/crime tones.
-            val calmBlocked = setOf(
-                "action", "adventure", "action & adventure", "crime", "thriller", "horror",
-                "war", "war & politics", "romance", "mystery", "drama"
-            )
-            val bedtime = allKids.filter { title ->
-                val genres = title.genreNames.map { it.lowercase() }.toSet()
-                "animation" in genres && genres.none { it in calmBlocked }
-            }.ifEmpty { kidsAnimation }.take(12)
-            listOfNotNull(
-                row("kids_movies", "Kids Movies", safeKidsMovies, setOf(Section.KIDS)),
-                row("kids_series", "Kids Series", safeKidsSeries, setOf(Section.KIDS)),
-                row("kids_animation", "Animation for Kids", kidsAnimation, setOf(Section.KIDS)),
-                row("kids_comedy", "Family Comedies", kidsComedy, setOf(Section.KIDS)),
-                row("kids_adventure", "Adventures", kidsAdventure, setOf(Section.KIDS)),
-                row("kids_bedtime", "Bedtime Picks", bedtime, setOf(Section.KIDS))
-            )
-        }
         else -> emptyList()
     }
-}
-
-private fun kidsSafe(titles: List<Title>): List<Title> = titles.filter(::isKidsSafe)
-
-/**
- * TMDB's Family genre is not a sufficient safety boundary by itself: live-action
- * family dramas such as "Paper Tiger" are not children's content. Animation with a
- * kids genre is safe unless it carries a mature genre; live-action must be explicitly
- * Family/Kids and must not be Drama.
- */
-private fun isKidsSafe(title: Title): Boolean {
-    val genres = title.genreNames.map { it.lowercase() }.toSet()
-    if (genres.isEmpty()) return false
-    val blocked = setOf(
-        "crime", "thriller", "horror", "war", "war & politics",
-        "action", "action & adventure", "romance", "mystery"
-    )
-    if (genres.any { it in blocked }) return false
-    val animation = "animation" in genres
-    if (!animation && "drama" in genres) return false
-    if (!animation && "family" !in genres && "kids" !in genres) return false
-    return genres.any { it in setOf("family", "kids", "animation", "comedy", "fantasy", "adventure") }
 }
 
 

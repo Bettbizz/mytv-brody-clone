@@ -128,43 +128,10 @@ fun ImmersiveBrowseScreen(
     actions: Actions,
     onSection: (Section) -> Unit,
     onExit: () -> Unit,
-    modifier: Modifier = Modifier,
-    kidsLocked: Boolean = false
+    modifier: Modifier = Modifier
 ) {
+    // Animation and Kids sections were removed; the animation filters live in Browse.
     val visibleRows = remember(rows, section) { rows.filter { section in it.sections } }
-    if (section == Section.KIDS) {
-        KidsStoryScreen(rows = visibleRows, loading = loading, onSection = onSection, onSearch = actions.search,
-            onChannels247 = actions.openChannels247, onKids247 = actions.openKids247,
-            onSettings = actions.openSettings, onExit = onExit, locked = kidsLocked,
-            modifier = modifier)
-        return
-    }
-    // Animation filters use structured TMDB metadata (media type, original language,
-    // genres) instead of guessing from prose. Kids uses the Story Trails screen.
-    val filterLabels = when (section) {
-        Section.ANIMATION -> listOf("ALL", "FILMS", "SERIES", "ANIME", "FAMILY", "COMEDY", "ADVENTURE")
-        else -> emptyList()
-    }
-    var selectedFilter by remember(section) { mutableStateOf(filterLabels.firstOrNull().orEmpty()) }
-    val screenRows = remember(visibleRows, selectedFilter) {
-        if (selectedFilter.isBlank() || selectedFilter == "ALL") visibleRows
-        else visibleRows.mapNotNull { row ->
-            val matching = row.tiles.filter { tile ->
-                val hero = tile.hero
-                val genres = hero.genres.map { it.lowercase() }.toSet()
-                when (selectedFilter) {
-                    "FILMS" -> !hero.isTv
-                    "SERIES" -> hero.isTv
-                    "ANIME" -> hero.originalLanguage.equals("ja", ignoreCase = true)
-                    "FAMILY" -> "family" in genres || "kids" in genres
-                    "COMEDY" -> "comedy" in genres
-                    "ADVENTURE" -> "adventure" in genres || "action & adventure" in genres || "fantasy" in genres
-                    else -> true
-                }
-            }
-            if (matching.isEmpty()) null else row.copy(tiles = matching)
-        }
-    }
 
     // Default billboard art = a Trending title (not Continue Watching). The billboard slowly
     // rotates through trending titles until the user starts scrolling the rows.
@@ -223,13 +190,9 @@ fun ImmersiveBrowseScreen(
     // seconds stalled the main thread for ~2 s each time. The billboard now only changes when the
     // viewer moves focus between titles/rows, which keeps idle Home quiet and responsive.
 
-    val motion = section == Section.ANIMATION
-    val kids = section == Section.KIDS
     BoxWithConstraints(
         modifier.fillMaxSize().background(
-            if (motion) Brush.linearGradient(listOf(Color(0xFF100B2C), Color(0xFF171638), Color(0xFF070A18)))
-            else if (kids) Brush.linearGradient(listOf(Color(0xFF071A35), Color(0xFF102C4A), Color(0xFF071522)))
-            else Brush.linearGradient(listOf(BX.Bg, BX.Bg))
+            Brush.linearGradient(listOf(BX.Bg, BX.Bg))
         )
     ) {
         val compact = maxHeight < 620.dp
@@ -238,22 +201,7 @@ fun ImmersiveBrowseScreen(
         val edge = rail + rowEdge
         val topPad = if (compact) 22.dp else 34.dp
         val billboardTop = topPad
-    val special = motion || kids
-    val rowsTop = if (special) {
-        // Reserve a real band below the hero actions for the filter strip. Previously the strip
-        // was positioned over the Play / More Info buttons because it shared their billboard
-        // vertical space.
-        if (compact) maxHeight * 0.79f else maxHeight * 0.63f
-    } else if (compact) maxHeight * 0.56f else maxHeight * 0.40f
-
-        if (kids) {
-            // Quiet night-sky detail: decorative only, no animation or input surface.
-            Canvas(Modifier.fillMaxSize().alpha(0.35f)) {
-                drawCircle(KIDS_GOLD, radius = 4.dp.toPx(), center = Offset(size.width * .82f, size.height * .12f))
-                drawCircle(KIDS_MINT, radius = 2.dp.toPx(), center = Offset(size.width * .74f, size.height * .22f))
-                drawCircle(KIDS_GOLD, radius = 2.dp.toPx(), center = Offset(size.width * .91f, size.height * .31f))
-            }
-        }
+        val rowsTop = if (compact) maxHeight * 0.56f else maxHeight * 0.40f
 
         // ---------- backdrop ----------
         // Fixed per section; see the focus effect above. Keeps idle/focus browsing responsive.
@@ -306,29 +254,12 @@ fun ImmersiveBrowseScreen(
             hero = focusedHero,
             compact = compact,
             firstTileRequester = firstTileRequester,
-            motion = motion,
-            kids = kids,
-            filterLabels = filterLabels,
-            selectedFilter = selectedFilter,
-            onFilter = { selectedFilter = it },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = edge, top = billboardTop)
                 .widthIn(max = maxWidth * 0.58f)
                 .height(rowsTop - billboardTop - 8.dp)
         )
-
-        if (filterLabels.isNotEmpty()) {
-            FilterStrip(
-                labels = filterLabels,
-                selected = selectedFilter,
-                motion = motion,
-                onSelect = { selectedFilter = it },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = edge, top = rowsTop - 58.dp)
-            )
-        }
 
         // ---------- rows ----------
         LazyColumn(
@@ -340,7 +271,7 @@ fun ImmersiveBrowseScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = maxHeight),
             verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp)
         ) {
-            itemsIndexed(screenRows, key = { _, row -> row.id }) { rowIndex, row ->
+            itemsIndexed(visibleRows, key = { _, row -> row.id }) { rowIndex, row ->
                 BrowseRow(
                     row = row,
                     edge = rowEdge,
@@ -380,17 +311,14 @@ fun ImmersiveBrowseScreen(
 
         // ---------- left rail ----------
         Sidebar(
-            section = section,
             compact = compact,
             topPad = topPad,
             rail = rail,
             onSection = onSection,
             onSearch = actions.search,
-            onLiveHub = actions.openLiveHub,
             onChannels247 = actions.openChannels247,
             onSettings = actions.openSettings,
-            onExit = onExit,
-            locked = kidsLocked
+            onExit = onExit
         )
     }
 }
@@ -451,18 +379,14 @@ private fun FilterStrip(
 
 @Composable
 internal fun Sidebar(
-    section: Section,
     compact: Boolean,
     topPad: Dp,
     rail: Dp,
     onSection: (Section) -> Unit,
     onSearch: () -> Unit,
-    onLiveHub: () -> Unit,
     onChannels247: () -> Unit,
     onSettings: () -> Unit,
-    onExit: () -> Unit,
-    locked: Boolean = false,
-    onParentUnlock: (() -> Unit)? = null
+    onExit: () -> Unit
 ) {
     Column(
         Modifier
@@ -485,7 +409,7 @@ internal fun Sidebar(
                     shape = RoundedCornerShape(10.dp)
                 )
                 .onFocusChanged { bFocused = it.isFocused }
-                .clickable(onClick = { if (locked) onParentUnlock?.invoke() else onSettings() }),
+                .clickable(onClick = onSettings),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -497,22 +421,13 @@ internal fun Sidebar(
         }
         Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
 
-        if (!locked) {
-            NavItem(Ic.Search, "Search", compact = compact, onClick = onSearch)
-            NavItem(Ic.Home, "Home", compact = compact) { onSection(Section.HOME) }
-            NavItem(Ic.Movies, "Browse", compact = compact) { onSection(Section.MOVIES) }
-            NavItem(Ic.Movies, "Animation", compact = compact) { onSection(Section.ANIMATION) }
-        }
-        NavItem(Ic.Series, "Kids", compact = compact) { onSection(Section.KIDS) }
-        if (!locked) {
-            NavItem(Ic.Episodes, "Live TV", compact = compact, onClick = onChannels247)
-            NavItem(Ic.Plus, "My List", compact = compact) { onSection(Section.LIST) }
-        }
+        NavItem(Ic.Search, "Search", compact = compact, onClick = onSearch)
+        NavItem(Ic.Home, "Home", compact = compact) { onSection(Section.HOME) }
+        NavItem(Ic.Movies, "Browse", compact = compact) { onSection(Section.MOVIES) }
+        NavItem(Ic.Episodes, "Live TV", compact = compact, onClick = onChannels247)
+        NavItem(Ic.Plus, "My List", compact = compact) { onSection(Section.LIST) }
 
         Spacer(Modifier.weight(1f))
-        if (locked) {
-            NavItem(Ic.Check, "Parent", compact = compact) { onParentUnlock?.invoke() }
-        }
         NavItem(Ic.Back, "Exit", compact = compact, onClick = onExit)
     }
 }
@@ -580,38 +495,18 @@ private fun NavItem(
 // ---------------------------------------------------------------------------- billboard
 
 @Composable
-private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, filterLabels: List<String> = emptyList(), selectedFilter: String = "", onFilter: (String) -> Unit = {}, modifier: Modifier = Modifier) {
+private fun Billboard(hero: Hero?, compact: Boolean, firstTileRequester: FocusRequester? = null, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
         if (hero == null) {
             Spacer(Modifier.height(8.dp))
         } else {
-            BillboardBody(hero, compact, firstTileRequester, motion, kids, filterLabels, selectedFilter, onFilter)
+            BillboardBody(hero, compact, firstTileRequester)
         }
     }
 }
 
 @Composable
-private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null, motion: Boolean = false, kids: Boolean = false, filterLabels: List<String> = emptyList(), selectedFilter: String = "", onFilter: (String) -> Unit = {}) {
-        if (motion || kids) {
-            SectionWordmark(
-                word = if (motion) "ANIMATION" else "KIDS",
-                motion = motion,
-                compact = compact
-            )
-        }
-        if (motion) {
-            Text("MOTION GALLERY  •  ANIMATION SPOTLIGHT", color = MOTION_CYAN,
-                fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-        }
-        if (kids) {
-            Text(
-                "KIDS CLUB  •  FAMILY PICKS",
-                color = KIDS_MINT,
-                fontSize = if (compact) 11.sp else 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp
-            )
-        }
+private fun BillboardBody(hero: Hero, compact: Boolean, firstTileRequester: FocusRequester? = null) {
         // Origin country for the focused title (cached TMDB detail), shown with its flag.
         var countries by remember(hero.key) {
             mutableStateOf<List<TmdbApi.CountryInfo>>(emptyList())

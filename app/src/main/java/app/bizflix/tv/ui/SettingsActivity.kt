@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.ChannelFilter
-import app.bizflix.tv.ui.browse.KidsLock
 import app.bizflix.tv.data.Library
 import app.bizflix.tv.playback.ProviderRegistry
 import app.bizflix.tv.player.MediaCache
@@ -57,6 +56,7 @@ import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
 import app.bizflix.tv.ui.theme.Ic
+import app.bizflix.tv.ui.common.FocusBackButton
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -231,9 +231,6 @@ class SettingsActivity : ComponentActivity() {
                     onOpenGroups = {
                         showGroups = true
                         if (!groupsLoading && groupEntries.isEmpty() && channelEntries.isEmpty()) loadChannelGroups()
-                    },
-                    onToggleKidsLock = {
-                        KidsLock.setLocked(this, !KidsLock.isLocked(this))
                     }
                 )
                 if (showUrlDialog) {
@@ -358,9 +355,7 @@ private fun ChannelGroupsScreen(
     }
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(horizontal = 56.dp, vertical = 32.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(48.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                DrawIcon(Ic.Back, 26.dp, BX.Ink)
-            }
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(12.dp))
             Text("Channel groups", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.weight(1f))
@@ -475,10 +470,8 @@ private fun SettingsScreen(
     onResetNuvio: () -> Unit,
     onAddPlaylist: () -> Unit,
     onClearPlaylist: () -> Unit,
-    onOpenGroups: () -> Unit,
-    onToggleKidsLock: () -> Unit
+    onOpenGroups: () -> Unit
 ) {
-    val kidsLocked by KidsLock.locked.collectAsState()
     // Read the version each recomposition so toggles repaint.
     val _v = Library.version
     // Land on the first row instead of requiring the viewer to step down to it.
@@ -489,9 +482,7 @@ private fun SettingsScreen(
     }
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(horizontal = 56.dp, vertical = 32.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(48.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                DrawIcon(Ic.Back, 26.dp, BX.Ink)
-            }
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(12.dp))
             Text("Settings", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.weight(1f))
@@ -509,7 +500,7 @@ private fun SettingsScreen(
             )
             ActionRow(
                 "Show setup guide",
-                "Providers, Live TV, sports addon, playlists and kids",
+                "Providers, Live TV, sports addon and playlists",
                 onShowGuide
             )
 
@@ -546,9 +537,6 @@ private fun SettingsScreen(
             if (nuvioUrl.trim() != Library.DEF_NUVIO_SPORTS_URL) {
                 ActionRow("Reset to default addon", Library.DEF_NUVIO_SPORTS_URL, onResetNuvio)
             }
-
-            SectionLabel("Kids")
-            ToggleRow("Lock app to Kids section (PIN 1234)", kidsLocked, onToggleKidsLock)
 
             SectionLabel("Data")
             ActionRow("Clear search history", "Removes recent searches", onClearHistory)

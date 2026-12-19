@@ -67,6 +67,7 @@ import app.bizflix.tv.data.Library
 import app.bizflix.tv.tmdb.Title
 import app.bizflix.tv.tmdb.TmdbApi
 import app.bizflix.tv.ui.details.DetailsActivity
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.putTitle
 import app.bizflix.tv.ui.search.TvKeyboard
 import app.bizflix.tv.ui.theme.BX
@@ -397,12 +398,7 @@ private fun CatalogScreen(
         ) {
             // ---------- top bar ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    DrawIcon(Ic.Back, 24.dp, BX.Ink)
-                }
+                FocusBackButton(onClick = onBack)
                 Spacer(Modifier.width(14.dp))
                 Text(
                     text = typeLabelFor(type),
@@ -835,7 +831,7 @@ private fun CatalogCard(title: Title, modifier: Modifier = Modifier, onClick: ()
                 .aspectRatio(2f / 3f)
                 .border(
                     width = if (focused) 5.dp else 0.dp,
-                    color = if (focused) Color.White else Color.Transparent,
+                    color = if (focused) BX.Red else Color.White,
                     shape = RoundedCornerShape(9.dp)
                 )
                 .clip(RoundedCornerShape(8.dp))

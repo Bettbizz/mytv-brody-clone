@@ -62,9 +62,11 @@ class VidFastProvider : EmbedProvider(
 class VidUpProvider : EmbedProvider(
     id = "vidup",
     displayName = "VidUp",
-    movieTemplate = "https://vidup.to/movie/{id}",
-    seriesTemplate = "https://vidup.to/tv/{id}/{s}/{e}",
-    timeoutMs = 22_000L
+    movieTemplate = "https://vidup.to/movie/{id}?autoPlay=true",
+    seriesTemplate = "https://vidup.to/tv/{id}/{s}/{e}?autoPlay=true",
+    // VidUp protects its player with a heavy client-side VM; on a 1 GB TV WebView it needs
+    // more than the old 22 s budget to reach the stream, so give it one longer attempt.
+    timeoutMs = 45_000L
 )
 
 class VidRockProvider : EmbedProvider(

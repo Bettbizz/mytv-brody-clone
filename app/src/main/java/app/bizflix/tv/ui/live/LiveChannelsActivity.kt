@@ -47,6 +47,7 @@ import coil.compose.AsyncImage
 import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.MainActivity
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
@@ -121,11 +122,9 @@ private fun LiveChannelsScreen(
     LaunchedEffect(Unit) { onLoad() }
     Column(Modifier.fillMaxSize().background(BX.Bg).padding(48.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            DrawIcon(Ic.Back, 26.dp, BX.Ink)
+            FocusBackButton(onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Text("Live Channels", color = BX.Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("Back", color = BX.Muted, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onBack))
         }
         Spacer(Modifier.height(22.dp))
 

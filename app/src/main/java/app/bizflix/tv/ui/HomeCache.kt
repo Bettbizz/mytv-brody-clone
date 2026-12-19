@@ -33,21 +33,15 @@ object HomeCache {
 
     /** Row order used everywhere on Home and the section screens. */
     val ROW_ORDER = listOf(
-        "trending", "new_releases", "popular_series", "top_movies", "upcoming", "popular_movies",
-        "top_series", "airing", "animation_movies", "animation_series",
-        "kids_movies", "kids_series", "kids_animation", "kids_comedy", "kids_adventure", "kids_bedtime"
+        "trending", "new_releases", "popular_series", "top_movies",
+        "upcoming", "popular_movies", "top_series", "airing"
     )
 
     /** Every row a section needs; a section only paints from cache once all of these are present. */
     val SECTION_ROW_IDS: Map<Section, List<String>> = mapOf(
         Section.HOME to listOf("trending", "new_releases", "popular_series", "top_movies"),
         Section.MOVIES to listOf("new_releases", "top_movies", "upcoming", "popular_movies"),
-        Section.SERIES to listOf("popular_series", "top_series", "airing"),
-        Section.ANIMATION to listOf("animation_movies", "animation_series"),
-        Section.KIDS to listOf(
-            "kids_movies", "kids_series", "kids_animation",
-            "kids_comedy", "kids_adventure", "kids_bedtime"
-        )
+        Section.SERIES to listOf("popular_series", "top_series", "airing")
     )
 
     fun load(context: Context): List<CachedRow> = runCatching {
@@ -56,7 +50,7 @@ object HomeCache {
         val type = object : TypeToken<List<CachedRow>>() {}.type
         gson.fromJson<List<CachedRow>>(f.readText(), type).orEmpty()
     }.onFailure { Log.w(TAG, "read failed: ${it.message}") }.getOrDefault(emptyList())
-        .filter { it.id.isNotBlank() && it.titles.isNotEmpty() }
+        .filter { it.id in ROW_ORDER && it.titles.isNotEmpty() }
 
     fun merge(existing: List<CachedRow>, fresh: List<CachedRow>): List<CachedRow> {
         val byId = LinkedHashMap<String, CachedRow>()

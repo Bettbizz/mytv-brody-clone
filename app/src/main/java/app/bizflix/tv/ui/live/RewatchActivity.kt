@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.sources.ReplayPrefetcher
 import app.bizflix.tv.sources.SportsGoApi
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.player.PlayerActivity
 import app.bizflix.tv.ui.theme.BX
 import app.bizflix.tv.ui.theme.DrawIcon
@@ -113,9 +114,7 @@ private fun RewatchScreen(onBack: () -> Unit, onPlay: (SportsGoApi.Fixture, Stri
         Column(Modifier.fillMaxSize()) {
             // Header
             Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                    DrawIcon(Ic.Back, 24.dp, BX.Ink)
-                }
+                FocusBackButton(onClick = onBack)
                 Spacer(Modifier.width(12.dp))
                 Text("Rewatch", color = BX.Ink, fontSize = 28.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.width(14.dp))

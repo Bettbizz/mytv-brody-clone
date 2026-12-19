@@ -92,6 +92,7 @@ import app.bizflix.tv.data.Library
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.sources.LiveTvRepository.LiveChannel
 import app.bizflix.tv.sources.NuvioSportsApi
+import app.bizflix.tv.ui.common.FocusBackButton
 import app.bizflix.tv.ui.player.LiveBufferMeter
 import app.bizflix.tv.ui.player.LiveBufferStats
 import app.bizflix.tv.ui.player.PlayerActivity
@@ -873,10 +874,7 @@ private fun LiveTvScreen(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center
-                    ) { DrawIcon(Ic.Back, 24.dp, BX.Ink) }
+                    FocusBackButton(onClick = onBack)
                     Spacer(Modifier.width(14.dp))
                     Text(if (kidsOnly) "Kids 24/7" else "LiveTV", color = BX.Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(24.dp))
