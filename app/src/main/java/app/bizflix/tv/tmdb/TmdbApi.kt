@@ -1,5 +1,6 @@
 package app.bizflix.tv.tmdb
 
+import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -21,9 +22,8 @@ class TmdbApi {
         .build()
 
     private val gson = Gson()
-    private val cacheDir = File(System.getProperty("java.io.tmpdir"), "tmdb_cache")
-
-    init { cacheDir.mkdirs() }
+    private val cacheDir: File
+        get() = cacheDirForApp ?: File(System.getProperty("java.io.tmpdir"), "tmdb_cache")
 
     private val apiKey: String = try {
         val key = Class.forName("app.bizflix.tv.BuildConfig").getField("TMDB_API_KEY").get(null) as String
@@ -37,6 +37,7 @@ class TmdbApi {
     private fun cacheFileFor(url: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
         val name = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        cacheDir.mkdirs()
         return File(cacheDir, name)
     }
 
@@ -127,6 +128,15 @@ class TmdbApi {
 
     /** Build full TMDB image URL for a given width (w342, w500, w780, w1280, original). */
     companion object {
+        /** Persistent app-private cache dir, set once from Application.onCreate. */
+        @Volatile private var cacheDirForApp: File? = null
+
+        fun init(context: Context) {
+            cacheDirForApp = File(context.applicationContext.filesDir, "tmdb_cache").also {
+                runCatching { it.mkdirs() }
+            }
+        }
+
         /** One shared client/cache for UI helpers such as title logos. */
         val shared: TmdbApi by lazy { TmdbApi() }
 

@@ -187,7 +187,11 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
         LiveTvRepository.ensureInit(this)
         kidsOnly = intent.getBooleanExtra("kidsOnly", false)
 
-        previewMeter = LiveBufferMeter(applicationContext) { previewBufferStats = it }
+        previewMeter = LiveBufferMeter(applicationContext) {
+            // Only the fullscreen preview shows buffer stats; dropping the per-second state
+            // update while the grid is visible avoids recomposing the whole Live TV screen.
+            if (expanded) previewBufferStats = it
+        }
         val exo = app.bizflix.tv.ui.player.PlaybackTuning.builder(this)
             .setLoadControl(
                 DefaultLoadControl.Builder()
@@ -221,7 +225,6 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
             }
         })
         previewPlayer = exo
-        startPreview()
 
         val initialGenre = intent.getStringExtra("genre").orEmpty()
 
@@ -340,6 +343,8 @@ class Channels247Activity : app.bizflix.tv.ui.common.TvActivity() {
                 }
             }
         }
+        // Let the Live TV grid paint first, then resume the last channel in the preview behind it.
+        window.decorView.post { startPreview() }
     }
 
     /**

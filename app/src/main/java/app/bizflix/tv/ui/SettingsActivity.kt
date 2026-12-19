@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.bizflix.tv.data.ChannelFilter
 import app.bizflix.tv.ui.browse.KidsLock
 import app.bizflix.tv.data.Library
+import app.bizflix.tv.playback.ProviderRegistry
 import app.bizflix.tv.player.MediaCache
 import app.bizflix.tv.sources.LiveTvRepository
 import app.bizflix.tv.ui.theme.BX
@@ -190,6 +191,20 @@ class SettingsActivity : ComponentActivity() {
                         val order = listOf("Auto", "1080p", "720p", "480p")
                         val next = order[(order.indexOf(Library.Settings.quality).coerceAtLeast(0) + 1) % order.size]
                         Library.Settings.quality = next
+                    },
+                    onCycleProvider = {
+                        val ids = listOf("auto") + ProviderRegistry.selectableIds
+                        val cur = ids.indexOf(Library.Settings.playbackProvider).coerceAtLeast(0)
+                        Library.Settings.playbackProvider = ids[(cur + 1) % ids.size]
+                    },
+                    onShowGuide = {
+                        Library.prefsRef().edit().putBoolean("guide_requested", true).apply()
+                        startActivity(
+                            Intent(this, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
+                        finish()
                     },
                     onClearHistory = { Library.searchHistory = mutableListOf() },
                     onClearContinue = { Library.continueWatching = mutableListOf() },
@@ -448,6 +463,8 @@ private fun SettingsScreen(
     onTogglePreviewMuted: () -> Unit,
     onToggleSubtitles: () -> Unit,
     onCycleQuality: () -> Unit,
+    onCycleProvider: () -> Unit,
+    onShowGuide: () -> Unit,
     onClearHistory: () -> Unit,
     onClearContinue: () -> Unit,
     onClearMyList: () -> Unit,
@@ -490,8 +507,14 @@ private fun SettingsScreen(
                 onCheckUpdates,
                 Modifier.focusRequester(firstRow),
             )
+            ActionRow(
+                "Show setup guide",
+                "Providers, Live TV, sports addon, playlists and kids",
+                onShowGuide
+            )
 
             SectionLabel("Playback")
+            ValueRow("Playback provider", ProviderRegistry.label(Library.Settings.playbackProvider), onCycleProvider)
             ValueRow("Default quality", Library.Settings.quality, onCycleQuality)
             ToggleRow("Subtitles on by default", Library.Settings.subtitlesOn, onToggleSubtitles)
             ToggleRow("Live scores ticker while watching", Library.Settings.scoresTicker, onToggleTicker)

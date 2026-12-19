@@ -735,7 +735,7 @@ private data class SwitchFolder(
                 year = year
             )
             val streams = runCatching {
-                playbackResolver.resolveNative(request).map { it.toStreamUrl() }
+                playbackResolver.resolveNative(request, activeProviderFilter()).map { it.toStreamUrl() }
             }.getOrDefault(emptyList())
             val ok = firstPlayable(streams)
             if (ok != null && prefetchEp == nextNum) {
@@ -787,13 +787,13 @@ private data class SwitchFolder(
         LiveTvRepository.ensureInit(this)
         if (isLiveSession) return resolveLiveAndPlay()
 
-        val filter: Set<String>? = onlySource?.let { src ->
+        val filter: Set<String> = onlySource?.let { src ->
             ProviderRegistry.providers
                 .filter { it.id.equals(src, true) || it.displayName.equals(src, true) }
                 .map { it.id }
                 .toSet()
                 .ifEmpty { setOf(src.lowercase()) }
-        }
+        } ?: activeProviderFilter()
         val request = ResolveRequest(
             tmdbId = tmdbId,
             isSeries = isSeries,
@@ -893,6 +893,14 @@ private data class SwitchFolder(
 
     private fun qualityRank(quality: String): Int =
         quality.filter { it.isDigit() }.toIntOrNull() ?: 0
+
+    /** Provider ids chosen in Settings; "auto" uses the current auto chain (VidUp only). */
+    private fun activeProviderFilter(): Set<String> {
+        val setting = runCatching { Library.Settings.playbackProvider }.getOrDefault("auto").lowercase()
+        if (setting.isBlank() || setting == "auto") return ProviderRegistry.autoIds
+        return setOf(setting).takeIf { s -> ProviderRegistry.providers.any { it.id in s } }
+            ?: ProviderRegistry.autoIds
+    }
 
     /**
      * Probes every candidate in parallel and returns the first that really answers like video.

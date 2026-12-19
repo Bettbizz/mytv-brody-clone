@@ -75,7 +75,9 @@ class LiveChannelsActivity : ComponentActivity() {
                     grouped = grouped.value,
                     onLoad = {
                         if (grouped.value == null) {
-                            grouped.value = loadGrouped()
+                            // Parsing every bundled M3U can take a moment; keep it off the main thread
+                            // so the screen paints its header immediately instead of freezing.
+                            grouped.value = withContext(Dispatchers.IO) { loadGrouped() }
                         }
                     },
                     onBack = { finish() },
@@ -112,7 +114,7 @@ class LiveChannelsActivity : ComponentActivity() {
 @Composable
 private fun LiveChannelsScreen(
     grouped: List<Pair<String, List<Triple<String, Int, LiveChannel>>>>?,
-    onLoad: () -> Unit,
+    onLoad: suspend () -> Unit,
     onBack: () -> Unit,
     onPlay: (provider: String, index: Int, LiveChannel) -> Unit
 ) {

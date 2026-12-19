@@ -26,7 +26,6 @@ object LiveTvRepository {
     fun init(context: Context) {
         assetManager = context.applicationContext.assets
         loadProviderList()
-        warmUp()
     }
 
     /** Ensure initialized; call from any entry point (PlayerActivity, etc.). */
@@ -35,7 +34,6 @@ object LiveTvRepository {
             assetManager = context.applicationContext.assets
             loadProviderList()
         }
-        warmUp()
     }
 
     @Volatile private var warmUpStarted = false

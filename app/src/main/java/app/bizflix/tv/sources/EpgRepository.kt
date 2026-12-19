@@ -41,11 +41,26 @@ object EpgRepository {
     private val loading = ConcurrentHashMap<String, Boolean>()
     private val main = Handler(Looper.getMainLooper())
 
+    @Volatile private var guideFiles: Set<String>? = null
+
+    private fun guideFileName(app: Context, provider: String): String? {
+        val names = guideFiles ?: runCatching { app.assets.list("epg")?.toSet() }.getOrNull()
+            .orEmpty().also { guideFiles = it }
+        return listOf("$provider.xml", "$provider.xml.gz", "epg.xml", "epg.xml.gz")
+            .firstOrNull { it in names }
+    }
+
     /** Start loading the guide for a provider if it is not loaded yet (no-op when no file exists). */
     fun ensureLoaded(context: Context, provider: String) {
         if (cache.containsKey(provider)) return
-        if (loading.putIfAbsent(provider, true) != null) return
         val app = context.applicationContext
+        // No guide assets bundled: cache an empty guide without spawning a thread or bumping
+        // the Compose version (which used to recompose every channel row for nothing).
+        if (guideFileName(app, provider) == null) {
+            cache[provider] = emptyMap()
+            return
+        }
+        if (loading.putIfAbsent(provider, true) != null) return
         Thread {
             val map = try {
                 parseProvider(app, provider)
@@ -55,8 +70,10 @@ object EpgRepository {
             }
             cache[provider] = map
             loading.remove(provider)
-            if (map.isNotEmpty()) Log.i(TAG, "guide $provider: ${map.size} channels")
-            main.post { version++ }
+            if (map.isNotEmpty()) {
+                Log.i(TAG, "guide $provider: ${map.size} channels")
+                main.post { version++ }
+            }
         }.apply { isDaemon = true }.start()
     }
 

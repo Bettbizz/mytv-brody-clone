@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import app.bizflix.tv.data.Library
@@ -62,6 +63,7 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
     private var kidsDebugReceiver: BroadcastReceiver? = null
+    private val guideVisible = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,10 +75,22 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         KidsLock.init(this)
         registerKidsDebugReceiver()
 
-        // Trim stale playback cache on entry; the currently playing title is never open here.
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { MediaCache.enforceLimit(this@MainActivity) }
-        }
+        // First-run guide: show once after install, or when reopened from Settings.
+        val prefs = Library.prefsRef()
+        val guideRequested = prefs.getBoolean("guide_requested", false)
+        if (guideRequested) prefs.edit().putBoolean("guide_requested", false).apply()
+        guideVisible.value = guideRequested || !prefs.getBoolean("guide_seen", false)
+
+        // Cached rows are tiny (a few dozen titles per section); reading them before the first
+        // frame lets Home paint fully populated instead of filling in row by row.
+        val cachedHome = runCatching { HomeCache.load(this) }.getOrDefault(emptyList())
+
+        // Trim stale playback cache after Home has painted, so it doesn't compete with the first frame.
+        Handler(Looper.getMainLooper()).postDelayed({
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { MediaCache.enforceLimit(this@MainActivity) }
+            }
+        }, 8_000)
 
         // Resume Live TV, but never straight into full-screen: the hub reopens with the last
         // channel playing in the preview tile. Every other screen still starts on Home.
@@ -90,7 +104,7 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         // Check for updates once the UI has settled.
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching { UpdateChecker.checkForUpdates(this) }
-        }, 4000)
+        }, 12_000)
 
         val actions = Actions(
             openDetails = { title -> openDetails(title) },
@@ -136,11 +150,21 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
         setContent {
             MaterialTheme {
-                BizflixApp(
-                    tmdb = tmdb,
-                    actions = actions,
-                    onExit = { finish() }
-                )
+                if (guideVisible.value) {
+                    SetupGuideScreen(
+                        onDone = {
+                            Library.prefsRef().edit().putBoolean("guide_seen", true).apply()
+                            guideVisible.value = false
+                        }
+                    )
+                } else {
+                    BizflixApp(
+                        tmdb = tmdb,
+                        actions = actions,
+                        initialCached = cachedHome,
+                        onExit = { finish() }
+                    )
+                }
             }
         }
     }
@@ -150,6 +174,11 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         // Home is on screen again (fresh launch, or the user backed out of a section). Live TV
         // and its player set their own marker when they resume.
         Library.lastScreen = "home"
+        val prefs = Library.prefsRef()
+        if (prefs.getBoolean("guide_requested", false)) {
+            prefs.edit().putBoolean("guide_requested", false).apply()
+            guideVisible.value = true
+        }
     }
 
     override fun onDestroy() {
@@ -226,12 +255,19 @@ internal fun putTitle(intent: Intent, title: Title) {
 }
 
 @Composable
-private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
+private fun BizflixApp(
+    tmdb: TmdbApi,
+    actions: Actions,
+    initialCached: List<CachedRow>,
+    onExit: () -> Unit
+) {
     val kidsLocked by KidsLock.locked.collectAsState()
+    val context = LocalContext.current.applicationContext
     var section by remember { mutableStateOf(if (KidsLock.locked.value) Section.KIDS else Section.HOME) }
-    var remoteRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
+    var cachedRows by remember { mutableStateOf(initialCached) }
+    var homeReady by remember { mutableStateOf(HomeCache.hasSection(initialCached, Section.HOME)) }
+    var sectionLoading by remember { mutableStateOf(false) }
     var liveRows by remember { mutableStateOf<List<RowSpec>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
     var liveLoading by remember { mutableStateOf(false) }
     var liveStarted by remember { mutableStateOf(false) }
     val appScope = rememberCoroutineScope()
@@ -254,14 +290,40 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
     val libVersion = Library.version
     val localRows = remember(libVersion, actions) { buildLocalRows(actions) }
 
+    // Home is painted from the cached snapshot immediately; refresh it quietly in the background.
     LaunchedEffect(Unit) {
-        val base = withContext(Dispatchers.IO) {
-            runCatching { buildTmdbRows(tmdb, actions) }
-                .onFailure { Log.e("Bizflix", "Failed to build TMDB rows", it) }
+        val fresh = withContext(Dispatchers.IO) {
+            runCatching { fetchSectionRows(tmdb, Section.HOME) }
+                .onFailure { Log.e("Bizflix", "Failed to refresh HOME rows", it) }
                 .getOrDefault(emptyList())
         }
-        remoteRows = base
-        loading = false
+        if (fresh.isNotEmpty()) {
+            val merged = HomeCache.merge(cachedRows, fresh)
+            cachedRows = merged
+            withContext(Dispatchers.IO) { HomeCache.save(context, merged) }
+        }
+        homeReady = true
+    }
+
+    // Other sections load only when opened. A cached section shows at once; a cold section waits
+    // for its full row set so rows never appear one by one.
+    LaunchedEffect(section) {
+        if (section != Section.MOVIES && section != Section.SERIES &&
+            section != Section.ANIMATION && section != Section.KIDS
+        ) return@LaunchedEffect
+        val hasCache = HomeCache.hasSection(cachedRows, section)
+        if (!hasCache) sectionLoading = true
+        val fresh = withContext(Dispatchers.IO) {
+            runCatching { fetchSectionRows(tmdb, section) }
+                .onFailure { Log.e("Bizflix", "Failed to load ${section.name} rows", it) }
+                .getOrDefault(emptyList())
+        }
+        if (fresh.isNotEmpty()) {
+            val merged = HomeCache.merge(cachedRows, fresh)
+            cachedRows = merged
+            withContext(Dispatchers.IO) { HomeCache.save(context, merged) }
+        }
+        sectionLoading = false
     }
 
     // Live TV is parsed only when its section is opened, provider by provider. It runs in the
@@ -272,7 +334,6 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
             appScope.launch {
                 liveLoading = true
                 val accumulated = mutableListOf(buildLiveHubRow(actions))
-                Log.i("Bizflix", "liveRows set to ${accumulated.size} row(s), first=${accumulated.first().id}, tiles=${accumulated.first().tiles.size}")
                 liveRows = accumulated.toList()
                 val providers = withContext(Dispatchers.IO) {
                     runCatching { LiveTvRepository.getProviders() }.getOrDefault(emptyList())
@@ -285,13 +346,12 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
                     accumulated += row
                     liveRows = accumulated.toList()
                 }
-                Log.i("Bizflix", "liveRows final size=${liveRows.size}, ids=${liveRows.map { it.id }}")
-                liveLoading = false
                 liveLoading = false
             }
         }
     }
 
+    val remoteRows = remember(cachedRows, actions) { HomeCache.toRowSpecs(cachedRows, actions) }
     // My List lives at the very bottom of Home (and keeps its place on the My List screen).
     val rows = remember(localRows, remoteRows, liveRows) {
         val continueRow = localRows.filter { it.id == "continue" }
@@ -302,16 +362,20 @@ private fun BizflixApp(tmdb: TmdbApi, actions: Actions, onExit: () -> Unit) {
         // rotates through it). Continue Watching sits directly beneath so resuming is one press away.
         trending + continueRow + rest + liveRows + mine
     }
+    // A cold section waits for its complete row set; never paint half a section and add rows later.
+    val shownRows = remember(rows, sectionLoading, section) {
+        if (sectionLoading) rows.filterNot { section in it.sections } else rows
+    }
 
-    if (loading && rows.isEmpty()) {
+    if (!homeReady && shownRows.isEmpty()) {
         Box(Modifier.fillMaxSize().background(BX.Bg), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = BX.Red)
         }
     } else {
         ImmersiveBrowseScreen(
             section = section,
-            rows = rows,
-            loading = loading || liveLoading,
+            rows = shownRows,
+            loading = sectionLoading || liveLoading || !homeReady,
             actions = actions,
             kidsLocked = kidsLocked,
             onSection = { sec ->
@@ -364,77 +428,89 @@ private fun buildLocalRows(actions: Actions): List<RowSpec> {
     return rows
 }
 
-private suspend fun buildTmdbRows(tmdb: TmdbApi, actions: Actions): List<RowSpec> = coroutineScope {
+private suspend fun fetchSectionRows(tmdb: TmdbApi, section: Section): List<CachedRow> = coroutineScope {
     suspend fun fetch(block: () -> List<Title>): List<Title> =
         withContext(Dispatchers.IO) { runCatching(block).getOrDefault(emptyList()) }
 
-    val trending = async { fetch { tmdb.trending() } }
-    val nowPlaying = async { fetch { tmdb.nowPlaying() } }
-    val upcoming = async { fetch { tmdb.upcoming() } }
-    val popularMovies = async { fetch { tmdb.popularMovies() } }
-    val topMovies = async { fetch { tmdb.topRated() } }
-    val popularSeries = async { fetch { tmdb.popularSeries() } }
-    val topSeries = async { fetch { tmdb.topRatedSeries() } }
-    val airingSeries = async { fetch { tmdb.airingSeries() } }
-    val animationMovies = async { fetch { tmdb.moviesByGenre(16) } }
-    val animationSeries = async { fetch { tmdb.seriesByGenre(16) } }
-    val rawKidsMovies = async { fetch { tmdb.kidsMovies() } }
-    val rawKidsSeries = async { fetch { tmdb.kidsSeries() } }
+    fun row(id: String, title: String, titles: List<Title>, sections: Set<Section>): CachedRow? =
+        if (titles.isEmpty()) null
+        else CachedRow(id, title, TileKind.POSTER.name, sections.map { it.name }, titles)
 
-    val safeKidsMovies = kidsSafe(rawKidsMovies.await())
-    val safeKidsSeries = kidsSafe(rawKidsSeries.await())
-    val allKids = (safeKidsMovies + safeKidsSeries).distinctBy { "${it.isTv}:${it.id}" }
-    fun kidsWith(vararg genres: String): List<Title> = allKids.filter { title ->
-        title.genreNames.any { genre -> genres.any { it.equals(genre, ignoreCase = true) } }
+    when (section) {
+        Section.HOME -> {
+            val trending = async { fetch { tmdb.trending() } }
+            val nowPlaying = async { fetch { tmdb.nowPlaying() } }
+            val popularSeries = async { fetch { tmdb.popularSeries() } }
+            val topMovies = async { fetch { tmdb.topRated() } }
+            listOfNotNull(
+                row("trending", "Trending Now", trending.await(), setOf(Section.HOME)),
+                row("new_releases", "New Releases", nowPlaying.await(), setOf(Section.HOME, Section.MOVIES)),
+                row("popular_series", "Popular Series", popularSeries.await(), setOf(Section.HOME, Section.SERIES)),
+                row("top_movies", "Top Rated Movies", topMovies.await(), setOf(Section.HOME, Section.MOVIES))
+            )
+        }
+        Section.MOVIES -> {
+            val nowPlaying = async { fetch { tmdb.nowPlaying() } }
+            val topMovies = async { fetch { tmdb.topRated() } }
+            val upcoming = async { fetch { tmdb.upcoming() } }
+            val popularMovies = async { fetch { tmdb.popularMovies() } }
+            listOfNotNull(
+                row("new_releases", "New Releases", nowPlaying.await(), setOf(Section.HOME, Section.MOVIES)),
+                row("top_movies", "Top Rated Movies", topMovies.await(), setOf(Section.HOME, Section.MOVIES)),
+                row("upcoming", "Coming Soon", upcoming.await(), setOf(Section.MOVIES)),
+                row("popular_movies", "Popular Movies", popularMovies.await(), setOf(Section.MOVIES))
+            )
+        }
+        Section.SERIES -> {
+            val popularSeries = async { fetch { tmdb.popularSeries() } }
+            val topSeries = async { fetch { tmdb.topRatedSeries() } }
+            val airing = async { fetch { tmdb.airingSeries() } }
+            listOfNotNull(
+                row("popular_series", "Popular Series", popularSeries.await(), setOf(Section.HOME, Section.SERIES)),
+                row("top_series", "Top Rated Series", topSeries.await(), setOf(Section.SERIES)),
+                row("airing", "Currently Airing", airing.await(), setOf(Section.SERIES))
+            )
+        }
+        Section.ANIMATION -> {
+            val movies = async { fetch { tmdb.moviesByGenre(16) } }
+            val series = async { fetch { tmdb.seriesByGenre(16) } }
+            listOfNotNull(
+                row("animation_movies", "Animation Films", movies.await(), setOf(Section.ANIMATION)),
+                row("animation_series", "Animated Series", series.await(), setOf(Section.ANIMATION))
+            )
+        }
+        Section.KIDS -> {
+            val rawMovies = async { fetch { tmdb.kidsMovies() } }
+            val rawSeries = async { fetch { tmdb.kidsSeries() } }
+            val safeKidsMovies = kidsSafe(rawMovies.await())
+            val safeKidsSeries = kidsSafe(rawSeries.await())
+            val allKids = (safeKidsMovies + safeKidsSeries).distinctBy { "${it.isTv}:${it.id}" }
+            fun kidsWith(vararg genres: String): List<Title> = allKids.filter { title ->
+                title.genreNames.any { genre -> genres.any { it.equals(genre, ignoreCase = true) } }
+            }
+            val kidsAnimation = kidsWith("Animation")
+            val kidsComedy = kidsWith("Comedy")
+            val kidsAdventure = kidsWith("Adventure", "Fantasy")
+            // Calm picks for winding down: animation-first, no peril/adventure/crime tones.
+            val calmBlocked = setOf(
+                "action", "adventure", "action & adventure", "crime", "thriller", "horror",
+                "war", "war & politics", "romance", "mystery", "drama"
+            )
+            val bedtime = allKids.filter { title ->
+                val genres = title.genreNames.map { it.lowercase() }.toSet()
+                "animation" in genres && genres.none { it in calmBlocked }
+            }.ifEmpty { kidsAnimation }.take(12)
+            listOfNotNull(
+                row("kids_movies", "Kids Movies", safeKidsMovies, setOf(Section.KIDS)),
+                row("kids_series", "Kids Series", safeKidsSeries, setOf(Section.KIDS)),
+                row("kids_animation", "Animation for Kids", kidsAnimation, setOf(Section.KIDS)),
+                row("kids_comedy", "Family Comedies", kidsComedy, setOf(Section.KIDS)),
+                row("kids_adventure", "Adventures", kidsAdventure, setOf(Section.KIDS)),
+                row("kids_bedtime", "Bedtime Picks", bedtime, setOf(Section.KIDS))
+            )
+        }
+        else -> emptyList()
     }
-    val kidsAnimation = kidsWith("Animation")
-    val kidsComedy = kidsWith("Comedy")
-    val kidsAdventure = kidsWith("Adventure", "Fantasy")
-    // Calm picks for winding down: animation-first, no peril/adventure/crime tones.
-    // (Bedtime mode itself no longer shows picks, but the day-time trail stays calm.)
-    val calmBlocked = setOf(
-        "action", "adventure", "action & adventure", "crime", "thriller", "horror",
-        "war", "war & politics", "romance", "mystery", "drama"
-    )
-    val bedtime = allKids.filter { title ->
-        val genres = title.genreNames.map { it.lowercase() }.toSet()
-        "animation" in genres && genres.none { it in calmBlocked }
-    }.ifEmpty { kidsAnimation }.take(12)
-
-    listOfNotNull(
-        sectionRow("trending", "Trending Now", trending.await(), TileKind.POSTER,
-            setOf(Section.HOME), actions),
-        sectionRow("new_releases", "New Releases", nowPlaying.await(), TileKind.POSTER,
-            setOf(Section.HOME, Section.MOVIES), actions),
-        sectionRow("popular_series", "Popular Series", popularSeries.await(), TileKind.POSTER,
-            setOf(Section.HOME, Section.SERIES), actions),
-        sectionRow("top_movies", "Top Rated Movies", topMovies.await(), TileKind.POSTER,
-            setOf(Section.HOME, Section.MOVIES), actions),
-        sectionRow("upcoming", "Coming Soon", upcoming.await(), TileKind.POSTER,
-            setOf(Section.MOVIES), actions),
-        sectionRow("popular_movies", "Popular Movies", popularMovies.await(), TileKind.POSTER,
-            setOf(Section.MOVIES), actions),
-        sectionRow("top_series", "Top Rated Series", topSeries.await(), TileKind.POSTER,
-            setOf(Section.SERIES), actions),
-        sectionRow("airing", "Currently Airing", airingSeries.await(), TileKind.POSTER,
-            setOf(Section.SERIES), actions),
-        sectionRow("animation_movies", "Animation Films", animationMovies.await(), TileKind.POSTER,
-            setOf(Section.ANIMATION), actions),
-        sectionRow("animation_series", "Animated Series", animationSeries.await(), TileKind.POSTER,
-            setOf(Section.ANIMATION), actions),
-        sectionRow("kids_movies", "Kids Movies", safeKidsMovies, TileKind.POSTER,
-            setOf(Section.KIDS), actions),
-        sectionRow("kids_series", "Kids Series", safeKidsSeries, TileKind.POSTER,
-            setOf(Section.KIDS), actions),
-        sectionRow("kids_animation", "Animation for Kids", kidsAnimation, TileKind.POSTER,
-            setOf(Section.KIDS), actions),
-        sectionRow("kids_comedy", "Family Comedies", kidsComedy, TileKind.POSTER,
-            setOf(Section.KIDS), actions),
-        sectionRow("kids_adventure", "Adventures", kidsAdventure, TileKind.POSTER,
-            setOf(Section.KIDS), actions),
-        sectionRow("kids_bedtime", "Bedtime Picks", bedtime, TileKind.POSTER,
-            setOf(Section.KIDS), actions)
-    )
 }
 
 private fun kidsSafe(titles: List<Title>): List<Title> = titles.filter(::isKidsSafe)
@@ -459,28 +535,14 @@ private fun isKidsSafe(title: Title): Boolean {
     return genres.any { it in setOf("family", "kids", "animation", "comedy", "fantasy", "adventure") }
 }
 
-private fun sectionRow(
-    id: String,
-    title: String,
-    titles: List<Title>,
-    kind: TileKind,
-    sections: Set<Section>,
-    actions: Actions
-): RowSpec? {
-    if (titles.isEmpty()) return null
-    return RowSpec(
-        id = id,
-        title = title,
-        tiles = titles.map { it.toTile(kind, actions) },
-        sections = sections
-    )
-}
 
 private fun buildLiveRow(provider: String, actions: Actions): RowSpec? {
     val channels = runCatching { LiveTvRepository.getChannels(provider) }.getOrDefault(emptyList())
     if (channels.isEmpty()) return null
 
-    val tiles = channels.mapIndexed { index, channel ->
+    // Home rows only show a handful of tiles on screen; building every channel in a
+    // provider (Pluto alone has hundreds) wasted memory and slowed the Live section down.
+    val tiles = channels.take(20).mapIndexed { index, channel ->
         val key = "live_${provider}_$index"
         val logo = channel.logo?.takeIf { it.isNotBlank() }
         Tile(

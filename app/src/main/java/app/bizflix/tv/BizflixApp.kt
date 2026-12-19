@@ -17,9 +17,11 @@ class BizflixApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // TMDB cache on the app's persistent files dir (java.io.tmpdir is not reliable on TV).
+        runCatching { app.bizflix.tv.tmdb.TmdbApi.init(this) }
         // Create the global Compose state (ChannelFilter.version) on the main thread at process start.
         // LiveTvRepository.warmUp() parses a playlist on a background thread, and if that thread touched
-        // ChannelFilter first the state was born in another snapshot — the Live TV screen then crashed
+        // ChannelFilter first the state was born in another snapshot - the Live TV screen then crashed
         // with "Reading a state that was created after the snapshot was taken".
         runCatching { app.bizflix.tv.data.ChannelFilter.version }
     }

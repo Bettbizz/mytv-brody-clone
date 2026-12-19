@@ -120,6 +120,14 @@ object Library {
         var nuvioSportsUrl: String
             get() = p().getString("nuvio_sports_url", DEF_NUVIO_SPORTS_URL) ?: DEF_NUVIO_SPORTS_URL
             set(v) { p().edit().putString("nuvio_sports_url", v.trim()).apply(); Library.version++ }
+
+        /**
+         * Playback provider choice: "auto" (current auto chain = VidUp only) or one of the provider
+         * ids in ProviderRegistry ("vidup", "vixsrc", "vidlink", "cinesrc", "vidfast", "vidrock").
+         */
+        var playbackProvider: String
+            get() = p().getString("playback_provider", "auto") ?: "auto"
+            set(v) { p().edit().putString("playback_provider", v.trim().lowercase()).apply(); Library.version++ }
     }
 
     const val DEF_NUVIO_SPORTS_URL = "http://192.168.3.13:7000"
