@@ -1410,17 +1410,6 @@ private fun Preview247(
                     Text(zapHint, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    "OK  player settings   ·   ◀ ▶  channel   ·   BACK  guide",
-                    color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold
-                )
-            }
         } else {
             Row(
                 Modifier
