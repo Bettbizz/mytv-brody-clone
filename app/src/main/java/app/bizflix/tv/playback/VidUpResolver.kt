@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit
 object VidUpResolver {
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
-        .callTimeout(18, TimeUnit.SECONDS)
+        .readTimeout(22, TimeUnit.SECONDS)
+        .callTimeout(24, TimeUnit.SECONDS)
         .build()
 
     fun configured(): Boolean = Library.Settings.vidupResolverUrl.isNotBlank()

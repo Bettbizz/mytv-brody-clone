@@ -813,6 +813,21 @@ private data class SwitchFolder(
         )
         log("Looking for \u201C$name\u201D")
 
+        // Fast path: if the external VidUp resolver is configured, check whether it already has
+        // this title cached (warm from Home/Details prewarm). This avoids waiting for native
+        // providers to fail on brand-new titles like Netflix releases.
+        if (filter.contains("vidup") && VidUpResolver.configured()) {
+            val warm = withTimeoutOrNull(2_500L) { VidUpResolver.resolve(request) }
+            if (warm != null) {
+                log("Trying VidUp (resolver).")
+                if (attemptPlay(warm, ATTEMPT_TIMEOUT_MS)) {
+                    ProviderRegistry.byId("vidup")?.let { saveEmbedStream(it, request, warm) }
+                    rememberSource("VidUp")
+                    return true
+                }
+            }
+        }
+
         // 1) Native providers: fast, no WebView, verified before playback.
         val natives = if (tmdbId > 0) {
             runCatching {
