@@ -72,6 +72,8 @@ class SettingsActivity : ComponentActivity() {
     private var showUrlDialog by mutableStateOf(false)
     private var nuvioUrl by mutableStateOf(Library.Settings.nuvioSportsUrl)
     private var showNuvioDialog by mutableStateOf(false)
+    private var vidupResolverUrl by mutableStateOf(Library.Settings.vidupResolverUrl)
+    private var showVidupResolverDialog by mutableStateOf(false)
 
     // Settings -> "Channel groups": which Live TV folders and single channels are kept.
     private var showGroups by mutableStateOf(false)
@@ -222,6 +224,12 @@ class SettingsActivity : ComponentActivity() {
                         Library.Settings.nuvioSportsUrl = Library.DEF_NUVIO_SPORTS_URL
                         nuvioUrl = Library.Settings.nuvioSportsUrl
                     },
+                    vidupResolverUrl = vidupResolverUrl,
+                    onEditVidupResolver = { showVidupResolverDialog = true },
+                    onClearVidupResolver = {
+                        Library.Settings.vidupResolverUrl = ""
+                        vidupResolverUrl = ""
+                    },
                     onAddPlaylist = { showUrlDialog = true },
                     onClearPlaylist = {
                         Library.Settings.playlistUrl = ""
@@ -300,6 +308,41 @@ class SettingsActivity : ComponentActivity() {
                                     showNuvioDialog = false
                                 }
                                 DialogButton("Cancel") { showNuvioDialog = false }
+                            }
+                        }
+                    }
+                }
+                if (showVidupResolverDialog) {
+                    var text by remember { mutableStateOf(vidupResolverUrl) }
+                    Dialog(onDismissRequest = { showVidupResolverDialog = false }) {
+                        Column(
+                            Modifier.width(760.dp).clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1A1B20)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(16.dp))
+                                .padding(26.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text("VidUp resolver URL", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                "Optional server that resolves VidUp links (e.g. http://192.168.3.13:7860). It makes VidUp-only titles open in seconds; leave empty to use the on-TV WebView fallback.",
+                                color = BX.Muted, fontSize = 13.sp
+                            )
+                            BasicTextField(
+                                value = text,
+                                onValueChange = { text = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                                cursorBrush = SolidColor(BX.Red),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0F1014)).border(1.dp, Color(0xFF2A2C33), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 14.dp, vertical = 16.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                DialogButton("Save") {
+                                    Library.Settings.vidupResolverUrl = text
+                                    vidupResolverUrl = Library.Settings.vidupResolverUrl
+                                    showVidupResolverDialog = false
+                                }
+                                DialogButton("Cancel") { showVidupResolverDialog = false }
                             }
                         }
                     }
@@ -468,6 +511,9 @@ private fun SettingsScreen(
     nuvioUrl: String,
     onEditNuvio: () -> Unit,
     onResetNuvio: () -> Unit,
+    vidupResolverUrl: String,
+    onEditVidupResolver: () -> Unit,
+    onClearVidupResolver: () -> Unit,
     onAddPlaylist: () -> Unit,
     onClearPlaylist: () -> Unit,
     onOpenGroups: () -> Unit
@@ -536,6 +582,17 @@ private fun SettingsScreen(
             )
             if (nuvioUrl.trim() != Library.DEF_NUVIO_SPORTS_URL) {
                 ActionRow("Reset to default addon", Library.DEF_NUVIO_SPORTS_URL, onResetNuvio)
+            }
+
+            SectionLabel("VidUp resolver")
+            ActionRow(
+                "VidUp resolver URL",
+                if (vidupResolverUrl.isBlank()) "Not set - VidUp uses the slow on-TV fallback"
+                else vidupResolverUrl,
+                onEditVidupResolver
+            )
+            if (vidupResolverUrl.isNotBlank()) {
+                ActionRow("Clear VidUp resolver", "Return to the on-TV WebView fallback", onClearVidupResolver)
             }
 
             SectionLabel("Data")

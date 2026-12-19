@@ -128,6 +128,15 @@ object Library {
         var playbackProvider: String
             get() = p().getString("playback_provider", "auto") ?: "auto"
             set(v) { p().edit().putString("playback_provider", v.trim().lowercase()).apply(); Library.version++ }
+
+        /**
+         * Optional external VidUp resolver (e.g. http://192.168.3.13:7860). When set, the TV asks
+         * the server for the stream URL first and only falls back to the slow on-TV WebView if the
+         * resolver is unreachable or fails.
+         */
+        var vidupResolverUrl: String
+            get() = p().getString("vidup_resolver_url", "") ?: ""
+            set(v) { p().edit().putString("vidup_resolver_url", v.trim()).apply(); Library.version++ }
     }
 
     const val DEF_NUVIO_SPORTS_URL = "http://192.168.3.13:7000"

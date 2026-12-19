@@ -52,6 +52,7 @@ private val GUIDE_PAGES = listOf(
         subtitle = "Auto picks the fastest working source.",
         points = listOf(
             "Auto tries VixSrc and VidLink first, then VidUp as the fallback.",
+            "For VidUp-only titles, set the VidUp resolver URL in Settings to open them in seconds.",
             "If a title won't play, switch the Playback provider in Settings.",
             "You can also force VidUp or any other available provider."
         )

@@ -112,6 +112,7 @@ import app.bizflix.tv.playback.PlaybackProvider
 import app.bizflix.tv.playback.PlaybackResolver
 import app.bizflix.tv.playback.ProviderRegistry
 import app.bizflix.tv.playback.ResolveRequest
+import app.bizflix.tv.playback.VidUpResolver
 import app.bizflix.tv.resolve.DirectResolver
 import app.bizflix.tv.sniff.SnifferWebView
 import app.bizflix.tv.sources.LiveTvRepository
@@ -850,6 +851,17 @@ private data class SwitchFolder(
                     return true
                 }
                 clearEmbedStream(provider, request)
+            }
+            if (provider.id == "vidup" && VidUpResolver.configured()) {
+                log("Starting VidUp via resolver.")
+                val viaResolver = runCatching { VidUpResolver.resolve(request) }.getOrNull()
+                if (viaResolver != null && attemptPlay(viaResolver, ATTEMPT_TIMEOUT_MS)) {
+                    playbackResolver.reportEmbedResult(provider, true)
+                    saveEmbedStream(provider, request, viaResolver)
+                    rememberSource(provider.displayName)
+                    return true
+                }
+                log("VidUp resolver didn't answer; using the page.")
             }
             val started = System.currentTimeMillis()
             val pages = runCatching { playbackResolver.resolveEmbedPage(provider, request) }
