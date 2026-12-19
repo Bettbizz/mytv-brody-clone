@@ -217,20 +217,9 @@ fun ImmersiveBrowseScreen(
         }
     }
 
-    // Slowly rotate the billboard through trending titles, but only while the user is actually on
-    // the Trending Now row. Continue Watching (and every other row) keeps its own focused title.
-    LaunchedEffect(section, focusedRowId, trendingHeroes) {
-        if (focusedRowId != "trending" || trendingHeroes.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(9_000)
-            autoIndex = (autoIndex + 1) % trendingHeroes.size
-            val hero = trendingHeroes[autoIndex]
-            focusedHero = hero
-            // This coroutine is entered only while the Trending row owns focus, so automatic
-            // rotation is also a legitimate backdrop selection. Other rows never enter it.
-            selectedBackdropUrl = hero.backdropUrl
-        }
-    }
+    // No automatic billboard rotation: on this TV switching the full-screen backdrop every few
+    // seconds stalled the main thread for ~2 s each time. The billboard now only changes when the
+    // viewer moves focus between titles/rows, which keeps idle Home quiet and responsive.
 
     val motion = section == Section.ANIMATION
     val kids = section == Section.KIDS
@@ -264,25 +253,20 @@ fun ImmersiveBrowseScreen(
             }
         }
 
-        // ---------- backdrop (static; the billboard still cross-fades between trending titles) ----------
+        // ---------- backdrop ----------
         // The old Ken Burns zoom repainted a full-screen bitmap every frame, which cost this
-        // 1 GB TV ~60% CPU just sitting on Home. The slow backdrop rotation is the effect now,
-        // and only the Trending / Continue Watching rows are allowed to move it at all.
-        Crossfade(
-            targetState = selectedBackdropUrl,
-            animationSpec = tween(120),
-            label = "backdrop"
-        ) { url ->
-            if (url != null) {
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(BX.Bg))
-            }
+        // 1 GB TV ~60% CPU just sitting on Home. A hard swap (Coil crossfade is disabled globally)
+        // is far lighter than a full-screen Crossfade, which composed two bitmaps every transition.
+        val backdropUrl = selectedBackdropUrl
+        if (backdropUrl != null) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(BX.Bg))
         }
 
         // ---------- scrim so text always reads ----------
@@ -506,22 +490,22 @@ internal fun Sidebar(
         Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
 
         if (!locked) {
-            NavItem(Ic.Search, "Search", selected = false, compact = compact, onClick = onSearch)
-            NavItem(Ic.Home, "Home", selected = section == Section.HOME, compact = compact) { onSection(Section.HOME) }
-            NavItem(Ic.Movies, "Browse", selected = section == Section.MOVIES || section == Section.SERIES, compact = compact) { onSection(Section.MOVIES) }
-            NavItem(Ic.Movies, "Animation", selected = section == Section.ANIMATION, compact = compact) { onSection(Section.ANIMATION) }
+            NavItem(Ic.Search, "Search", compact = compact, onClick = onSearch)
+            NavItem(Ic.Home, "Home", compact = compact) { onSection(Section.HOME) }
+            NavItem(Ic.Movies, "Browse", compact = compact) { onSection(Section.MOVIES) }
+            NavItem(Ic.Movies, "Animation", compact = compact) { onSection(Section.ANIMATION) }
         }
-        NavItem(Ic.Series, "Kids", selected = section == Section.KIDS, compact = compact) { onSection(Section.KIDS) }
+        NavItem(Ic.Series, "Kids", compact = compact) { onSection(Section.KIDS) }
         if (!locked) {
-            NavItem(Ic.Episodes, "Live TV", selected = false, compact = compact, onClick = onChannels247)
-            NavItem(Ic.Plus, "My List", selected = section == Section.LIST, compact = compact) { onSection(Section.LIST) }
+            NavItem(Ic.Episodes, "Live TV", compact = compact, onClick = onChannels247)
+            NavItem(Ic.Plus, "My List", compact = compact) { onSection(Section.LIST) }
         }
 
         Spacer(Modifier.weight(1f))
         if (locked) {
-            NavItem(Ic.Check, "Parent", selected = false, compact = compact) { onParentUnlock?.invoke() }
+            NavItem(Ic.Check, "Parent", compact = compact) { onParentUnlock?.invoke() }
         }
-        NavItem(Ic.Back, "Exit", selected = false, compact = compact, onClick = onExit)
+        NavItem(Ic.Back, "Exit", compact = compact, onClick = onExit)
     }
 }
 
@@ -529,14 +513,13 @@ internal fun Sidebar(
 private fun NavItem(
     icon: Ic,
     label: String,
-    selected: Boolean,
     compact: Boolean,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val accent = SIDEBAR_ACCENTS[label] ?: BX.Red
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.10f else if (selected) 1.04f else 1f,
+        targetValue = if (focused) 1.10f else 1f,
         animationSpec = tween(160),
         label = "navScale"
     )
@@ -557,14 +540,12 @@ private fun NavItem(
                 }
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    when {
-                        focused -> Brush.linearGradient(
+                    if (focused) {
+                        Brush.linearGradient(
                             listOf(accent.copy(alpha = 0.82f), accent.copy(alpha = 0.18f))
                         )
-                        selected -> Brush.verticalGradient(
-                            listOf(accent.copy(alpha = 0.48f), accent.copy(alpha = 0.12f))
-                        )
-                        else -> Brush.verticalGradient(
+                    } else {
+                        Brush.verticalGradient(
                             listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
                         )
                     }
@@ -576,13 +557,13 @@ private fun NavItem(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            DrawIcon(icon, if (compact) 20.dp else 23.dp, if (selected || focused) accent else BX.Ink2)
+            DrawIcon(icon, if (compact) 20.dp else 23.dp, if (focused) accent else BX.Ink2)
         }
         Text(
             text = label,
             fontSize = if (compact) 8.sp else 9.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-             color = if (selected || focused) accent else BX.Muted,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) accent else BX.Muted,
             maxLines = 1
         )
     }
@@ -864,8 +845,8 @@ private fun TileView(
         Modifier
             .zIndex(if (focused) 5f else 0f)
             .graphicsLayer {
-                scaleX = if (focused) 1.03f else 1f
-                scaleY = if (focused) 1.03f else 1f
+                scaleX = if (focused) 1.05f else 1f
+                scaleY = if (focused) 1.05f else 1f
             }
             .width(width)
             .height(height)
@@ -875,15 +856,12 @@ private fun TileView(
                 if (state.isFocused) onFocusHero(tile.hero)
             }
             .clickable(onClick = tile.onClick)
+            // White selection ring: the old red ring blended into the red tile/hero accents and
+            // was easy to miss from the sofa.
             .border(
-                width = if (focused) 6.dp else 0.dp,
-                color = BX.Red,
+                width = if (focused) 5.dp else 0.dp,
+                color = Color.White,
                 shape = RoundedCornerShape(10.dp)
-            )
-            .border(
-                width = if (focused) 3.dp else 0.dp,
-                color = BX.Ink,
-                shape = RoundedCornerShape(8.dp)
             )
             .clip(RoundedCornerShape(8.dp))
             .background(BX.Panel)

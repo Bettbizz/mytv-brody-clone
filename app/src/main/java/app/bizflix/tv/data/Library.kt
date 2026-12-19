@@ -331,8 +331,25 @@ object Library {
     fun isInMyList(title: Title): Boolean = myList.any { it.id == title.id && it.isTv == title.isTv }
 
     /** Build a Saved from a Title (for hero badge). */
-    fun savedFrom(title: Title): Saved? = continueWatching.firstOrNull { it.id == title.id && it.isTv == title.isTv }
-        ?: myList.firstOrNull { it.id == title.id && it.isTv == title.isTv }
+    private var savedIndexVersion = -1
+    private var savedIndex: Map<String, Saved> = emptyMap()
+
+    private fun savedKey(id: Int, isTv: Boolean): String = "${if (isTv) "tv" else "m"}:$id"
+
+    /**
+     * Look up a title in Continue Watching / My List without re-reading SharedPreferences for
+     * every tile. Building a home row used to trigger one JSON parse per tile (160+ on open).
+     */
+    fun savedFrom(title: Title): Saved? {
+        if (savedIndexVersion != version) {
+            val map = HashMap<String, Saved>()
+            for (s in myList) map[savedKey(s.id, s.isTv)] = s
+            for (s in continueWatching) map[savedKey(s.id, s.isTv)] = s
+            savedIndex = map
+            savedIndexVersion = version
+        }
+        return savedIndex[savedKey(title.id, title.isTv)]
+    }
 
     // ------------------------------------------------------------------ recommendation
 

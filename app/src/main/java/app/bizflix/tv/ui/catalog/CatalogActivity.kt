@@ -834,14 +834,9 @@ private fun CatalogCard(title: Title, modifier: Modifier = Modifier, onClick: ()
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .border(
-                    width = if (focused) 4.dp else 0.dp,
-                    color = if (focused) BX.Red else Color.Transparent,
+                    width = if (focused) 5.dp else 0.dp,
+                    color = if (focused) Color.White else Color.Transparent,
                     shape = RoundedCornerShape(9.dp)
-                )
-                .border(
-                    width = if (focused) 2.dp else 0.dp,
-                    color = if (focused) BX.Ink else Color.Transparent,
-                    shape = RoundedCornerShape(7.dp)
                 )
                 .clip(RoundedCornerShape(8.dp))
                 .background(BX.Panel)

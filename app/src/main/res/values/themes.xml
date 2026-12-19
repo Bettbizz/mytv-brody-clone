@@ -2,4 +2,11 @@
     <style name="Theme.MyTV" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorBackground">#101014</item>
     </style>
+
+    <!-- Launch theme: branded window background shown from the very first frame, before Compose. -->
+    <style name="Theme.MyTV.Launch" parent="Theme.MyTV">
+        <item name="android:windowBackground">@drawable/launch_splash</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/bizflix_b</item>
+    </style>
 </resources>

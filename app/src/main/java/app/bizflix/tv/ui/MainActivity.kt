@@ -58,12 +58,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private var launchLogoShown = false
+
 /** Bizflix home screen: left rail + immersive billboard + section rows. */
 class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
     private val tmdb = TmdbApi()
     private var kidsDebugReceiver: BroadcastReceiver? = null
     private val guideVisible = mutableStateOf(false)
+    private val launchVisible = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,16 +84,15 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
         if (guideRequested) prefs.edit().putBoolean("guide_requested", false).apply()
         guideVisible.value = guideRequested || !prefs.getBoolean("guide_seen", false)
 
+        // Branded launch mark once per process (cold start); never on resumes or recreations.
+        if (savedInstanceState == null && !launchLogoShown) {
+            launchLogoShown = true
+            launchVisible.value = true
+        }
+
         // Cached rows are tiny (a few dozen titles per section); reading them before the first
         // frame lets Home paint fully populated instead of filling in row by row.
         val cachedHome = runCatching { HomeCache.load(this) }.getOrDefault(emptyList())
-
-        // Trim stale playback cache after Home has painted, so it doesn't compete with the first frame.
-        Handler(Looper.getMainLooper()).postDelayed({
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { MediaCache.enforceLimit(this@MainActivity) }
-            }
-        }, 8_000)
 
         // Resume Live TV, but never straight into full-screen: the hub reopens with the last
         // channel playing in the preview tile. Every other screen still starts on Home.
@@ -150,15 +152,17 @@ class MainActivity : app.bizflix.tv.ui.common.TvActivity() {
 
         setContent {
             MaterialTheme {
-                if (guideVisible.value) {
-                    SetupGuideScreen(
+                when {
+                    launchVisible.value -> LaunchLogoScreen(
+                        onDone = { launchVisible.value = false }
+                    )
+                    guideVisible.value -> SetupGuideScreen(
                         onDone = {
                             Library.prefsRef().edit().putBoolean("guide_seen", true).apply()
                             guideVisible.value = false
                         }
                     )
-                } else {
-                    BizflixApp(
+                    else -> BizflixApp(
                         tmdb = tmdb,
                         actions = actions,
                         initialCached = cachedHome,

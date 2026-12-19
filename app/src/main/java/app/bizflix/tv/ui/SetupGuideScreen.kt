@@ -41,40 +41,38 @@ private data class GuidePage(val title: String, val subtitle: String, val points
 private val GUIDE_PAGES = listOf(
     GuidePage(
         title = "Welcome to Bizflix",
-        subtitle = "A light, fast TV player that stays out of your way.",
+        subtitle = "Movies, series, live TV and sports in one place.",
         points = listOf(
-            "Home opens on a full cached layout, then refreshes quietly in the background.",
-            "Continue Watching and My List are built from what you watch and save.",
-            "D-pad: arrows move, OK selects, Back returns to the sidebar."
+            "Continue Watching and My List keep your place.",
+            "Use the arrows to move, OK to select and Back to go back."
         )
     ),
     GuidePage(
         title = "Playback provider",
-        subtitle = "Auto uses VidUp for now, and you can switch any time.",
+        subtitle = "Auto uses VidUp for now.",
         points = listOf(
-            "Settings > Playback > Playback provider switches between Auto and every available provider.",
-            "Available providers: Auto (VidUp), VidUp, VixSrc, VidLink, CineSrc, VidFast, VidRock.",
-            "Pick VidUp or Auto (VidUp) first; try another provider only if a stream is missing or fails."
+            "If a title won't play, switch the Playback provider in Settings.",
+            "Auto follows the current default (VidUp). You can also pick another available provider."
         )
     ),
     GuidePage(
         title = "Live TV & Sports",
-        subtitle = "24/7 channels, country folders and live matches.",
+        subtitle = "Channels, folders and live matches.",
         points = listOf(
-            "LiveTV opens on 24/7 genre folders and LiveTV country folders; your last folder and channel are remembered.",
-            "Use the Favorites folder to keep channels you watch most. The last 3 channels you watched are shown first.",
-            "In fullscreen: OK opens player controls, Left/Right switch channels, Back returns to the channel list.",
-            "Sports addon: set its address in Settings > Sports addon. If it is unreachable, the board says so clearly."
+            "Live TV remembers your last folder and channel.",
+            "Favorites keeps the channels you watch most; the last 3 watched show first.",
+            "Fullscreen: OK for controls, Left/Right switches channels, Back returns to the list.",
+            "Set the Sports addon address in Settings. If it is unreachable, the screen tells you."
         )
     ),
     GuidePage(
         title = "Playlists, groups & kids",
-        subtitle = "Make the app yours without rebuilding it.",
+        subtitle = "Make it yours.",
         points = listOf(
-            "Settings > Live TV playlist: add your own M3U or Xtream link; it appears as the MY PLAYLIST provider.",
-            "Settings > Channel groups: tick which folders and channels show up in Live TV.",
-            "Settings > Kids: lock the app to the Kids section (PIN 1234).",
-            "You can reopen this guide any time from Settings > Show setup guide."
+            "Add your own M3U or Xtream playlist in Settings > Live TV playlist.",
+            "Use Channel groups to hide folders or channels you don't watch.",
+            "Kids lock (PIN 1234) keeps the app in the Kids section.",
+            "Reopen this guide any time from Settings > Show setup guide."
         )
     )
 )

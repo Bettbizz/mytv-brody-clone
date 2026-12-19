@@ -64,6 +64,8 @@ class Actions(
     val openKids247: () -> Unit = {}
 )
 
+private val WS = Regex("\\s+")
+
 private fun typeLabel(t: Title) = if (t.isTv) "Series" else "Movie"
 
 fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
@@ -76,10 +78,10 @@ fun Title.toHero(actions: Actions, season: Int = 1, episode: Int = 1): Hero {
     return Hero(
         key = "${if (isTv) "tv" else "m"}_$id",
         title = name,
-        overview = overview.orEmpty().replace(Regex("\\s+"), " ").trim(),
+        overview = WS.replace(overview.orEmpty(), " ").trim(),
         meta = meta,
         match = runCatching { Library.matchScore(title) }.getOrNull() ?: title.matchPercent,
-        backdropUrl = app.bizflix.tv.tmdb.TmdbApi.image(backdropPath ?: posterPath, "w1280"),
+        backdropUrl = app.bizflix.tv.tmdb.TmdbApi.image(backdropPath ?: posterPath, "w780"),
         tmdbId = id,
         isTv = isTv,
         year = year,
